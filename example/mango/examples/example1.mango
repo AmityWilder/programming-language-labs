@@ -1,0 +1,6 @@
+let x = 5;
+if x == 5 {
+    print "hello world"; // Mango print statements use Lox syntax
+} else {
+    print "should be unreachable!";
+}

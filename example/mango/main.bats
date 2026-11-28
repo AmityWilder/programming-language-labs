@@ -20,6 +20,10 @@ fun is_numn't_word(c: char) -> bool {
 fun is_word(c: char) -> bool {
     give is_numn't_word(c) | is_num(c);
 }
+// A whitespace character (\s)
+fun is_ws(c: char) -> bool {
+    give c == ' ' | c == '\n' | c == '\t';
+}
 
 prnt("paste program code\n");
 let code = inpt; // take input from the user
@@ -31,15 +35,36 @@ rep !!copy {
     // assertion
     // TODO: make this a macro once macro locations have better tracing
     if !(!!first) { fail "`!!copy` should ensure `copy++` will have an output"; }
-    if first == ' ' | first == '\n' {
+    if is_ws(first) {
         kind = WSPACE;
+        for ch in copy {
+            if is_ws(ch) {
+                lexeme += ch;
+            } or {
+                // TODO: seems a bit expensive...
+                copy = ch + copy;
+                done;
+            }
+        }
+    } or if first == '/' & copy[0] == '/' {
+        kind = COMMENT;
+        for ch in copy {
+            if ch != '\n' {
+                lexeme += ch;
+            } or {
+                // TODO: seems a bit expensive...
+                copy = ch + copy;
+                done;
+            }
+        }
     } or if is_numn't_word(first) {
         kind = IDENT;
-        // TODO: this consumes the character, it should peek instead
         for ch in copy {
             if is_word(ch) {
                 lexeme += ch;
             } or {
+                // TODO: seems a bit expensive...
+                copy = ch + copy;
                 done;
             }
         }
@@ -48,11 +73,12 @@ rep !!copy {
         }
     } or if is_num(first) {
         kind = NUMBER;
-        // TODO: this consumes the character, it should peek instead
         for ch in copy {
             if is_word(ch) {
                 lexeme += ch;
             } or {
+                // TODO: seems a bit expensive...
+                copy = ch + copy;
                 done;
             }
         }
