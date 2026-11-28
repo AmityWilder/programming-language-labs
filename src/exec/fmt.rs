@@ -160,6 +160,14 @@ impl MirDisplay for tree::Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut has_prev = false;
         let Self { funs, stmts } = self;
+        for stmt in stmts {
+            if has_prev {
+                writeln!(f)?;
+            } else {
+                has_prev = true;
+            }
+            stmt.fmt(f)?;
+        }
         for (id, tree::Func { params, body }) in funs {
             if has_prev {
                 writeln!(f)?;
@@ -180,14 +188,6 @@ impl MirDisplay for tree::Program {
             }
             f.write_str(") -> _ ")?;
             body.fmt(f)?;
-        }
-        for stmt in stmts {
-            if has_prev {
-                writeln!(f)?;
-            } else {
-                has_prev = true;
-            }
-            stmt.fmt(f)?;
         }
         Ok(())
     }
