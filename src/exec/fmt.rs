@@ -158,11 +158,32 @@ impl fmt::Display for DisplayMir<'_> {
 
 impl MirDisplay for tree::Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { funs: _, stmts } = self;
         let mut has_prev = false;
+        let Self { funs, stmts } = self;
+        for (id, tree::Func { params, body }) in funs {
+            if has_prev {
+                writeln!(f)?;
+            } else {
+                has_prev = true;
+            }
+            write!(f, "{} ", Keyword::Fun)?;
+            id.fmt(f)?;
+            f.write_str("(")?;
+            let mut has_prev = false;
+            for param in params {
+                if has_prev {
+                    f.write_str(", ")?;
+                } else {
+                    has_prev = true;
+                }
+                param.fmt(f)?;
+            }
+            f.write_str(") -> _ ")?;
+            body.fmt(f)?;
+        }
         for stmt in stmts {
             if has_prev {
-                f.write_char('\n')?;
+                writeln!(f)?;
             } else {
                 has_prev = true;
             }

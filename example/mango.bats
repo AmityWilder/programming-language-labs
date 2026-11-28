@@ -8,14 +8,18 @@ let NUMBER: byte = 5b;
 let STRING: byte = 6b;
 let PUNC: byte = 7b;
 
-fun foo(x: sint) -> bool {
-    let is_three = x == 3;
-    prnt(x, " == 3: ", is_three, "\n");
-    give is_three;
+// A digit character ([0-9])
+fun is_num(c: char) -> bool {
+    give c >= '0' & c <= '9';
 }
-
-if !foo(3) { fail "3 == 3"; }
-if foo(5) { fail "5 != 3"; }
+// A word character, excluding numbers ([a-zA-Z_])
+fun is_numn't_word(c: char) -> bool {
+    give c >= 'a' & c <= 'z' | c >= 'A' & c <= 'Z' | c == '_';
+}
+// A word character ([a-zA-Z0-9_])
+fun is_word(c: char) -> bool {
+    give is_numn't_word(c) | is_num(c);
+}
 
 prnt("paste program code\n");
 let code = inpt; // take input from the user
@@ -29,11 +33,11 @@ rep !!copy {
     if !(!!first) { fail "`!!copy` should ensure `copy++` will have an output"; }
     if first == ' ' | first == '\n' {
         kind = WSPACE;
-    } or if first == '_' | first >= 'a' & first <= 'z' | first >= 'A' & first <= 'Z' {
+    } or if is_numn't_word(first) {
         kind = IDENT;
         // TODO: this consumes the character, it should peek instead
         for ch in copy {
-            if ch == '_' | ch >= 'a' & ch <= 'z' | ch >= 'A' & ch <= 'Z' | ch >= '0' & ch <= '9' {
+            if is_word(ch) {
                 lexeme += ch;
             } or {
                 done;
@@ -42,11 +46,11 @@ rep !!copy {
         if lexeme == "let" | lexeme == "print" | lexeme == "if" | lexeme == "else" {
             kind = KEYWORD;
         }
-    } or if first >= '0' & first <= '9' {
+    } or if is_num(first) {
         kind = NUMBER;
         // TODO: this consumes the character, it should peek instead
         for ch in copy {
-            if ch == '_' | ch >= 'a' & ch <= 'z' | ch >= 'A' & ch <= 'Z' | ch >= '0' & ch <= '9' {
+            if is_word(ch) {
                 lexeme += ch;
             } or {
                 done;

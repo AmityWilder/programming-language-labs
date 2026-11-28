@@ -256,9 +256,9 @@ impl GetSyntax for (&str, TokenKind) {
             TokenKind::Ident => {
                 let case = IdentCase::str_case(self.0).unwrap_or(IdentCase::Other);
                 match case {
-                    IdentCase::Other | IdentCase::Snake => Syntax::Variable,
                     IdentCase::Pascal => Syntax::Typename,
                     IdentCase::Screaming => Syntax::Constant,
+                    IdentCase::Other | IdentCase::Snake | IdentCase::Camel => Syntax::Variable,
                 }
             }
 

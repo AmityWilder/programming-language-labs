@@ -24,3 +24,12 @@ impl FromIterator<(FunId, Func)> for FuncTable {
         }
     }
 }
+
+impl<'a> IntoIterator for &'a FuncTable {
+    type Item = (&'a FunId, &'a Func);
+    type IntoIter = std::collections::hash_map::Iter<'a, FunId, Func>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.fns.iter()
+    }
+}

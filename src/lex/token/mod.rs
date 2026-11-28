@@ -352,61 +352,55 @@ pub enum NumberSuffix {
     Unsigned,
 }
 
+pub fn is_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '\'')
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum IdentCase {
     #[default]
     Other,
     Snake,
     Pascal,
+    Camel,
     Screaming,
 }
 
 impl IdentCase {
     pub fn str_case(value: &str) -> Option<Self> {
-        value
-            .chars()
-            .all(|ch| ch.is_alphanumeric() || ch == '_')
-            .then(|| {
-                // PascalCase is allowed to contain underscores, as long as they aren't infix
-                let value = value.trim_matches('_');
-                let mut chars = value.chars();
-                if chars
-                    .find(|ch| ch.is_alphabetic())
-                    .is_some_and(char::is_uppercase)
-                {
-                    if chars.any(char::is_lowercase) {
-                        if value.contains('_') {
-                            Self::Other
-                        } else {
-                            debug_assert!(
-                                !value.contains('_')
-                                    && value
-                                        .trim_start_matches(char::is_numeric)
-                                        .starts_with(char::is_uppercase)
-                                    && value.contains(char::is_lowercase),
-                                "expected PascalCase\n actual: {value:?}"
-                            );
-                            Self::Pascal
-                        }
-                    } else {
-                        debug_assert!(
-                            value
-                                .chars()
-                                .all(|ch| ch == '_' || ch.is_uppercase() || ch.is_numeric()),
-                            "expected SCREAMING_SNAKE_CASE\n actual: {value:?}"
-                        );
-                        Self::Screaming
+        is_ident(value).then(|| {
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+            enum Case {
+                Upper,
+                Lower,
+            }
+            let mut chars = value.chars().filter_map(|ch| match ch.case()? {
+                std::char::CharCase::Lower => Some(Case::Lower),
+                std::char::CharCase::Upper => Some(Case::Upper),
+                std::char::CharCase::Title => None,
+            });
+            if let Some(starting_case) = chars.next() {
+                if chars.all(|case| case == starting_case) {
+                    match starting_case {
+                        Case::Upper => Self::Screaming,
+                        Case::Lower => Self::Snake,
                     }
+                } else if value.contains('_') {
+                    Self::Other
                 } else {
-                    debug_assert!(
-                        value
-                            .chars()
-                            .all(|ch| ch == '_' || ch.is_lowercase() || ch.is_numeric()),
-                        "expected snake_case\n actual: {value:?}"
-                    );
-                    Self::Snake
+                    match starting_case {
+                        Case::Upper => Self::Pascal,
+                        Case::Lower => Self::Camel,
+                    }
                 }
-            })
+            } else {
+                Self::Other
+            }
+        })
     }
 }
 
