@@ -1547,7 +1547,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "primary", x))
     }
 
-    /// `directive -> "inpt" | "prnt"`
+    /// `directive -> "inpt" | "prnt" | "read" | "wrte"`
     fn directive(&mut self) -> Option<ast::Directive> {
         push_parse_call!(self, "directive");
         self.pull_into()

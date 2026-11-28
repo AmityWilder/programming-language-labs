@@ -1338,6 +1338,8 @@ impl Expectable for Literal {
 pub enum DirectiveKw {
     Inpt,
     Prnt,
+    Read,
+    Wrte,
 }
 
 impl DirectiveKw {
@@ -1345,6 +1347,8 @@ impl DirectiveKw {
         match value {
             Keyword::Inpt => Some(Self::Inpt),
             Keyword::Prnt => Some(Self::Prnt),
+            Keyword::Read => Some(Self::Read),
+            Keyword::Wrte => Some(Self::Wrte),
             _ => None,
         }
     }
@@ -1353,6 +1357,8 @@ impl DirectiveKw {
         match self {
             Self::Inpt => Keyword::Inpt,
             Self::Prnt => Keyword::Prnt,
+            Self::Read => Keyword::Read,
+            Self::Wrte => Keyword::Wrte,
         }
     }
 

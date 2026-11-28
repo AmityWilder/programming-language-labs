@@ -309,7 +309,9 @@ impl GetSyntax for (&str, TokenKind) {
                 | Keyword::Only
                 | Keyword::Szof
                 | Keyword::Prnt
-                | Keyword::Inpt => Syntax::Keyword,
+                | Keyword::Inpt
+                | Keyword::Read
+                | Keyword::Wrte => Syntax::Keyword,
             },
 
             TokenKind::Punc(

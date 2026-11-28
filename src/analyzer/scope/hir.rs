@@ -1811,6 +1811,8 @@ pub struct LinkedLiteral {
 pub enum DirectiveKind {
     Inpt,
     Prnt,
+    Read,
+    Wrte,
 }
 
 impl From<ast::DirectiveKw> for DirectiveKind {
@@ -1818,6 +1820,8 @@ impl From<ast::DirectiveKw> for DirectiveKind {
         match kw {
             ast::DirectiveKw::Inpt => DirectiveKind::Inpt,
             ast::DirectiveKw::Prnt => DirectiveKind::Prnt,
+            ast::DirectiveKw::Read => DirectiveKind::Read,
+            ast::DirectiveKw::Wrte => DirectiveKind::Wrte,
         }
     }
 }

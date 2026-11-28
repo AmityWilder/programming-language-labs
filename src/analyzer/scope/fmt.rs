@@ -1328,6 +1328,8 @@ impl HirDisplay for hir::DirectiveKind {
         match self {
             Self::Inpt => f.write_str(Keyword::Inpt.as_str()),
             Self::Prnt => f.write_str(Keyword::Prnt.as_str()),
+            Self::Read => f.write_str(Keyword::Read.as_str()),
+            Self::Wrte => f.write_str(Keyword::Wrte.as_str()),
         }
     }
 }

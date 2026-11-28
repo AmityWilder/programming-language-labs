@@ -22,49 +22,50 @@ fun is_word(c: char) -> bool {
 }
 // A whitespace character (\s)
 fun is_ws(c: char) -> bool {
-    give c == ' ' | c == '\n' | c == '\t';
+    give c == ' ' | c == '\n' | c == '\r' | c == '\t';
 }
 
-prnt("paste program code\n");
-let code = inpt; // take input from the user
-let copy = code + "";
-rep !!copy {
-    let first = copy++;
+prnt("path: ");
+prnt; // flush stdout
+let path = inpt; // take input from the user
+let code: text | fail = read(path); // TODO: handle error
+rep !!code {
+    let first = code++;
     let kind;
     let lexeme = "" + first;
     // assertion
     // TODO: make this a macro once macro locations have better tracing
-    if !(!!first) { fail "`!!copy` should ensure `copy++` will have an output"; }
+    if !(!!first) { fail "`!!code` should ensure `code++` will have an output"; }
     if is_ws(first) {
         kind = WSPACE;
-        for ch in copy {
+        for ch in code {
             if is_ws(ch) {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                copy = ch + copy;
+                code = ch + code;
                 done;
             }
         }
-    } or if first == '/' & copy[0] == '/' {
+    } or if first == '/' & code[0u] == '/' { // `code[0u]` peeks the next character because `first` was already popped
         kind = COMMENT;
-        for ch in copy {
-            if ch != '\n' {
+        for ch in code {
+            if ch == '\n' !| ch == '\r' {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                copy = ch + copy;
+                code = ch + code;
                 done;
             }
         }
     } or if is_numn't_word(first) {
         kind = IDENT;
-        for ch in copy {
+        for ch in code {
             if is_word(ch) {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                copy = ch + copy;
+                code = ch + code;
                 done;
             }
         }
@@ -73,18 +74,18 @@ rep !!copy {
         }
     } or if is_num(first) {
         kind = NUMBER;
-        for ch in copy {
+        for ch in code {
             if is_word(ch) {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                copy = ch + copy;
+                code = ch + code;
                 done;
             }
         }
     } or if first == '"' {
         kind = STRING;
-        for ch in copy {
+        for ch in code {
             lexeme += ch;
             if ch == '"' { done; }
         }
@@ -100,13 +101,26 @@ rep !!copy {
     }
     let kind_name;
     // TODO: replace this with a `pick` statement
-    if kind == INVALID { kind_name = "\x1b[91minvalid\x1b[0m"; } or
-    if kind == WSPACE { kind_name = "\x1b[90mwhitespace\x1b[0m"; } or
-    if kind == COMMENT { kind_name = "\x1b[90mcomment\x1b[0m"; } or
-    if kind == IDENT { kind_name = "\x1b[96midentifier\x1b[0m"; } or
-    if kind == KEYWORD { kind_name = "\x1b[94mkeyword\x1b[0m"; } or
-    if kind == NUMBER { kind_name = "\x1b[92mnumber literal\x1b[0m"; } or
-    if kind == STRING { kind_name = "\x1b[93mstring literal\x1b[0m"; } or
-    if kind == PUNC { kind_name = "punctuation"; }
-    prnt("\"", lexeme, "\": ", kind_name, '\n');
+    if kind == INVALID { kind_name = "\x1b[91mInvalid\x1b[0m"; } or
+    if kind == WSPACE { kind_name = "\x1b[90mWhitespace\x1b[0m"; } or
+    if kind == COMMENT { kind_name = "\x1b[90mComment\x1b[0m"; } or
+    if kind == IDENT { kind_name = "\x1b[96mIdentifier\x1b[0m"; } or
+    if kind == KEYWORD { kind_name = "\x1b[94mKeyword\x1b[0m"; } or
+    if kind == NUMBER { kind_name = "\x1b[92mNumberLiteral\x1b[0m"; } or
+    if kind == STRING { kind_name = "\x1b[93mStringLiteral\x1b[0m"; } or
+    if kind == PUNC { kind_name = "Punctuation"; }
+    prnt(kind_name, "(\"");
+    let lex = lexeme + ""; // make a copy of the lexeme
+    for ch in lex {
+        let s: text;
+        // escape lexeme content
+        // TODO: replace this with a `pick` statement once they can handle chars
+        if ch == '\n' { s = "\\n"; }
+        or if ch == '\t' { s = "\\t"; }
+        or if ch == '\r' { s = "\\r"; }
+        or if ch == '"' { s = "\\\""; }
+        or { s = ch + ""; } // convert to string
+        prnt(s);
+    }
+    prnt("\")\n");
 }

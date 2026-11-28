@@ -36,6 +36,9 @@ mod inner {
 
         Inpt,
         Prnt,
+        Read,
+        Wrte,
+
         Szof,
         Exists,
         /// TODO: how will other views be indexed?
@@ -357,6 +360,7 @@ mod inner {
                                 let mut buf = String::new();
                                 for arg in args {
                                     match arg {
+                                        // TBD: should `none` output "none" or an empty string?
                                         Value::None => _ = write!(buf, "{}", Keyword::None),
                                         Value::Bool(x) => {
                                             _ = write!(
@@ -375,9 +379,46 @@ mod inner {
                                         x => todo!("error: unsupported: prnt({x:?})"),
                                     }
                                 }
-                                print!("{buf}");
+                                if buf.ends_with(['\n', '\r']) {
+                                    crate::pop_trailing_newline(&mut buf);
+                                    println!("{buf}");
+                                } else {
+                                    print!("{buf}");
+                                }
                             }
                             Value::None
+                        }
+
+                        Self::Read => {
+                            let [Value::Text(path)] =
+                                <[_; 1]>::try_from(args).expect("bad argcount")
+                            else {
+                                unimplemented!("should be guaranteed by static analysis");
+                            };
+                            match std::fs::read_to_string(path.as_str()) {
+                                Ok(s) => Value::Text(s),
+                                Err(_) => Value::Fail(Failure::FailedRead),
+                            }
+                        }
+
+                        Self::Wrte => {
+                            let [Value::Text(path), data] =
+                                <[_; 2]>::try_from(args).expect("bad argcount")
+                            else {
+                                unimplemented!("should be guaranteed by static analysis");
+                            };
+                            let data = match data {
+                                // TBD: should the failure have to be converted to text instead?
+                                Value::Fail(e) => e.to_string(),
+                                Value::Text(s) => s,
+                                Value::View { .. } => todo!("write bytes to file"),
+                                _ => unimplemented!("should be guaranteed by static analysis"),
+                            };
+                            if std::fs::write(path.as_str(), data).is_err() {
+                                Value::Fail(Failure::FailedWrite)
+                            } else {
+                                Value::None
+                            }
                         }
 
                         Self::Index => {
@@ -401,7 +442,9 @@ mod inner {
 
                                 (Value::Var(_), _) => todo!("index reference"),
 
-                                (arr, idx) => todo!("error: incompatible: {arr:?}[{idx:?}]"),
+                                (arr, idx) => todo!(
+                                    "error: incompatible: {arr:?}[{idx:?}]\nremember: only uint can be used for indexing"
+                                ),
                             }
                         }
 

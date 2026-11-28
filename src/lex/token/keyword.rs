@@ -464,10 +464,16 @@ define_token_eq! {
         /// Returns the number of bytes in the type (the size of the type)
         Szof = "szof",
 
-        /// Outputs the value to stdout (TODO: REPLACE)
+        /// Outputs the value to stdout
         Prnt = "prnt",
 
-        /// Input from the console (TODO: REPLACE)
+        /// Input from the console
         Inpt = "inpt",
+
+        /// Read from a file
+        Read = "read",
+
+        /// Write to a file
+        Wrte = "wrte",
     }
 }

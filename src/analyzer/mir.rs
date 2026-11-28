@@ -404,6 +404,8 @@ impl hir::Expr<hir::FinalPass> {
                             match x.kind {
                                 hir::DirectiveKind::Inpt => Keyword::Inpt,
                                 hir::DirectiveKind::Prnt => Keyword::Prnt,
+                                hir::DirectiveKind::Read => Keyword::Read,
+                                hir::DirectiveKind::Wrte => Keyword::Wrte,
                             },
                         ),
                     },
@@ -634,6 +636,8 @@ impl hir::Directive {
         Ok(match kind {
             hir::DirectiveKind::Inpt => tree::BuiltinOp::Inpt,
             hir::DirectiveKind::Prnt => tree::BuiltinOp::Prnt,
+            hir::DirectiveKind::Read => tree::BuiltinOp::Read,
+            hir::DirectiveKind::Wrte => tree::BuiltinOp::Wrte,
         })
     }
 }

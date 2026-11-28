@@ -375,7 +375,9 @@ impl MirDisplay for tree::Operation {
 
                     tree::BuiltinOp::Index | tree::BuiltinOp::Slice => Nary::Subscript,
 
-                    tree::BuiltinOp::Prnt => Nary::Call,
+                    tree::BuiltinOp::Prnt | tree::BuiltinOp::Read | tree::BuiltinOp::Wrte => {
+                        Nary::Call
+                    }
                 };
                 let sym = match op {
                     tree::BuiltinOp::Assign => Punctuation::Assign.as_str(),
@@ -397,6 +399,8 @@ impl MirDisplay for tree::Operation {
                     tree::BuiltinOp::RotrAssign => Punctuation::RotrAssign.as_str(),
                     tree::BuiltinOp::Inpt => Keyword::Inpt.as_str(),
                     tree::BuiltinOp::Prnt => Keyword::Prnt.as_str(),
+                    tree::BuiltinOp::Read => Keyword::Read.as_str(),
+                    tree::BuiltinOp::Wrte => Keyword::Wrte.as_str(),
                     tree::BuiltinOp::Exists => Punctuation::Exists.as_str(),
                     tree::BuiltinOp::Szof => Keyword::Szof.as_str(),
                     tree::BuiltinOp::Index | tree::BuiltinOp::Slice => "",
