@@ -81,6 +81,7 @@ pub fn finalize(
                                     "`{}` does not overload the `call` operator",
                                     &source[span]
                                 ),
+                                help: None,
                             },
                         ));
                     }
@@ -409,6 +410,7 @@ impl hir::Expr<hir::FinalPass> {
                                 hir::DirectiveKind::Wrte => Keyword::Wrte,
                             },
                         ),
+                        help: None,
                     },
                 ));
                 Ok(tree::Expr::Operation(tree::Operation {
@@ -887,6 +889,7 @@ impl hir::PickExpr<hir::FinalPass> {
                         severity: Severity::Warning,
                         category: crate::error::DiagnosticCategory::StaticAnalysis,
                         msg: "unreachable pattern".to_owned(),
+                        help: Some("consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm".to_owned()),
                     },
                 ));
             }
@@ -899,7 +902,7 @@ impl hir::PickExpr<hir::FinalPass> {
 
         let num_pats = pats.len();
         let mut iter = pats.into_iter();
-        let mut transformer = match iter.next().expect("should be caught by parser") {
+        let transformer = match iter.next().expect("should be caught by parser") {
             hir::PickPattern::Literal(x) => match x.val {
                 LitVal::None => todo!("jump with `none`"),
 

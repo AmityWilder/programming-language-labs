@@ -9,7 +9,9 @@
 
 use super::{EnvId, Value, tree};
 use crate::{
+    SYNTAX_STYLE_ANSI,
     exec::{FunId, LblId},
+    highlight::{style::StyleWrapper as _, syntax::Syntax, write_highlight},
     lex::{
         symbols::{BYTE_SUFFIX, SIGNED_SUFFIX, UNSIGNED_SUFFIX},
         token::{keyword::Keyword, punc::Punctuation},
@@ -174,7 +176,11 @@ impl MirDisplay for tree::Program {
             } else {
                 has_prev = true;
             }
-            write!(f, "{} ", Keyword::Fun)?;
+            write!(
+                f,
+                "{} ",
+                SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Fun)
+            )?;
             id.fmt(f)?;
             f.write_str("(")?;
             let mut has_prev = false;
@@ -186,7 +192,14 @@ impl MirDisplay for tree::Program {
                 }
                 param.fmt(f)?;
             }
-            f.write_str(") -> _ ")?;
+            write!(
+                f,
+                ") -> {} ",
+                SYNTAX_STYLE_ANSI
+                    .read()
+                    .typename
+                    .style("{the MIR does not concern itself with return types}")
+            )?;
             body.fmt(f)?;
         }
         Ok(())
@@ -238,7 +251,9 @@ impl MirDisplay for Value {
             Self::View { start, count } => {
                 write!(f, "[")?;
                 start.fmt(f)?;
-                write!(f, "; {count}]")
+                f.write_str("; ")?;
+                count.fmt(f)?;
+                f.write_str("]")
             }
         }
     }
@@ -246,67 +261,101 @@ impl MirDisplay for Value {
 
 impl MirDisplay for none {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(Keyword::None.as_str())
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI
+                .read()
+                .language_defined
+                .style(Keyword::None)
+        )
     }
 }
 
 impl MirDisplay for fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{{{self}}}", Keyword::Fail)
+        write!(
+            f,
+            "{}({self})",
+            SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Fail)
+        )
     }
 }
 
 impl MirDisplay for bool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if *self { Keyword::True } else { Keyword::Fals }.as_str())
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI.read().language_defined.style(if *self {
+                Keyword::True
+            } else {
+                Keyword::Fals
+            })
+        )
     }
 }
 
 impl MirDisplay for byte {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self}{BYTE_SUFFIX}")
+        let style = SYNTAX_STYLE_ANSI.read().number_literal;
+        write!(f, "{}{self}{BYTE_SUFFIX}{}", style.begin(), style.end())
     }
 }
 
 impl MirDisplay for uint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self}{UNSIGNED_SUFFIX}")
+        let style = SYNTAX_STYLE_ANSI.read().number_literal;
+        write!(f, "{}{self}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())
     }
 }
 
 impl MirDisplay for sint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self}{SIGNED_SUFFIX}")
+        let style = SYNTAX_STYLE_ANSI.read().number_literal;
+        write!(f, "{}{self}{SIGNED_SUFFIX}{}", style.begin(), style.end())
     }
 }
 
 impl MirDisplay for flpt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self}")
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI.read().number_literal.style_dbg(self)
+        )
     }
 }
 
 impl MirDisplay for char {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        write_highlight(
+            std::iter::once((format!("{self:?}").as_str(), Syntax::CharLiteral)),
+            f,
+            &*SYNTAX_STYLE_ANSI.read(),
+        )
     }
 }
 
 impl MirDisplay for text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        write_highlight(
+            std::iter::once((format!("{self:?}").as_str(), Syntax::TextLiteral)),
+            f,
+            &*SYNTAX_STYLE_ANSI.read(),
+        )
     }
 }
 
 impl MirDisplay for EnvId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        write!(f, "{}", SYNTAX_STYLE_ANSI.read().variable.style_dbg(self))
     }
 }
 
 impl MirDisplay for FunId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        write!(f, "{}", SYNTAX_STYLE_ANSI.read().callable.style_dbg(self))
     }
 }
 
@@ -433,7 +482,7 @@ impl MirDisplay for tree::Operation {
                 match nary {
                     Nary::Nullary => {
                         let [] = args else { return Err(fmt::Error) };
-                        f.write_str(sym)
+                        write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(sym))
                     }
                     Nary::UnaryPre => {
                         let [x] = args else { return Err(fmt::Error) };
@@ -467,7 +516,7 @@ impl MirDisplay for tree::Operation {
                         f.write_char(']')
                     }
                     Nary::Call => {
-                        f.write_str(sym)?;
+                        write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(sym))?;
                         f.write_char('(')?;
                         let mut has_prev = false;
                         for arg in args {
@@ -519,15 +568,18 @@ impl MirDisplay for tree::Loop {
             label.fmt(f)?;
             f.write_str(": ")?;
         }
-        write!(f, "{} ", Keyword::Loop)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Loop)
+        )?;
         block.fmt(f)
     }
 }
 
 impl MirDisplay for LblId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(id) = self;
-        write!(f, "lbl@{id:X}")
+        write!(f, "{:?}", SYNTAX_STYLE_ANSI.read().label.style_dbg(self))
     }
 }
 
@@ -545,7 +597,11 @@ impl MirDisplay for tree::Dfer {
             ret_param,
             on_pop,
         } = self;
-        f.write_str(Keyword::Dfer.as_str())?;
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Dfer)
+        )?;
         if let Some(ret_param) = ret_param {
             f.write_char('(')?;
             ret_param.fmt(f)?;
@@ -577,7 +633,11 @@ impl MirDisplay for tree::Cases {
         let mut has_prev = false;
         for case in cases {
             if has_prev {
-                write!(f, " {} ", Keyword::Or)?;
+                write!(
+                    f,
+                    " {} ",
+                    SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Or)
+                )?;
             } else {
                 has_prev = true;
             }
@@ -590,7 +650,11 @@ impl MirDisplay for tree::Cases {
 impl MirDisplay for tree::Case {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { pred, then } = self;
-        write!(f, "{} ", Keyword::If)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::If)
+        )?;
         pred.fmt(f)?;
         f.write_char(' ')?;
         then.fmt(f)
@@ -604,12 +668,21 @@ impl MirDisplay for tree::JumpTable {
             transformer,
             thens,
         } = self;
-        write!(f, "{} ", Keyword::Pick)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
+        )?;
         match transformer {
             tree::JumpLookup::Bools => {
                 f.write_str("(")?;
                 expr.fmt(f)?;
-                f.write_str(") -:> uint")?;
+                write!(
+                    f,
+                    ") {} {}",
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+                )?;
             }
 
             tf @ (tree::JumpLookup::AdjacentBytes(_)
@@ -628,7 +701,12 @@ impl MirDisplay for tree::JumpTable {
                 }
                 f.write_str(")")?;
                 if !matches!(tf, tree::JumpLookup::AdjacentUints(_)) {
-                    f.write_str(" -:> uint")?;
+                    write!(
+                        f,
+                        " {} {}",
+                        SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+                        SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+                    )?;
                 }
             }
 
@@ -638,7 +716,7 @@ impl MirDisplay for tree::JumpTable {
             | tree::JumpLookup::SparseChars(_) => return Err(fmt::Error), // TODO
 
             tree::JumpLookup::Strings(map) => {
-                f.write_str("table@[")?;
+                write!(f, "{}[", SYNTAX_STYLE_ANSI.read().keyword.style("table@"))?;
                 let mut has_prev = false;
                 for k in map.keys() {
                     if has_prev {
@@ -648,7 +726,7 @@ impl MirDisplay for tree::JumpTable {
                     }
                     write!(f, "{k:?}")?;
                 }
-                f.write_str("].find(")?;
+                write!(f, "]{}(", SYNTAX_STYLE_ANSI.read().keyword.style(".find"))?;
                 expr.fmt(f)?;
                 f.write_str(")")?;
             }
@@ -668,7 +746,11 @@ impl MirDisplay for tree::JumpTable {
 impl MirDisplay for tree::Give {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { value } = self;
-        write!(f, "{} ", Keyword::Give)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Give)
+        )?;
         value.fmt(f)?;
         f.write_char(';')
     }
@@ -677,7 +759,11 @@ impl MirDisplay for tree::Give {
 impl MirDisplay for tree::Fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { value } = self;
-        write!(f, "{} ", Keyword::Fail)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Fail)
+        )?;
         value.fmt(f)?;
         f.write_char(';')
     }
@@ -686,7 +772,11 @@ impl MirDisplay for tree::Fail {
 impl MirDisplay for tree::Skip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label } = self;
-        f.write_str(Keyword::Skip.as_str())?;
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Skip)
+        )?;
         if let Some(label) = label {
             f.write_char(' ')?;
             label.fmt(f)?;
@@ -698,7 +788,11 @@ impl MirDisplay for tree::Skip {
 impl MirDisplay for tree::Done {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label, value } = self;
-        write!(f, "{} ", Keyword::Done)?;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Done)
+        )?;
         if let Some(label) = label {
             label.fmt(f)?;
             f.write_str(" ")?;

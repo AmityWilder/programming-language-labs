@@ -190,7 +190,7 @@ pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::n
     char_literal: {
         foreground: Rgb(0xce, 0x91, 0x78)
     },
-    string_literal: {
+    text_literal: {
         foreground: Rgb(0xce, 0x91, 0x78)
     },
     escape_seq: {
@@ -519,9 +519,9 @@ impl Default for Cli {
             source_paths: Vec::new(),
             echo_src: false,
             scanner_tokens: false,
-            scanner_highlight: true,
+            scanner_highlight: false,
             preproc_tokens: false,
-            preproc_highlight: true, // TODO: should not be default!
+            preproc_highlight: false, // TODO: should not be default!
             dbg_ast: false,
             semantic_highlight: true,
             dbg_hir: false,
@@ -715,7 +715,7 @@ fn comp_file(
     // );
 
     // semantic highlighted
-    if config.scanner_highlight {
+    if config.semantic_highlight {
         println!();
         let id = unit.file;
         let code = &source[id];
@@ -801,14 +801,16 @@ fn comp_file(
             } else {
                 todo!("error: REPL cannot have modules");
             }
-            println!(
-                "{:#}",
-                DisplayHir {
-                    source,
-                    env: scope_env,
-                    hir: &unit,
-                }
-            );
+            if config.dbg_hir {
+                println!(
+                    "HIR: {:#}",
+                    DisplayHir {
+                        source,
+                        env: scope_env,
+                        hir: &unit,
+                    }
+                );
+            }
             Ok(unit)
         }
 
@@ -822,17 +824,17 @@ fn compile(
     diagnostics: &mut Vec<Diagnostic>,
     scope_env: &mut ScopeEnvironment,
 ) -> Result<Program, CheckDiagnostics> {
-    println!("--- per-file ---");
-
     let mut queue = source.iter().map(|(id, _)| id).collect::<VecDeque<_>>();
     let mut file_mod_ids = BTreeMap::new();
     let mut units = Vec::new();
     while let Some(id) = queue.pop_front() {
         let loc = source[id].loc();
-        println!(
-            "processing file {loc} (mod {})",
-            loc.name().unwrap_or("<REPL>")
-        );
+        if cfg!(false) {
+            println!(
+                "processing file {loc} (mod {})",
+                loc.name().unwrap_or("<REPL>")
+            );
+        }
         if let Ok(unit) = comp_file(
             config,
             source,
@@ -849,15 +851,27 @@ fn compile(
     }
     diagnostics.ok_or_err()?;
 
-    println!("all modules located and parsed");
-    println!("--- linking ---");
+    if cfg!(false) {
+        println!("all modules located and parsed");
+    }
+    println!(
+        "\n     {}Linking\x1b[0m\n",
+        Style::new()
+            .foreground(Color::BrightCyan)
+            .bold(true)
+            .begin(),
+    );
 
     // declaration analysis
-    println!("analyzing declarations...");
+    if cfg!(false) {
+        println!("analyzing declarations...");
+    }
     let units = units
         .into_iter()
         .map(|unit| {
-            println!("analyzing {:?}", unit.file);
+            if cfg!(false) {
+                println!("analyzing {:?}", unit.file);
+            }
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
@@ -888,12 +902,16 @@ fn compile(
     // declaration errors
     diagnostics.ok_or_err()?;
 
-    println!("analyzing scope...");
+    if cfg!(false) {
+        println!("analyzing scope...");
+    }
     let units = units
         .into_iter()
         .map(|unit| {
             // references
-            println!("linking {:?}", unit.file);
+            if cfg!(false) {
+                println!("linking {:?}", unit.file);
+            }
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
@@ -914,7 +932,9 @@ fn compile(
             })?;
 
             // literals
-            println!("parsing literals in {:?}", unit.file);
+            if cfg!(false) {
+                println!("parsing literals in {:?}", unit.file);
+            }
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
@@ -961,7 +981,6 @@ fn compile(
 
     // any remaining errors
     diagnostics.ok_or_err()?;
-    println!("--- compilation successful ---");
     Ok(prgm)
 }
 
@@ -982,17 +1001,73 @@ fn pop_trailing_newline(s: &mut String) {
 fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut Vec<Diagnostic>) {
     let mut scope_env = ScopeEnvironment::new();
     let res = compile(config, source_map, diagnostics, &mut scope_env);
+    println!();
 
+    let mut warnings: usize = 0;
+    let mut errors: usize = 0;
+    let mut has_prev = false;
     for e in diagnostics.iter() {
-        println!("{}\n", e.contextualize(source_map));
+        if has_prev {
+            println!();
+        } else {
+            has_prev = true;
+        }
+        println!("{}", e.contextualize(source_map));
+
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "`warnings` and `errors` are each subsets of `diagnostics`, which is a slice in memory and so must have a `usize` len"
+        )]
+        'acc: {
+            *match e.kind.severity() {
+                error::Severity::Warning => &mut warnings,
+                error::Severity::Error => &mut errors,
+                error::Severity::Info | error::Severity::Suggestion => break 'acc,
+            } += 1;
+        }
     }
     diagnostics.clear();
 
     if let Ok(prgm) = res {
+        if warnings > 0 {
+            println!(
+                "{}warning\x1b[0m: generated {warnings} warning{}",
+                Style::new()
+                    .foreground(Color::BrightGreen)
+                    .bold(true)
+                    .begin(),
+                if warnings == 1 { "" } else { "s" },
+            );
+        }
+        println!();
+        println!(
+            "    {}Finished\x1b[0m",
+            Style::new()
+                .foreground(Color::BrightGreen)
+                .bold(true)
+                .begin()
+        );
+        println!(
+            "     {}Running\x1b[0m",
+            Style::new()
+                .foreground(Color::BrightGreen)
+                .bold(true)
+                .begin()
+        );
         println!();
         if let Err(e) = run_program(&prgm) {
             eprintln!("runtime error: {e}");
         }
+    } else {
+        debug_assert_ne!(errors, 0, "should have an error if compilation failed");
+        println!(
+            "{}error\x1b[0m: could not compile due to {errors} previous error{}",
+            Style::new()
+                .foreground(Color::BrightGreen)
+                .bold(true)
+                .begin(),
+            if errors == 1 { "" } else { "s" },
+        );
     }
 }
 

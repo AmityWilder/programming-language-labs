@@ -93,12 +93,31 @@ pub fn escape_char(src: &str) -> Option<(usize, Result<char, ()>)> {
                     };
                     let num_start = base_len;
                     // ASCII digits
-                    let end = num_start.checked_add(digits).expect("should be a subset of the existing string");
-                    let len = base_len.checked_add(digits).expect("should be a subset of the existing string");
+                    let end = num_start.checked_add(digits).ok_or(src.len())?;
+                    let len = end;
                     src.get(num_start..end)
                         .and_then(|n| u8::from_str_radix(n, base).ok())
                         .map(|num| (len, char::from(num)))
                         .ok_or(len)
+                }
+
+                'u' => {
+                    if let Some('{') = iter.next() {
+                        #[expect(clippy::arithmetic_side_effects, reason = "already confirmed this character is in src at that position")]
+                        let num_start = base_len + '{'.len_utf8();
+                        if let Some(end) = src.find('}') {
+                            #[expect(clippy::arithmetic_side_effects, reason = "already confirmed this character is in src at that position")]
+                            let len = end + '}'.len_utf8();
+                            src.get(num_start..end)
+                                .and_then(|n| u32::from_str_radix(n, 16).ok().and_then(char::from_u32))
+                                .map(|ch| (len, ch))
+                                .ok_or(len)
+                        } else {
+                            Err(src.len())
+                        }
+                    } else {
+                        Err(base_len)
+                    }
                 }
 
                 // all other non-alphanumeric just output the literal symbol.

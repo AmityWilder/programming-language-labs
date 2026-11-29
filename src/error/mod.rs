@@ -270,6 +270,7 @@ pub enum DiagnosticKind {
         severity: Severity,
         category: DiagnosticCategory,
         msg: String,
+        help: Option<String>,
     },
 
     // ----------------------------
@@ -927,7 +928,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
     fn help(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let src = &self.source[self.error.span];
         match &self.error.kind {
-            DiagnosticKind::Other { .. } => f.write_str("TODO"),
+            DiagnosticKind::Other { help, .. } => f.write_str(help.as_deref().expect("caller should ensure there is a message")),
             DiagnosticKind::UnknownToken => {
                 write!(f, "try removing the character")
             }
@@ -1513,15 +1514,18 @@ impl Display for ContextDiagnostic<'_, '_> {
             render_code_refs(self.source, refs, f)?;
         }
 
-        write!(
-            f,
-            "{}help\x1b[0m: ",
-            Style::new()
-                .foreground(Color::BrightBlue)
-                .bold(true)
-                .begin()
-        )?;
-        self.help(f)?;
+        if !matches!(&self.error.kind, DiagnosticKind::Other { help: None, .. }) {
+            writeln!(f)?;
+            write!(
+                f,
+                "{}help\x1b[0m: ",
+                Style::new()
+                    .foreground(Color::BrightBlue)
+                    .bold(true)
+                    .begin()
+            )?;
+            self.help(f)?;
+        }
         Ok(())
     }
 }

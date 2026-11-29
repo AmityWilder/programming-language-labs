@@ -195,9 +195,15 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
     }
 
     fn render(&mut self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut has_prev = false;
         while !self.q.dferred.is_empty() {
             std::mem::swap(&mut self.q.upcoming, &mut self.q.dferred);
             while let Some(mut group) = CodeRefsGroup::new(self) {
+                if has_prev {
+                    writeln!(f)?;
+                } else {
+                    has_prev = true;
+                }
                 group.render(f)?;
             }
         }
@@ -357,7 +363,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
 
             self.prev_span = Some(*item.span());
         }
-        writeln!(
+        write!(
             f,
             "\n{}{:>max_linenum_width$} |\x1b[0m",
             LINE_PRELUDE_STYLE.begin(),

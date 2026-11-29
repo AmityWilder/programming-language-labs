@@ -78,7 +78,7 @@ pub struct SyntaxStyle<T, A> {
     /// Style for [`Syntax::CharLiteral`]
     pub char_literal: T,
     /// Style for [`Syntax::TextLiteral`]
-    pub string_literal: T,
+    pub text_literal: T,
     /// Style for [`Syntax::EscapeSeq`]
     pub escape_seq: T,
     /// Style for [`Syntax::LanguageDefined`]
@@ -135,7 +135,7 @@ where
             Syntax::Comment => &self.comment,
             Syntax::NumberLiteral => &self.number_literal,
             Syntax::CharLiteral => &self.char_literal,
-            Syntax::TextLiteral => &self.string_literal,
+            Syntax::TextLiteral => &self.text_literal,
             Syntax::EscapeSeq => &self.escape_seq,
             Syntax::LanguageDefined => &self.language_defined,
             Syntax::LanguageVariable => &self.language_variable,
@@ -178,7 +178,7 @@ impl<const N: usize> SyntaxStyle<Style, [Style; N]> {
             dimmed: Style::new(),
             number_literal: Style::new(),
             char_literal: Style::new(),
-            string_literal: Style::new(),
+            text_literal: Style::new(),
             escape_seq: Style::new(),
             language_defined: Style::new(),
             language_variable: Style::new(),
@@ -212,7 +212,7 @@ impl SyntaxStyle<Style, &[Style]> {
             dimmed: Style::new(),
             number_literal: Style::new(),
             char_literal: Style::new(),
-            string_literal: Style::new(),
+            text_literal: Style::new(),
             escape_seq: Style::new(),
             language_defined: Style::new(),
             language_variable: Style::new(),

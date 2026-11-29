@@ -92,14 +92,20 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
                 );
                 return Ok(hir::LinkedMod(subid));
             }
-            Err(e) => self.diagnostics.push(Diagnostic::new(
-                decl.span().within_file(self.file),
-                DiagnosticKind::Other {
-                    severity: Severity::Error,
-                    category: StaticAnalysis,
-                    msg: format!("failed to declare submodule: {e:?}"),
-                },
-            )),
+            Err(e) => {
+                use crate::analyzer::static_env::scope::CreateSubmoduleError;
+                self.diagnostics.push(Diagnostic::new(
+                    decl.span().within_file(self.file),
+                    DiagnosticKind::Other {
+                        severity: Severity::Error,
+                        category: StaticAnalysis,
+                        msg: format!("failed to declare submodule: {e:?}"),
+                        help: Some(match e {
+                            CreateSubmoduleError::DuplicateChild(_) => "try renaming the submodule of this declaration, or delete the declaration if it is a duplicate".to_owned(),
+                        }),
+                    },
+                ))
+            }
         }
         Err(CheckDiagnostics)
     }
@@ -212,6 +218,7 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
                                 .decl
                                 .display_loc(self.source)
                         ),
+                        help: Some("try renaming the item in this declaration, or remove it if it is a mistake".to_owned()),
                     },
                 ));
                 Err(CheckDiagnostics)
@@ -310,6 +317,10 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                         severity: Severity::Error,
                         category: StaticAnalysis,
                         msg: "no library with this name exists in the project".to_owned(),
+                        // TODO: this obviously shouldn't be the case forever
+                        help: Some("relative module paths are not a feature currently, all module paths must start with a library.\n\
+                            the \"main\" program in a Batscript project is considered a library, so paths relative to your project must start with your project name.\n\n\
+                            or check if you made a typo in the library name.".to_owned()),
                     },
                 ));
                 CheckDiagnostics
@@ -330,6 +341,7 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                                 severity: Severity::Error,
                                 category: StaticAnalysis,
                                 msg: format!("no submodule with this name exists in {prev_name}"),
+                                help: Some("check if you made a typo, or if the project structure may have changed".to_owned()),
                             },
                         ));
                         CheckDiagnostics
@@ -519,6 +531,7 @@ impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
                             .decl
                             .display_loc(self.source)
                     ),
+                    help: Some("consider renaming one of the labels to ensure clarity regarding where jumps are intended to go".to_owned()),
                 },
             ));
         }
@@ -613,6 +626,7 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
                                             category: StaticAnalysis,
                                             msg: format!("integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`. \
                                                 in other words, `{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`"),
+                                            help: None,
                                         },
                                     ));
                                 }

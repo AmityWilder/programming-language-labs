@@ -217,9 +217,7 @@ pub struct UndeclaredModuleError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CreateSubmoduleError {
-    /// The parent module was never declared
-    UnknownParent(UndeclaredModuleError),
-    /// The parent module was declared, but the child module was already present in that parent
+    /// The child module was already present in that parent
     DuplicateChild(DuplicateModuleError),
 }
 
@@ -306,7 +304,7 @@ impl ScopeEnvironment {
         let id = ModId(self.modules.len());
         self.modules
             .get_mut(parent.0)
-            .ok_or(CreateSubmoduleError::UnknownParent(UndeclaredModuleError))?
+            .expect("should not declare a submodule of another module")
             .def
             .decl_submodule(name.clone(), id)
             .map_err(CreateSubmoduleError::DuplicateChild)?;
