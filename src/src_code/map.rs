@@ -6,6 +6,7 @@ use crate::{
         span::{FileId, RelSpan, Span, usize_to_uspan},
     },
 };
+use std::num::NonZero;
 
 #[derive(Debug, PartialEq)]
 pub struct SourceMap {
@@ -139,10 +140,41 @@ impl SourceMap {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct LineCharRange {
+    start_line: NonZero<uspan>,
+    start_col: NonZero<uspan>,
+    end_line: NonZero<uspan>,
+    end_col: NonZero<uspan>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpanLoc<'src> {
     source: &'src SourceCode,
     span: RelSpan,
+}
+impl SpanLoc<'_> {
+    /// The `line_char` of both are equal
+    pub fn linecol_eq(&self, other: &SpanLoc<'_>) -> bool {
+        self.line_char_range() == other.line_char_range()
+    }
+
+    fn line_char_range(&self) -> LineCharRange {
+        let (start_line, start_col) = self
+            .source
+            .line_char(self.span.start)
+            .expect("span should be in file it's from");
+        let (end_line, end_col) = self
+            .source
+            .line_char(self.span.end)
+            .expect("span should be in file it's from");
+        LineCharRange {
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+        }
+    }
 }
 
 impl RelSpan {
@@ -165,19 +197,19 @@ impl std::fmt::Display for SpanLoc<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let code = self.source;
         write!(f, "{}", code.loc())?;
-        let (start_linenum, start_charnum) = code
-            .line_char(self.span.start)
-            .expect("span should be in file it's from");
-        let (end_linenum, end_charnum) = code
-            .line_char(self.span.end)
-            .expect("span should be in file it's from");
-        write!(f, ":{start_linenum}")?;
-        if end_linenum != start_linenum {
-            write!(f, "-{end_linenum}")?;
+        let LineCharRange {
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+        } = self.line_char_range();
+        write!(f, ":{start_line}")?;
+        if end_line != start_line {
+            write!(f, "-{end_line}")?;
         }
-        write!(f, ":{start_charnum}")?;
-        if end_charnum != start_charnum {
-            write!(f, "-{end_charnum}")?;
+        write!(f, ":{start_col}")?;
+        if end_col != start_col {
+            write!(f, "-{end_col}")?;
         }
         Ok(())
     }

@@ -1416,72 +1416,79 @@ impl Display for ContextDiagnostic<'_, '_> {
                 .bold(true)
                 .begin()
         )?;
-        self.error.span.display_loc(self.source).fmt(f)?;
-        let mut is_from_expansion = false;
-        for data in self.source.lookup_macro_recursive(self.error.span) {
-            is_from_expansion = true;
-            write!(
-                f,
-                " {}expanded from\x1b[0m ",
-                Style::new()
-                    .foreground(Color::BrightBlue)
-                    .bold(true)
-                    .begin()
-            )?;
-            data.origin().display_loc(self.source).fmt(f)?;
-        }
-        // preprocessed file code
-        let proc_code = &self.source[self.error.span.file];
-        if !is_from_expansion && let Some(og) = proc_code.loc().original() {
-            write!(
-                f,
-                " {}-->\x1b[0m ",
-                Style::new()
-                    .foreground(Color::BrightBlue)
-                    .bold(true)
-                    .begin()
-            )?;
+        let mut iter = self
+            .source
+            .lookup_macro_recursive(self.error.span)
+            .peekable();
+        if iter.peek().is_some() {
+            self.error.span.display_loc(self.source).fmt(f)?;
+            for data in iter {
+                write!(
+                    f,
+                    " {}expanded from\x1b[0m ",
+                    Style::new()
+                        .foreground(Color::BrightBlue)
+                        .bold(true)
+                        .begin()
+                )?;
+                data.origin().display_loc(self.source).fmt(f)?;
+            }
+        } else {
+            // preprocessed file code
+            let proc_code = &self.source[self.error.span.file];
+            if let Some(og) = proc_code.loc().original() {
+                // span in the preprocessed file
+                let proc_span = self.error.span.rel;
 
-            // span in the preprocessed file
-            let proc_span = self.error.span.rel;
+                let mut delta: uspan = 0;
+                for data in proc_code.expansions() {
+                    let proc = data.dest();
+                    match proc.partial_cmp(&proc_span) {
+                        Some(std::cmp::Ordering::Less) => {
+                            // wrapping arithmetic is associative and commutative.
+                            // any overflow caused by the addition will be undone by a corrosponding
+                            // underflow in the subtraction.
+                            delta = delta
+                                .wrapping_add(data.origin().len())
+                                .wrapping_sub(proc.len());
+                        }
 
-            let mut delta: uspan = 0;
-            for data in proc_code.expansions() {
-                let proc = data.dest();
-                match proc.partial_cmp(&proc_span) {
-                    Some(std::cmp::Ordering::Less) => {
-                        // wrapping arithmetic is associative and commutative.
-                        // any overflow caused by the addition will be undone by a corrosponding
-                        // underflow in the subtraction.
-                        delta = delta
-                            .wrapping_add(data.origin().len())
-                            .wrapping_sub(proc.len());
-                    }
+                        Some(std::cmp::Ordering::Greater) => {
+                            // ignore
+                        }
 
-                    Some(std::cmp::Ordering::Greater) => {
-                        // ignore
-                    }
-
-                    Some(std::cmp::Ordering::Equal) | None => {
-                        unreachable!(
-                            "macro expansions come from separate calls, they should never overlap\
+                        Some(std::cmp::Ordering::Equal) | None => {
+                            unreachable!(
+                                "macro expansions come from separate calls, they should never overlap\
                             \n      proc: {proc:?}\
                             \n proc_span: {proc_span:?}"
-                        )
+                            )
+                        }
                     }
                 }
+
+                // span in the unprocessed file
+                let unproc_span = RelSpan(Range {
+                    start: proc_span.start.wrapping_add(delta),
+                    end: proc_span.end.wrapping_add(delta),
+                });
+
+                let a = self.error.span.display_loc(self.source);
+                let b = unproc_span.within_file(og).display_loc(self.source);
+                // not the same location, show both
+                if !a.linecol_eq(&b) {
+                    a.fmt(f)?;
+                    write!(
+                        f,
+                        " {}-->\x1b[0m ",
+                        Style::new()
+                            .foreground(Color::BrightBlue)
+                            .bold(true)
+                            .begin()
+                    )?;
+                }
+                b.fmt(f)?;
             }
-
-            // span in the unprocessed file
-            let unproc_span = RelSpan(Range {
-                start: proc_span.start.wrapping_add(delta),
-                end: proc_span.end.wrapping_add(delta),
-            });
-
-            unproc_span
-                .within_file(og)
-                .display_loc(self.source)
-                .fmt(f)?;
         }
         writeln!(f)?;
 
