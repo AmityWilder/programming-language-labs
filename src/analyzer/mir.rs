@@ -400,7 +400,7 @@ impl hir::Expr<hir::FinalPass> {
                         severity: Severity::Info,
                         category: crate::error::DiagnosticCategory::StaticAnalysis,
                         msg: format!(
-                            "directives are nullary operators. while this may appear to be a value, it is a shorthand for `{}()`",
+                            "directives are builtin functions. this may look like a value, but it is equivalent to `{}()`",
                             match x.kind {
                                 hir::DirectiveKind::Inpt => Keyword::Inpt,
                                 hir::DirectiveKind::Prnt => Keyword::Prnt,
