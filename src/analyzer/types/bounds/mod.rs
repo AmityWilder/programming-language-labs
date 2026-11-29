@@ -348,7 +348,7 @@ impl Display for TypeBound<'_> {
                 let mut has_prev = false;
                 for bound in bounds {
                     if has_prev {
-                        SYNTAX_STYLE_ANSI.keyword.alt_style(sep).fmt(f)?;
+                        SYNTAX_STYLE_ANSI.read().keyword.alt_style(sep).fmt(f)?;
                     }
                     has_prev = true;
                     parenthesize_if_needed(bound, f)?;
@@ -357,20 +357,20 @@ impl Display for TypeBound<'_> {
             }
 
             Self::Not(bound) => {
-                SYNTAX_STYLE_ANSI.keyword.alt_style("!").fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().keyword.alt_style("!").fmt(f)?;
                 parenthesize_if_needed(bound, f)
             }
 
             Self::Exactly(ty) => {
-                SYNTAX_STYLE_ANSI.keyword.alt_style("only ").fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().keyword.alt_style("only ").fmt(f)?;
                 ty.fmt(f)
             }
 
             Self::Has { member, req } => {
-                SYNTAX_STYLE_ANSI.keyword.alt_style("has ").fmt(f)?;
-                SYNTAX_STYLE_ANSI.variable.alt_style(member).fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().keyword.alt_style("has ").fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().variable.alt_style(member).fmt(f)?;
                 if let Some(req) = req {
-                    SYNTAX_STYLE_ANSI.keyword.alt_style(": ").fmt(f)?;
+                    SYNTAX_STYLE_ANSI.read().keyword.alt_style(": ").fmt(f)?;
                     req.fmt(f)
                 } else {
                     Ok(())
@@ -382,9 +382,9 @@ impl Display for TypeBound<'_> {
             Self::Supports { .. } => todo!(),
 
             Self::Satisfies { var, pred } => {
-                SYNTAX_STYLE_ANSI.keyword.alt_style("for(").fmt(f)?;
-                SYNTAX_STYLE_ANSI.variable.alt_style(var).fmt(f)?;
-                SYNTAX_STYLE_ANSI.keyword.alt_style("): ").fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().keyword.alt_style("for(").fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().variable.alt_style(var).fmt(f)?;
+                SYNTAX_STYLE_ANSI.read().keyword.alt_style("): ").fmt(f)?;
                 pred.fmt(f)
             }
         }

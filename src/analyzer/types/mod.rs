@@ -189,7 +189,11 @@ impl Display for ArrayType<'_> {
         f.write_str("[")?;
         item.fmt(f)?;
         f.write_str("; ")?;
-        SYNTAX_STYLE_ANSI.number_literal.alt_style(len).fmt(f)?;
+        SYNTAX_STYLE_ANSI
+            .read()
+            .number_literal
+            .alt_style(len)
+            .fmt(f)?;
         f.write_str("]")
     }
 }
@@ -252,7 +256,7 @@ impl Display for OrType {
             Self::Nevr => "nevr",
             Self::Fail => "fail",
         };
-        SYNTAX_STYLE_ANSI.typename.alt_style(name).fmt(f)
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(name).fmt(f)
     }
 }
 
@@ -305,7 +309,7 @@ impl Display for Fallible<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { then, or } = self;
         then.fmt(f)?;
-        SYNTAX_STYLE_ANSI.keyword.alt_style(" | ").fmt(f)?;
+        SYNTAX_STYLE_ANSI.read().keyword.alt_style(" | ").fmt(f)?;
         or.fmt(f)
     }
 }
@@ -345,7 +349,7 @@ impl<'src> From<RecType<'src>> for AbstractType<'src> {
 impl Display for RecType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { name, .. } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
     }
 }
 
@@ -396,7 +400,7 @@ impl<'src> From<SupType<'src>> for AbstractType<'src> {
 impl Display for SupType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { name, .. } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
     }
 }
 
@@ -459,7 +463,7 @@ impl<'src> From<SubType<'src>> for AbstractType<'src> {
 impl Display for SubType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { name, .. } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
     }
 }
 
@@ -513,7 +517,7 @@ impl<'src> From<CatType<'src>> for AbstractType<'src> {
 impl Display for CatType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { name, .. } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(name).fmt(f) // TODO: what if there are multiple with the same name?
     }
 }
 
@@ -549,7 +553,7 @@ impl<'src> From<FunShape<'src>> for AbstractType<'src> {
 impl Display for FunShape<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { params, ret } = self;
-        SYNTAX_STYLE_ANSI.keyword.alt_style("fun").fmt(f)?;
+        SYNTAX_STYLE_ANSI.read().keyword.alt_style("fun").fmt(f)?;
         f.write_str("(")?;
         let mut has_prev = false;
         for param in params {
@@ -595,7 +599,7 @@ impl Display for FunType<'_> {
         let Self { name, shape } = self;
         shape.fmt(f)?;
         f.write_str("{")?;
-        SYNTAX_STYLE_ANSI.callable.alt_style(name).fmt(f)?;
+        SYNTAX_STYLE_ANSI.read().callable.alt_style(name).fmt(f)?;
         f.write_str("}")
     }
 }
@@ -665,6 +669,7 @@ impl From<PrimitiveType> for AbstractType<'_> {
 impl Display for PrimitiveType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         SYNTAX_STYLE_ANSI
+            .read()
             .typename
             .alt_style(match self {
                 Self::None => "none",
@@ -852,7 +857,7 @@ pub struct GenericType<'src> {
 impl Display for GenericType<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { ident, params } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(ident).fmt(f)?;
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(ident).fmt(f)?;
         f.write_str("<")?;
         let mut has_prev = false;
         for param in params {
@@ -885,7 +890,7 @@ pub struct GenericParam<'src> {
 impl Display for GenericParam<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { ident, .. } = self;
-        SYNTAX_STYLE_ANSI.typename.alt_style(ident).fmt(f)
+        SYNTAX_STYLE_ANSI.read().typename.alt_style(ident).fmt(f)
     }
 }
 
@@ -945,7 +950,11 @@ impl Display for AbstractType<'_> {
         match self {
             Self::Concrete(t) => t.fmt(f),
             Self::Opaque(t) => {
-                SYNTAX_STYLE_ANSI.keyword.alt_style("opaque ").fmt(f)?;
+                SYNTAX_STYLE_ANSI
+                    .read()
+                    .keyword
+                    .alt_style("opaque ")
+                    .fmt(f)?;
                 t.fmt(f)
             }
             Self::Generic(t) => t.fmt(f),

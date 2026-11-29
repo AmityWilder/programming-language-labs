@@ -329,7 +329,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                                 "should have no linebreaks\n token: {lex:?}"
                             );
                         });
-                write_highlight(line_tokens, f, &SYNTAX_STYLE_ANSI)?;
+                write_highlight(line_tokens, f, &*SYNTAX_STYLE_ANSI.read())?;
                 write!(
                     f,
                     "\n{}{:>max_linenum_width$} |{}  ",

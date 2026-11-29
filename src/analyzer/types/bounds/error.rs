@@ -145,7 +145,7 @@ impl TypeBound<'_> {
                 write!(
                     f,
                     "a member `{:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member)
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member)
                 )?;
                 if let Some(req) = req {
                     write!(f, " satisfying `{:#}`", Aliased::new(req.as_ref()))?;
@@ -295,7 +295,7 @@ struct MetaType(usize);
 
 impl Display for MetaType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let style = SYNTAX_STYLE_ANSI.typename;
+        let style = SYNTAX_STYLE_ANSI.read().typename;
         if f.alternate() {
             style.begin().fmt(f)?;
         }
@@ -396,7 +396,7 @@ where
             if let Some((index, b)) = b {
                 f.write_str(" from the ")?;
                 if let Some((index, kind)) = index {
-                    let style = SYNTAX_STYLE_ANSI.number_literal;
+                    let style = SYNTAX_STYLE_ANSI.read().number_literal;
                     style.begin().fmt(f)?;
                     if let Some(n) = index.checked_add(1) {
                         let th = match n % 10 {
@@ -416,7 +416,7 @@ where
                     write!(
                         f,
                         " `{:#}`-separated sub-bound of ",
-                        SYNTAX_STYLE_ANSI.keyword.alt_style(match kind {
+                        SYNTAX_STYLE_ANSI.read().keyword.alt_style(match kind {
                             Combinator::All => "+",
                             Combinator::Any => "|",
                             Combinator::One => "/",
@@ -587,7 +587,7 @@ impl Display for ExampleRec<'_, '_, '_> {
                 has_prev = true;
                 f.write_str(" ")?;
             }
-            SYNTAX_STYLE_ANSI.variable.alt_style(key).fmt(f)?;
+            SYNTAX_STYLE_ANSI.read().variable.alt_style(key).fmt(f)?;
             if let Some(val) = val {
                 f.write_str(": ")?;
                 val.fmt(f)?;
@@ -1382,7 +1382,7 @@ impl Reason for AllowedBoundReason<'_> {
                 write!(
                     f,
                     "neither requires nor denies a type from having the member `{:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member),
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member),
                 )
             }
 
@@ -1752,7 +1752,7 @@ impl Reason for SatisfiedBoundReason<'_> {
                 writeln!(
                     f,
                     "a member `{:#}` is present:",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member)
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member)
                 )?;
                 {
                     let _depth = LocalDepth::new();
@@ -1832,7 +1832,7 @@ impl Reason for SatisfiedBoundReason<'_> {
                 write!(
                     f,
                     "has a member, `{:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member)
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member)
                 )
             }
 
@@ -1847,7 +1847,7 @@ impl Reason for SatisfiedBoundReason<'_> {
                 write!(
                     f,
                     "has a member, `{:#}`, satisfying the bound `{:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member),
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member),
                     Aliased::new(inner)
                 )
             }
@@ -2095,7 +2095,7 @@ impl Reason for UnsatisfiedBoundReason<'_> {
                 writeln!(
                     f,
                     "a member `{:#}` exists:",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member),
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member),
                 )?;
                 {
                     let _depth = LocalDepth::new();
@@ -2183,7 +2183,7 @@ impl Reason for UnsatisfiedBoundReason<'_> {
                 write!(
                     f,
                     "has no member `{:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member)
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member)
                 )
             }
 
@@ -2198,7 +2198,7 @@ impl Reason for UnsatisfiedBoundReason<'_> {
                 write!(
                     f,
                     "has the member `{0:#}`, but `{0:#}` does not fulfill `{1:#}`",
-                    SYNTAX_STYLE_ANSI.variable.alt_style(member),
+                    SYNTAX_STYLE_ANSI.read().variable.alt_style(member),
                     Aliased::new(req.as_ref())
                 )
             }

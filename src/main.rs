@@ -31,6 +31,8 @@
     try_trait_v2_residual,
     titlecase,
     option_into_flat_iter,
+    sync_nonpoison,
+    nonpoison_rwlock,
 )]
 #![forbid(
     clippy::missing_safety_doc,
@@ -151,6 +153,7 @@ use exec::{env::Environment, tree::Program};
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
+    sync::nonpoison::RwLock,
 };
 
 mod analyzer;
@@ -174,7 +177,7 @@ mod tests;
 
 /// The style table currently being used
 // TODO: make this configurable by file(?)
-pub const SYNTAX_STYLE_ANSI: SyntaxStyle<Style, [Style; 3]> = syntax_style! {
+pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::new(syntax_style! {
     normal: {},
     comment: {
         foreground: Rgb(0x6a, 0x99, 0x55)
@@ -266,7 +269,7 @@ pub const SYNTAX_STYLE_ANSI: SyntaxStyle<Style, [Style; 3]> = syntax_style! {
     invalid: {
         foreground: BrightRed
     }
-};
+});
 
 /// # Panics
 /// This function may panic if `pos` is not a valid index in `src`
@@ -329,49 +332,48 @@ fn print_highlighted<'src, I, T, A>(
                 def,
                 field: _,
             } = data
+                && let Some(span) = line_span.intersection(*exp)
             {
-                if let Some(span) = line_span.intersection(*exp) {
-                    has_annotation = true;
-                    print!(" {}{:>line_num_width$}   ", MSG_STYLE.begin(), "");
-                    for _ in line_span.start..span.0.start {
-                        print!(" ");
-                    }
-                    if span.is_empty() {
-                        print!("↖ (empty)");
-                    } else {
-                        for _ in span.0 {
-                            print!("~");
-                        }
-                    }
-                    print!(" expanded from `\x1b[0m");
-                    let call_code = &source[call.file];
-                    for (lexeme, syntax) in highlight(
-                        call_code
-                            .span_tokens(call.rel)
-                            .map(|(span, kind)| (&call_code[span], kind)),
-                    ) {
-                        print!("{}", syntax_style[syntax].style(lexeme));
-                    }
-                    print!(
-                        "\x1b[0m{}` <--\x1b[0m {}",
-                        MSG_STYLE.begin(),
-                        call.display_loc(source)
-                    );
-                    print!(" {}as defined in `\x1b[0m", MSG_STYLE.begin());
-                    let def_code = &source[def.file];
-                    for (lexeme, syntax) in highlight(
-                        def_code
-                            .span_tokens(def.rel)
-                            .map(|(span, kind)| (&def_code[span], kind)),
-                    ) {
-                        print!("{}", syntax_style[syntax].style(lexeme));
-                    }
-                    println!(
-                        "\x1b[0m{}` <--\x1b[0m {}",
-                        MSG_STYLE.begin(),
-                        def.display_loc(source)
-                    );
+                has_annotation = true;
+                print!(" {}{:>line_num_width$}   ", MSG_STYLE.begin(), "");
+                for _ in line_span.start..span.0.start {
+                    print!(" ");
                 }
+                if span.is_empty() {
+                    print!("↖ (empty)");
+                } else {
+                    for _ in span.0 {
+                        print!("~");
+                    }
+                }
+                print!(" expanded from `\x1b[0m");
+                let call_code = &source[call.file];
+                for (lexeme, syntax) in highlight(
+                    call_code
+                        .span_tokens(call.rel)
+                        .map(|(span, kind)| (&call_code[span], kind)),
+                ) {
+                    print!("{}", syntax_style[syntax].style(lexeme));
+                }
+                print!(
+                    "\x1b[0m{}` <--\x1b[0m {}",
+                    MSG_STYLE.begin(),
+                    call.display_loc(source)
+                );
+                print!(" {}as defined in `\x1b[0m", MSG_STYLE.begin());
+                let def_code = &source[def.file];
+                for (lexeme, syntax) in highlight(
+                    def_code
+                        .span_tokens(def.rel)
+                        .map(|(span, kind)| (&def_code[span], kind)),
+                ) {
+                    print!("{}", syntax_style[syntax].style(lexeme));
+                }
+                println!(
+                    "\x1b[0m{}` <--\x1b[0m {}",
+                    MSG_STYLE.begin(),
+                    def.display_loc(source)
+                );
             }
         }
         if has_annotation {
@@ -639,7 +641,7 @@ fn comp_file(
             code,
             code.tokens().iter().map(|(rel, kind)| (&code[rel], kind)),
             code.expansions(),
-            &SYNTAX_STYLE_ANSI,
+            &*SYNTAX_STYLE_ANSI.read(),
         );
         println!();
     }
@@ -670,7 +672,7 @@ fn comp_file(
                 code,
                 code.tokens().iter().map(|(rel, kind)| (&code[rel], kind)),
                 code.expansions(),
-                &SYNTAX_STYLE_ANSI,
+                &*SYNTAX_STYLE_ANSI.read(),
             );
             println!();
         }
@@ -755,7 +757,13 @@ fn comp_file(
                 .skip_while(|(x, _)| x.end <= prev_end)
                 .map(|(span, kind)| (&code[span], kind).get_syntax()),
         ); // consume remaining tokens
-        print_highlighted(source, code, tokens, code.expansions(), &SYNTAX_STYLE_ANSI);
+        print_highlighted(
+            source,
+            code,
+            tokens,
+            code.expansions(),
+            &*SYNTAX_STYLE_ANSI.read(),
+        );
         println!();
     }
 

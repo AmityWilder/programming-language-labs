@@ -21,7 +21,7 @@ mod helpers {
 
     impl LispOp for str {
         fn fmt_op(&self, _source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            fmt::Display::fmt(&SYNTAX_STYLE_ANSI.keyword.alt_style(self), f)
+            fmt::Display::fmt(&SYNTAX_STYLE_ANSI.read().keyword.alt_style(self), f)
         }
     }
 
@@ -141,7 +141,7 @@ where
     fn fmt_value(self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (span, kind) = self;
         let src = source.get(span).expect("AST spans should be valid");
-        write_highlight(once((src, kind)), f, &SYNTAX_STYLE_ANSI)
+        write_highlight(once((src, kind)), f, &*SYNTAX_STYLE_ANSI.read())
     }
 }
 

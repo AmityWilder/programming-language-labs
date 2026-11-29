@@ -237,7 +237,7 @@ impl HirDisplay for ItemId {
         write!(
             f,
             "{}\x1b[94m{{",
-            SYNTAX_STYLE_ANSI[kind.syntax()].style(&source[decl]),
+            SYNTAX_STYLE_ANSI.read()[kind.syntax()].style(&source[decl]),
         )?;
         if let Some(parent) = parent {
             f.write_str("\x1b[0m")?;
@@ -279,7 +279,7 @@ impl HirDisplay for ModId {
         write!(
             f,
             "{}\x1b[92m{{{}}}\x1b[0m",
-            SYNTAX_STYLE_ANSI[Syntax::Modname].style(&module.name),
+            SYNTAX_STYLE_ANSI.read()[Syntax::Modname].style(&module.name),
             self
         )
     }

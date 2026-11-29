@@ -1216,7 +1216,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                 } else {
                     writeln!(f, "\nthe following overloads exist:")?;
                     for ((arg,), ret) in candidates {
-                        SYNTAX_STYLE_ANSI[Syntax::Keyword].style(Keyword::Fun).fmt(f)?;
+                        SYNTAX_STYLE_ANSI.read()[Syntax::Keyword].style(Keyword::Fun).fmt(f)?;
 
                         f.write_str(" ")?;
                         if *side == OpSide::Prefix {
