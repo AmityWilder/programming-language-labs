@@ -1430,7 +1430,9 @@ impl Display for ContextDiagnostic<'_, '_> {
             )?;
             data.origin().display_loc(self.source).fmt(f)?;
         }
-        if !is_from_expansion && let Some(og) = self.source[self.error.span.file].loc().original() {
+        // preprocessed file code
+        let proc_code = &self.source[self.error.span.file];
+        if !is_from_expansion && let Some(og) = proc_code.loc().original() {
             write!(
                 f,
                 "  {}-->\x1b[0m ",
@@ -1442,9 +1444,6 @@ impl Display for ContextDiagnostic<'_, '_> {
 
             // span in the preprocessed file
             let proc_span = self.error.span.rel;
-
-            // preprocessed file code
-            let proc_code = &self.source[self.error.span.file];
 
             let mut delta: uspan = 0;
             for data in proc_code.expansions() {
