@@ -1446,61 +1446,17 @@ impl Display for ContextDiagnostic<'_, '_> {
             // preprocessed file code
             let proc_code = &self.source[self.error.span.file];
 
-            let mut add: uspan = 0;
-            let mut sub: uspan = 0;
+            let mut delta: uspan = 0;
             for data in proc_code.expansions() {
                 let proc = data.dest();
                 match proc.partial_cmp(&proc_span) {
                     Some(std::cmp::Ordering::Less) => {
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "all of the origins are physically present in the unprocessed file,
-                                      so the sum of their bytes should not exceed the total bytes in that file
-                                      (which must fit in uspan)."
-                        )]
-                        (add += data.origin().len());
-
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "all of the destinations are physically present in the processed file,
-                                      so the sum of their bytes should not exceed the total bytes in that file
-                                      (which must fit in uspan)."
-                        )]
-                        (sub += proc.len());
-
-                        // NOTE: while every origin is physically present in a file,
-                        // and every destination is physically present in a file,
-                        // there is no one file in which all of BOTH are present.
-                        //
-                        // consider a hypothetical architecture where uspan::MAX is 255:
-                        // let's say the unprocessed file has 120 bytes of macro origins,
-                        // which process into 230 bytes of expanded data.
-                        // the delta is 110 bytes. this fits in our uspan.
-                        //
-                        // however, if we tried adding them together, we would get 350 bytes.
-                        // 350 > 255, so it would not fit in our hypothetical uspan,
-                        // despite every number involved representing a physical byte range
-                        // capable of being represented with our uspan.
-                        //
-                        // why not just store them together in one integer?
-                        //
-                        // continuing our hypothetical with a 1-byte uspan, imagine
-                        // we have an unprocessed file "A" containing 255 bytes of macro origins,
-                        // which process into 0 bytes of expanded data.
-                        // (perhaps the entire file is definitions).
-                        //
-                        // and say we have another unprocessed file "B" containing 2 bytes of
-                        // macro origins, which expand into 255 bytes of expanded data.
-                        // (perhaps the entire file is `\a`, defined in another file, with a
-                        // 255 byte definition).
-                        //
-                        // Batscript needs to be able to handle both of these files.
-                        //
-                        // file "A" has a delta of -255 bytes, since every one of them is stripped.
-                        // file "B" has a delta of +253 bytes, since 2 bytes are replaced with 255.
-                        // a uspan-sized, signed integer cannot store both -255 and +253; its range
-                        // would only be -128 through +127. so instead, we store both the positive
-                        // and negative parts of the delta, allowing us to add them together at the end.
+                        // wrapping arithmetic is associative and commutative.
+                        // any overflow caused by the addition will be undone by a corrosponding
+                        // underflow in the subtraction.
+                        delta = delta
+                            .wrapping_add(data.origin().len())
+                            .wrapping_sub(proc.len());
                     }
 
                     Some(std::cmp::Ordering::Greater) => {
@@ -1509,7 +1465,7 @@ impl Display for ContextDiagnostic<'_, '_> {
 
                     Some(std::cmp::Ordering::Equal) | None => {
                         unreachable!(
-                            "should never overlap\
+                            "macro expansions come from separate calls, they should never overlap\
                             \n      proc: {proc:?}\
                             \n proc_span: {proc_span:?}"
                         )
@@ -1519,11 +1475,8 @@ impl Display for ContextDiagnostic<'_, '_> {
 
             // span in the unprocessed file
             let unproc_span = RelSpan(Range {
-                // the final spans are guaranteed to fit in uspan, since the offset refers to a position in the original source code.
-                // however, the added/subtracted bytes may, individually, exceed uspan::MAX.
-                // by performing wrapping operations, any overflow caused by one will be cancelled out by the other wrapping back around.
-                start: proc_span.start.wrapping_add(add).wrapping_sub(sub),
-                end: proc_span.end.wrapping_add(add).wrapping_sub(sub),
+                start: proc_span.start.wrapping_add(delta),
+                end: proc_span.end.wrapping_add(delta),
             });
 
             unproc_span
