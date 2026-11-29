@@ -163,7 +163,6 @@ mod exec;
 mod highlight;
 mod lex;
 mod parse;
-mod parser;
 mod pre;
 mod regex;
 mod spec_ops;
