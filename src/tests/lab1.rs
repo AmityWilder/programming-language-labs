@@ -148,28 +148,40 @@ mod scan {
             fn test_scan_number_simple() {
                 const SOURCE: &str = "5";
                 assert_eq!(test_lex(SOURCE), &[(SOURCE, Ok(TokenKind::NumberLit))]);
-                assert_eq!(SOURCE.parse::<NumberLiteral>(), Ok(NumberLiteral::Sint(5)));
+                assert_eq!(
+                    SOURCE.parse::<NumberLiteral>(),
+                    Ok(NumberLiteral::Sint(5, false))
+                );
             }
 
             #[test]
             fn test_scan_number_multidigit() {
                 const SOURCE: &str = "35";
                 assert_eq!(test_lex(SOURCE), &[(SOURCE, Ok(TokenKind::NumberLit))]);
-                assert_eq!(SOURCE.parse::<NumberLiteral>(), Ok(NumberLiteral::Sint(35)));
+                assert_eq!(
+                    SOURCE.parse::<NumberLiteral>(),
+                    Ok(NumberLiteral::Sint(35, false))
+                );
             }
 
             #[test]
             fn test_scan_number_underscored() {
                 const SOURCE: &str = "3_5";
                 assert_eq!(test_lex(SOURCE), &[(SOURCE, Ok(TokenKind::NumberLit))]);
-                assert_eq!(SOURCE.parse::<NumberLiteral>(), Ok(NumberLiteral::Sint(35)));
+                assert_eq!(
+                    SOURCE.parse::<NumberLiteral>(),
+                    Ok(NumberLiteral::Sint(35, false))
+                );
             }
 
             #[test]
             fn test_scan_number_multi_underscored() {
                 const SOURCE: &str = "3__5";
                 assert_eq!(test_lex(SOURCE), &[(SOURCE, Ok(TokenKind::NumberLit))]);
-                assert_eq!(SOURCE.parse::<NumberLiteral>(), Ok(NumberLiteral::Sint(35)));
+                assert_eq!(
+                    SOURCE.parse::<NumberLiteral>(),
+                    Ok(NumberLiteral::Sint(35, false))
+                );
             }
 
             #[test]
@@ -178,7 +190,7 @@ mod scan {
                 assert_eq!(test_lex(SOURCE), &[(SOURCE, Ok(TokenKind::NumberLit))]);
                 assert_eq!(
                     SOURCE.parse::<NumberLiteral>(),
-                    Ok(NumberLiteral::Flpt(2.5))
+                    Ok(NumberLiteral::Flpt(2.5,))
                 );
             }
 

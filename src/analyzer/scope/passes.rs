@@ -6,7 +6,10 @@ use crate::{
     error::{
         CheckDiagnostics, Diagnostic, DiagnosticCategory::StaticAnalysis, DiagnosticKind, Severity,
     },
-    lex::token::{CharLiteral, NumberLiteral, TextLiteral},
+    lex::{
+        symbols::SIGNED_SUFFIX,
+        token::{CharLiteral, NumberLiteral, TextLiteral},
+    },
     parse::ast::{self, AstNode as _},
     src_code::{
         map::SourceMap,
@@ -598,15 +601,32 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
 
                     ast::LiteralKind::Bool(x) => hir::LinkedLiteralValue::Bool(x),
 
-                    ast::LiteralKind::Number => match lex.parse::<NumberLiteral>().map_err(|e| {
-                        self.diagnostics.push(Diagnostic::new(span, e.into()));
-                        CheckDiagnostics
-                    })? {
-                        NumberLiteral::Byte(x) => hir::LinkedLiteralValue::Byte(x),
-                        NumberLiteral::Uint(x) => hir::LinkedLiteralValue::Uint(x),
-                        NumberLiteral::Sint(x) => hir::LinkedLiteralValue::Sint(x),
-                        NumberLiteral::Flpt(x) => hir::LinkedLiteralValue::Flpt(x),
-                    },
+                    ast::LiteralKind::Number => {
+                        match lex
+                            .parse::<NumberLiteral>()
+                            .inspect(|n| {
+                                if matches!(n, NumberLiteral::Sint(_, false)) {
+                                    self.diagnostics.push(Diagnostic::new(
+                                        span,
+                                        DiagnosticKind::Other {
+                                            severity: Severity::Info,
+                                            category: StaticAnalysis,
+                                            msg: format!("integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`. \
+                                                in other words, `{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`"),
+                                        },
+                                    ));
+                                }
+                            })
+                            .map_err(|e| {
+                                self.diagnostics.push(Diagnostic::new(span, e.into()));
+                                CheckDiagnostics
+                            })? {
+                            NumberLiteral::Byte(x) => hir::LinkedLiteralValue::Byte(x),
+                            NumberLiteral::Uint(x) => hir::LinkedLiteralValue::Uint(x),
+                            NumberLiteral::Sint(x, _) => hir::LinkedLiteralValue::Sint(x),
+                            NumberLiteral::Flpt(x) => hir::LinkedLiteralValue::Flpt(x),
+                        }
+                    }
 
                     ast::LiteralKind::Char => hir::LinkedLiteralValue::Char(
                         lex.parse::<CharLiteral>()

@@ -258,7 +258,8 @@ pub enum PuncKind {
 pub enum NumberLiteral {
     Byte(byte),
     Uint(uint),
-    Sint(sint),
+    /// Boolean represents whether it was suffixed
+    Sint(sint, bool),
     Flpt(flpt),
 }
 
@@ -297,10 +298,9 @@ impl std::str::FromStr for NumberLiteral {
             } else if let Some(s) = s.strip_suffix(UNSIGNED_SUFFIX) {
                 s.parse().map(Self::Uint)
             } else {
-                s.strip_suffix(SIGNED_SUFFIX)
-                    .unwrap_or(&s)
-                    .parse()
-                    .map(Self::Sint)
+                let x = s.strip_suffix(SIGNED_SUFFIX);
+                let is_suffixed = x.is_some();
+                x.unwrap_or(&s).parse().map(|n| Self::Sint(n, is_suffixed))
             }
             .map_err(|_| NumberLiteralError::InvalidNumLiteral(NumErrorKind::InvalidInt))
         }
