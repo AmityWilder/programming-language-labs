@@ -461,7 +461,7 @@ define_token_eq! {
         // Functional
         // ----------------------------
 
-        /// Returns the number of bytes in the type (the size of the type)
+        /// Returns the number of bytes in the type (the size of the type), or the number of elements in a view-like
         Szof = "szof",
 
         /// Outputs the value to stdout

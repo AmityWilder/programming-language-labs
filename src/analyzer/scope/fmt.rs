@@ -329,23 +329,6 @@ impl HirDisplay for hir::PrimitiveType {
     }
 }
 
-impl HirDisplay for hir::UnlinkedTypename {
-    fn fmt(
-        &self,
-        source: &SourceMap,
-        file: FileId,
-        _env: &ScopeEnvironment,
-        f: &mut fmt::Formatter<'_>,
-    ) -> fmt::Result {
-        let Self(x) = self;
-        let crate::parse::ast::Typename { path, name } = x;
-        for part in path {
-            write!(f, "{}::", &source[file][part.name])?;
-        }
-        f.write_str(&source[file][*name])
-    }
-}
-
 impl<S: hir::HirPass> HirDisplay for hir::GenericParam<S> {
     fn fmt(
         &self,
@@ -1106,6 +1089,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Expr<S> {
             hir::Expr::Index(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Call(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Literal(inner) => inner.fmt(source, file, env, f),
+            hir::Expr::Sequence(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Directive(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Variable(inner) => inner.fmt(source, file, env, f),
         }
@@ -1314,6 +1298,28 @@ impl HirDisplay for hir::LinkedLiteral {
     ) -> fmt::Result {
         let Self { span: _, val } = self;
         val.fmt(source, file, env, f)
+    }
+}
+
+impl<S: hir::HirPass> HirDisplay for hir::Sequence<S> {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        let Self { items } = self;
+        f.write_str("[")?;
+        let mut has_prev = false;
+        for item in items {
+            if has_prev {
+                f.write_str(", ")?;
+            }
+            has_prev = true;
+            item.fmt(source, file, env, f)?;
+        }
+        f.write_str("]")
     }
 }
 

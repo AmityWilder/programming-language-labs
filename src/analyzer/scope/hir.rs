@@ -298,12 +298,19 @@ pub trait Visitor<S: HirPass>:
             LabelRef = <Self as LabelRefVisitor<S::LabelRef>>::Value,
             Literal = <Self as LiteralVisitor<S::Literal>>::Value,
         >;
+
+    fn visit_seq_dcl(
+        &mut self,
+        x: Vec<Expr<S>>,
+    ) -> Result<Vec<Expr<Self::Output>>, CheckDiagnostics> {
+        x.walk(self)
+    }
 }
 
 pub trait TreeWalk<V, S>
 where
     S: HirPass,
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output;
 
@@ -312,7 +319,7 @@ where
 
 impl<V, S: HirPass, T> TreeWalk<V, S> for Box<T>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
     T: TreeWalk<V, S>,
 {
     type Output = Box<T::Output>;
@@ -324,7 +331,7 @@ where
 
 impl<V, S: HirPass, T> TreeWalk<V, S> for Option<T>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
     T: TreeWalk<V, S>,
 {
     type Output = Option<T::Output>;
@@ -336,7 +343,7 @@ where
 
 impl<V, S: HirPass, T> TreeWalk<V, S> for Vec<T>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
     T: TreeWalk<V, S>,
 {
     type Output = Vec<T::Output>;
@@ -350,7 +357,7 @@ where
 
 impl<V, S: HirPass, T> TreeWalk<V, S> for VecDeque<T>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
     T: TreeWalk<V, S>,
 {
     type Output = VecDeque<T::Output>;
@@ -364,7 +371,7 @@ where
 
 impl<V, S: HirPass, T> TreeWalk<V, S> for Box<[T]>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
     T: TreeWalk<V, S>,
 {
     type Output = Box<[T::Output]>;
@@ -387,7 +394,7 @@ macro_rules! Walkable {
     } => {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = $Type<V::Output>;
 
@@ -406,7 +413,7 @@ macro_rules! Walkable {
     } => {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = $Type<V::Output>;
 
@@ -430,7 +437,7 @@ macro_rules! Walkable {
     }=> {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = $Type<V::Output>;
 
@@ -448,7 +455,7 @@ macro_rules! Walkable {
     } => {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = Self;
 
@@ -464,7 +471,7 @@ macro_rules! Walkable {
     } => {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = Self;
 
@@ -480,7 +487,7 @@ macro_rules! Walkable {
     } => {
         impl<V, S: HirPass> TreeWalk<V, S> for $Type
         where
-            V: Visitor<S>,
+            V: ?Sized + Visitor<S>,
         {
             type Output = Self;
 
@@ -498,7 +505,7 @@ pub struct HirUnit<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for HirUnit<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = HirUnit<V::Output>;
 
@@ -572,13 +579,7 @@ impl From<ast::NamespacePathPart> for NamespacePathPart {
     }
 }
 
-pub struct UnlinkedTypename(pub ast::Typename);
-
-impl From<ast::Typename> for UnlinkedTypename {
-    fn from(value: ast::Typename) -> Self {
-        Self(value)
-    }
-}
+pub type UnlinkedTypename = UnlinkedVar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedTypename(pub TypeId);
@@ -587,7 +588,7 @@ pub struct GenericParam<S: HirPass>(pub S::ItemDcl);
 
 impl<V, S: HirPass> TreeWalk<V, S> for GenericParam<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = GenericParam<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
@@ -629,7 +630,7 @@ pub struct TypeInstance<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for TypeInstance<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = TypeInstance<V::Output>;
 
@@ -735,7 +736,7 @@ pub enum AssocTypeSource<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for AssocTypeSource<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = AssocTypeSource<V::Output>;
 
@@ -817,7 +818,7 @@ pub struct ComboBound<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for ComboBound<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = ComboBound<V::Output>;
 
@@ -878,7 +879,7 @@ pub struct MemberBound<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for MemberBound<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = MemberBound<V::Output>;
 
@@ -929,7 +930,7 @@ pub struct ExprBound<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for ExprBound<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = ExprBound<V::Output>;
 
@@ -1034,7 +1035,7 @@ pub struct BindingPattern<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for BindingPattern<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = BindingPattern<V::Output>;
 
@@ -1052,7 +1053,7 @@ pub enum PickPattern<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for PickPattern<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = PickPattern<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
@@ -1145,7 +1146,7 @@ pub struct DeclMod<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclMod<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclMod<V::Output>;
 
@@ -1201,7 +1202,7 @@ pub struct DeclOn<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclOn<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclOn<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
@@ -1258,7 +1259,7 @@ pub struct SelfParam<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for SelfParam<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = SelfParam<V::Output>;
 
@@ -1292,7 +1293,7 @@ pub struct DeclFun<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclFun<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclFun<V::Output>;
 
@@ -1371,7 +1372,7 @@ pub struct FunParam<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for FunParam<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = FunParam<V::Output>;
 
@@ -1403,7 +1404,7 @@ pub struct DeclRec<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclRec<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclRec<V::Output>;
 
@@ -1461,7 +1462,7 @@ pub struct Field<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for Field<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = Field<V::Output>;
 
@@ -1492,7 +1493,7 @@ pub struct DeclCat<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclCat<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclCat<V::Output>;
 
@@ -1537,7 +1538,7 @@ pub struct Discriminant<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for Discriminant<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = Discriminant<V::Output>;
 
@@ -1569,7 +1570,7 @@ pub struct DeclUni<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclUni<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclUni<V::Output>;
 
@@ -1594,13 +1595,14 @@ pub enum Expr<S: HirPass> {
     Index(Box<Subscript<S>>),
     Call(Box<FnCall<S>>),
     Literal(S::Literal),
+    Sequence(Box<Sequence<S>>),
     Directive(Directive),
     Variable(S::VarRef),
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for Expr<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = Expr<V::Output>;
 
@@ -1612,6 +1614,7 @@ where
             Self::Index(x) => x.walk(visitor).map(Expr::Index),
             Self::Call(x) => x.walk(visitor).map(Expr::Call),
             Self::Literal(x) => visitor.visit_literal(x).map(Expr::Literal),
+            Self::Sequence(x) => x.walk(visitor).map(Expr::Sequence),
             Self::Directive(x) => x.walk(visitor).map(Expr::Directive),
             Self::Variable(x) => visitor.visit_var_ref(x).map(Expr::Variable),
         }
@@ -1627,11 +1630,12 @@ impl From<ast::Expr> for Expr<UnlinkedPass> {
             ast::Expr::Index(inner) => Self::Index(Box::new((*inner).into())),
             ast::Expr::Call(inner) => Self::Call(Box::new((*inner).into())),
             ast::Expr::Literal(inner) => Self::Literal(inner.into()),
+            ast::Expr::Sequence(inner) => Self::Sequence(Box::new((*inner).into())),
             ast::Expr::Directive(inner) => Self::Directive(inner.into()),
-            ast::Expr::Member(_) => todo!("members"),
+            ast::Expr::Member(x) => todo!("member: {x:?}"),
             ast::Expr::Variable(inner) => Self::Variable(inner.into()),
             ast::Expr::Grouping(inner) => (*inner).into(),
-            ast::Expr::Type(_) => todo!("type in expression"),
+            ast::Expr::Type(x) => todo!("type in expression: {x:?}"),
         }
     }
 }
@@ -1662,7 +1666,7 @@ pub struct Binary<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for Binary<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = Binary<V::Output>;
 
@@ -1703,7 +1707,7 @@ pub struct Unary<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for Unary<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = Unary<V::Output>;
 
@@ -1731,6 +1735,37 @@ impl From<ast::Unary> for Unary<UnlinkedPass> {
             op,
             operand: operand.into(),
             side,
+        }
+    }
+}
+
+pub struct Sequence<S: HirPass> {
+    pub items: Vec<Expr<S>>,
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Sequence<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Sequence<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { items } = self;
+        let items = visitor.visit_seq_dcl(items);
+        Ok(Sequence { items: items? })
+    }
+}
+
+impl From<ast::Sequence> for Sequence<UnlinkedPass> {
+    fn from(
+        ast::Sequence {
+            open: _,
+            items,
+            close: _,
+        }: ast::Sequence,
+    ) -> Self {
+        Self {
+            items: items.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1917,7 +1952,7 @@ pub struct DeclPvt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclPvt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclPvt<V::Output>;
 
@@ -1944,7 +1979,7 @@ pub struct DeclLet<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DeclLet<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DeclLet<V::Output>;
 
@@ -2180,7 +2215,7 @@ pub struct LoopStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for LoopStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = LoopStmt<V::Output>;
 
@@ -2209,7 +2244,7 @@ pub struct CordStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for CordStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = CordStmt<V::Output>;
 
@@ -2239,7 +2274,7 @@ pub struct RepStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for RepStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = RepStmt<V::Output>;
 
@@ -2265,7 +2300,7 @@ pub struct ForStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for ForStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = ForStmt<V::Output>;
 
@@ -2341,7 +2376,7 @@ pub struct DoneStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for DoneStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = DoneStmt<V::Output>;
 
@@ -2378,7 +2413,7 @@ pub struct SkipStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for SkipStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = SkipStmt<V::Output>;
 
@@ -2409,7 +2444,7 @@ pub struct BlockStmt<S: HirPass> {
 
 impl<V, S: HirPass> TreeWalk<V, S> for BlockStmt<S>
 where
-    V: Visitor<S>,
+    V: ?Sized + Visitor<S>,
 {
     type Output = BlockStmt<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {

@@ -172,7 +172,7 @@ impl LispArgs for [ast::Decl] {
                     }
                 }
 
-                ast::Decl::Fun(f) => {
+                ast::Decl::Fun(_f) => {
                     // TODO
                 }
 
@@ -217,7 +217,7 @@ impl LispDisplay for ast::DeclMod {
 }
 
 impl LispDisplay for ast::DeclOn {
-    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, _source: &SourceCode, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
         todo!("format `on`")
     }
 }
@@ -344,6 +344,14 @@ impl LispDisplay for ast::Literal {
     }
 }
 
+impl LispDisplay for ast::Sequence {
+    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        LispCall::new("array", source, f)
+            .write_arg_iter(self.items.as_slice(), source)
+            .finish()
+    }
+}
+
 impl LispDisplay for ast::Directive {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         (self.kw_span, TokenKind::from(self.kw.to_keyword())).fmt_value(source, f)
@@ -391,6 +399,7 @@ impl LispDisplay for ast::Expr {
             Self::Index(inner) => inner.fmt(source, f),
             Self::Call(inner) => inner.fmt(source, f),
             Self::Literal(inner) => inner.fmt(source, f),
+            Self::Sequence(inner) => inner.fmt(source, f),
             Self::Directive(inner) => inner.fmt(source, f),
             Self::Variable(inner) => inner.fmt(source, f),
             Self::Member(inner) => inner.fmt(source, f),
@@ -692,20 +701,6 @@ impl LispDisplay for ast::TypeInstance {
                 .finish()
         } else {
             self.name.fmt(source, f)
-        }
-    }
-}
-
-impl LispDisplay for ast::Typename {
-    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = (self.name, Syntax::Typename);
-        if self.path.is_empty() {
-            LispCall::new("::", source, f)
-                .write_arg_iter(&self.path, source)
-                .write_arg(name, source)
-                .finish()
-        } else {
-            name.fmt_value(source, f)
         }
     }
 }

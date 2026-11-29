@@ -115,6 +115,8 @@ impl<T: Default, U, E, L> Default for ControlFlow<E, T, U, L> {
     }
 }
 
+// TODO: make distinct types for literal vs runtime values
+
 #[derive(Debug, Clone, PartialEq, PartialOrd, Default)]
 pub enum Value {
     #[default]

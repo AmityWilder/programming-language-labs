@@ -362,7 +362,8 @@ impl Expectable for Grouping {
 pub struct Sequence {
     /// `[`
     pub open: RelSpan,
-    pub expr: Expr,
+    /// Comma-separated list (commas are not stored)
+    pub items: Vec<Expr>,
     /// `]`
     pub close: RelSpan,
 }
@@ -380,7 +381,9 @@ impl AstNode for Sequence {
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence {
     fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.expr.visit_spans(brack_depth.wrapping_add(1), visit);
+        for item in &self.items {
+            item.visit_spans(brack_depth.wrapping_add(1), visit);
+        }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -695,38 +698,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PrimitiveType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Typename {
-    pub path: Vec<NamespacePathPart>,
-    /// Identifier
-    pub name: RelSpan,
-}
-
-impl AstNode for Typename {
-    fn span_start(&self) -> uspan {
-        self.path
-            .first()
-            .map_or(self.name.start, NamespacePathPart::span_start)
-    }
-
-    fn span_end(&self) -> uspan {
-        self.name.end
-    }
-}
-
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Typename {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        for part in &self.path {
-            part.visit_spans(brack_depth, visit);
-        }
-        visit(self.name, Syntax::Typename);
-    }
-}
+pub type Typename = Variable;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeInstance {
     pub name: Typename,
     pub args: Option<GenericArgs>,
+}
+
+impl Expectable for TypeInstance {
+    const EXPECTED: ExpectedToken = ExpectedToken::Typename;
 }
 
 impl AstNode for TypeInstance {
@@ -1516,6 +1497,9 @@ pub enum Expr {
     Index(Box<Subscript>),
     Call(Box<FnCall>),
     Literal(Literal),
+    /// Array literal
+    Sequence(Box<Sequence>),
+    // TODO: `rec` literal
     Directive(Directive),
     Member(Member),
     Variable(Variable),

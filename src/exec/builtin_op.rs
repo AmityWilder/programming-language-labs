@@ -447,7 +447,7 @@ mod inner {
                                 (Value::Var(_), _) => todo!("index reference"),
 
                                 (arr, idx) => todo!(
-                                    "error: incompatible: {arr:?}[{idx:?}]\nremember: only uint can be used for indexing"
+                                    "error: incompatible: {arr:?}[{idx:?}]\n remember: only uint can be used for indexing"
                                 ),
                             }
                         }
@@ -459,22 +459,14 @@ mod inner {
                             let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
                             Value::Uint(match x {
                                 Value::None => 0,
-
-                                Value::Fail(_) => todo!("size of fail"),
-
-                                Value::Bool(_)
-                                | Value::Byte(_)
-                                | Value::Uint(_)
-                                | Value::Sint(_)
-                                | Value::Flpt(_) => {
-                                    unimplemented!(
-                                        "szof represents len at runtime, numbers don't have a len. should have been baked in by static analysis"
-                                    )
-                                }
                                 Value::Char(ch) => ch.len_utf8(),
                                 Value::Text(s) => s.len(),
                                 Value::Var(_) => todo!("reference size"),
                                 Value::View { start: _, count } => count,
+
+                                x => todo!(
+                                    "error: incompatible: cardinality of {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
+                                ),
                             })
                         }
                         Self::Xor => {

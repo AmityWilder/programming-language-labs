@@ -1,6 +1,6 @@
 use crate::{
     analyzer::{
-        scope::hir::{self, HirPass, UnlinkedPass},
+        scope::hir::{self, HirPass, TreeWalk as _, UnlinkedPass},
         static_env::{ModId, scope::ScopeEnvironment},
     },
     error::{
@@ -346,6 +346,14 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
 
 impl hir::Visitor<PostDeclPass> for VarRefVisitor<'_, '_, '_> {
     type Output = PostVarRefPass;
+
+    fn visit_seq_dcl(
+        &mut self,
+        x: Vec<hir::Expr<PostDeclPass>>,
+    ) -> Result<Vec<hir::Expr<Self::Output>>, CheckDiagnostics> {
+        // TODO
+        x.walk(self)
+    }
 }
 
 // rebuild scope
@@ -464,20 +472,24 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
         &mut self,
         x: hir::UnlinkedTypename,
     ) -> Result<Self::Value, CheckDiagnostics> {
-        let hir::UnlinkedTypename(ast::Typename { path, name }) = x;
-        if path.is_empty() {
-            let ident = name.within_file(self.file);
-            let name = &self.source[ident];
-            self.env[self.mod_id]
-                .lookup_item(name)
-                .map(hir::LinkedTypename)
-                .ok_or_else(|| {
-                    self.diagnostics
-                        .push(Diagnostic::new(ident, DiagnosticKind::UnknownVar));
-                    CheckDiagnostics
-                })
+        let hir::UnlinkedVar(ast::Variable { path, ident }) = x;
+        if let Some(path) = path {
+            if path.is_empty() {
+                let span = ident.within_file(self.file);
+                let ident = &self.source[span];
+                self.env[self.mod_id]
+                    .lookup_item(ident)
+                    .map(hir::LinkedTypename)
+                    .ok_or_else(|| {
+                        self.diagnostics
+                            .push(Diagnostic::new(span, DiagnosticKind::UnknownVar));
+                        CheckDiagnostics
+                    })
+            } else {
+                Ok(todo!("type path"))
+            }
         } else {
-            Ok(todo!("type path"))
+            Ok(todo!("`me` type"))
         }
     }
 }

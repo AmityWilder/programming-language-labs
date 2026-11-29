@@ -391,6 +391,7 @@ impl hir::Expr<hir::FinalPass> {
             hir::Expr::Index(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Call(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Literal(x) => x.finalize(funcs, source, file, env, diagnostics),
+            hir::Expr::Sequence(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Variable(x) => x.finalize(funcs, source, file, env, diagnostics),
 
             hir::Expr::Directive(x) => {
@@ -612,6 +613,7 @@ impl hir::FnCall<hir::FinalPass> {
             }
 
             hir::Expr::Literal(_) => todo!("error: can't call literal"),
+            hir::Expr::Sequence(_) => todo!("error: can't call array"),
         };
         Ok(tree::Expr::Operation(tree::Operation {
             what,
@@ -674,6 +676,20 @@ impl hir::LinkedLiteral {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<tree::Expr, CheckDiagnostics> {
         self.val.finalize(funcs, source, file, env, diagnostics)
+    }
+}
+
+impl hir::Sequence<hir::FinalPass> {
+    fn finalize(
+        self,
+        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        source: &SourceMap,
+        file: FileId,
+        env: &mut ScopeEnvironment,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Result<tree::Expr, CheckDiagnostics> {
+        let Self { items } = self;
+        todo!("mir sequence")
     }
 }
 
