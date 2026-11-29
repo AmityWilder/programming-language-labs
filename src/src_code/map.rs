@@ -134,7 +134,7 @@ impl SourceMap {
     pub fn lookup_macro_recursive(&self, mut span: Span) -> impl Iterator<Item = &ExpansionData> {
         std::iter::from_fn(move || {
             let Span { file, rel } = span;
-            self[file].expansion(rel).inspect(|x| span = x.call)
+            self[file].expansion(rel).inspect(|x| span = *x.origin())
         })
     }
 }
@@ -171,10 +171,12 @@ impl std::fmt::Display for SpanLoc<'_> {
         let (end_linenum, end_charnum) = code
             .line_char(self.span.end)
             .expect("span should be in file it's from");
-        write!(f, ":{start_linenum}:{start_charnum}")?;
+        write!(f, ":{start_linenum}")?;
         if end_linenum != start_linenum {
-            write!(f, "-{end_linenum}:{end_charnum}")?;
-        } else if end_charnum != start_charnum {
+            write!(f, "-{end_linenum}")?;
+        }
+        write!(f, ":{start_charnum}")?;
+        if end_charnum != start_charnum {
             write!(f, "-{end_charnum}")?;
         }
         Ok(())

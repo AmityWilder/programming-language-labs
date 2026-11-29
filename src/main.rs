@@ -30,6 +30,7 @@
     try_trait_v2,
     try_trait_v2_residual,
     titlecase,
+    option_into_flat_iter,
 )]
 #![forbid(
     clippy::missing_safety_doc,
@@ -311,6 +312,7 @@ fn print_highlighted<'src, I, T, A>(
         .len();
     for (i, (highlighted_line, line_span)) in buf.lines().zip(code.line_content_spans()).enumerate()
     {
+        const MSG_STYLE: Style = Style::new().foreground(Color::BrightCyan).bold(true);
         let line_range = buf
             .substr_range(highlighted_line)
             .expect("lines should be substrings of buf");
@@ -320,49 +322,56 @@ fn print_highlighted<'src, I, T, A>(
             i.strict_add(1)
         );
         let mut has_annotation = false;
-        for x in expansions {
-            const MSG_STYLE: Style = Style::new().foreground(Color::BrightCyan).bold(true);
-            if let Some(span) = line_span.intersection(x.exp) {
-                has_annotation = true;
-                print!(" {}{:>line_num_width$}   ", MSG_STYLE.begin(), "");
-                for _ in line_span.start..span.0.start {
-                    print!(" ");
-                }
-                if span.is_empty() {
-                    print!("↖ (empty)");
-                } else {
-                    for _ in span.0 {
-                        print!("~");
+        for data in expansions {
+            if let ExpansionData::Call {
+                exp,
+                call,
+                def,
+                field: _,
+            } = data
+            {
+                if let Some(span) = line_span.intersection(*exp) {
+                    has_annotation = true;
+                    print!(" {}{:>line_num_width$}   ", MSG_STYLE.begin(), "");
+                    for _ in line_span.start..span.0.start {
+                        print!(" ");
                     }
+                    if span.is_empty() {
+                        print!("↖ (empty)");
+                    } else {
+                        for _ in span.0 {
+                            print!("~");
+                        }
+                    }
+                    print!(" expanded from `\x1b[0m");
+                    let call_code = &source[call.file];
+                    for (lexeme, syntax) in highlight(
+                        call_code
+                            .span_tokens(call.rel)
+                            .map(|(span, kind)| (&call_code[span], kind)),
+                    ) {
+                        print!("{}", syntax_style[syntax].style(lexeme));
+                    }
+                    print!(
+                        "\x1b[0m{}` <--\x1b[0m {}",
+                        MSG_STYLE.begin(),
+                        call.display_loc(source)
+                    );
+                    print!(" {}as defined in `\x1b[0m", MSG_STYLE.begin());
+                    let def_code = &source[def.file];
+                    for (lexeme, syntax) in highlight(
+                        def_code
+                            .span_tokens(def.rel)
+                            .map(|(span, kind)| (&def_code[span], kind)),
+                    ) {
+                        print!("{}", syntax_style[syntax].style(lexeme));
+                    }
+                    println!(
+                        "\x1b[0m{}` <--\x1b[0m {}",
+                        MSG_STYLE.begin(),
+                        def.display_loc(source)
+                    );
                 }
-                print!(" expanded from `\x1b[0m");
-                let call_code = &source[x.call.file];
-                for (lexeme, syntax) in highlight(
-                    call_code
-                        .span_tokens(x.call.rel)
-                        .map(|(span, kind)| (&call_code[span], kind)),
-                ) {
-                    print!("{}", syntax_style[syntax].style(lexeme));
-                }
-                print!(
-                    "\x1b[0m{}` <--\x1b[0m {}",
-                    MSG_STYLE.begin(),
-                    x.call.display_loc(source)
-                );
-                print!(" {}as defined in `\x1b[0m", MSG_STYLE.begin());
-                let def_code = &source[x.def.file];
-                for (lexeme, syntax) in highlight(
-                    def_code
-                        .span_tokens(x.def.rel)
-                        .map(|(span, kind)| (&def_code[span], kind)),
-                ) {
-                    print!("{}", syntax_style[syntax].style(lexeme));
-                }
-                println!(
-                    "\x1b[0m{}` <--\x1b[0m {}",
-                    MSG_STYLE.begin(),
-                    x.def.display_loc(source)
-                );
             }
         }
         if has_annotation {
@@ -477,6 +486,13 @@ CliParser! {
         #[option("semantic-highlight")]
         semantic_highlight: bool,
 
+        /// Display the high-level intermediate representations
+        #[option("dbg-hir")]
+        dbg_hir: bool,
+        /// Display the mid-level intermediate representation
+        #[option("dbg-mir")]
+        dbg_mir: bool,
+
         /// Perform evaluation of the code
         #[option("do-eval")]
         do_eval: bool,
@@ -507,6 +523,8 @@ impl Default for Cli {
             preproc_highlight: true, // TODO: should not be default!
             dbg_ast: false,
             semantic_highlight: true,
+            dbg_hir: false,
+            dbg_mir: true, // TODO: should not be default!
             do_eval: true,
             echo_exprs: false,
             print_errors: true,
@@ -838,16 +856,18 @@ fn compile(
                 .expect("should have been defined by `analyze_module_tree`");
             let mut visitor = DeclVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
             unit.walk(&mut visitor).inspect(|hir| {
-                println!(
-                    "HIR:\n{:#}",
-                    DisplayHir {
-                        source,
-                        env: scope_env,
-                        hir,
-                    }
-                );
-                #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                if config.dbg_hir {
+                    println!(
+                        "HIR:\n{:#}",
+                        DisplayHir {
+                            source,
+                            env: scope_env,
+                            hir,
+                        }
+                    );
+                    #[cfg(all(debug_assertions, false))]
+                    scope_env[mod_id].debug_exports();
+                }
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
@@ -872,16 +892,18 @@ fn compile(
                 .expect("should have been defined by `analyze_module_tree`");
             let mut visitor = VarRefVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
             let unit = unit.walk(&mut visitor).inspect(|hir| {
-                println!(
-                    "linked HIR:\n{:#}",
-                    DisplayHir {
-                        source,
-                        env: scope_env,
-                        hir,
-                    }
-                );
-                #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                if config.dbg_hir {
+                    println!(
+                        "linked HIR:\n{:#}",
+                        DisplayHir {
+                            source,
+                            env: scope_env,
+                            hir,
+                        }
+                    );
+                    #[cfg(all(debug_assertions, false))]
+                    scope_env[mod_id].debug_exports();
+                }
             })?;
 
             // literals
@@ -891,16 +913,18 @@ fn compile(
                 .expect("should have been defined by `analyze_module_tree`");
             let mut visitor = LitVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
             unit.walk(&mut visitor).inspect(|hir| {
-                println!(
-                    "HIR:\n{:#}",
-                    DisplayHir {
-                        source,
-                        env: scope_env,
-                        hir,
-                    }
-                );
-                #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                if config.dbg_hir {
+                    println!(
+                        "HIR:\n{:#}",
+                        DisplayHir {
+                            source,
+                            env: scope_env,
+                            hir,
+                        }
+                    );
+                    #[cfg(all(debug_assertions, false))]
+                    scope_env[mod_id].debug_exports();
+                }
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
@@ -924,7 +948,9 @@ fn compile(
     // MIR errors
     diagnostics.ok_or_err()?;
 
-    println!("MIR:\n{:#}", DisplayMir { mir: &prgm });
+    if config.dbg_mir {
+        println!("MIR:\n{:#}", DisplayMir { mir: &prgm });
+    }
 
     // any remaining errors
     diagnostics.ok_or_err()?;

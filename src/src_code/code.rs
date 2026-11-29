@@ -226,18 +226,42 @@ impl std::fmt::Display for SourceLoc {
 ///              ^^^^ exp (for a different instance with field=None)
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ExpansionData {
-    /// The span of bytes in this file that were expanded from a macro.
-    pub exp: RelSpan,
+pub enum ExpansionData {
+    Call {
+        /// The span of bytes in this file that were expanded from a macro.
+        exp: RelSpan,
 
-    /// The macro call that expanded into `exp`.
-    pub call: Span,
+        /// The macro call that expanded into `exp`.
+        call: Span,
 
-    /// The original definition of the macro used in `cal`.
-    pub def: Span,
+        /// The original definition of the macro used in `cal`.
+        def: Span,
 
-    /// [`None`] if from the macro body instead of an argument.
-    pub field: Option<ExpansionField>,
+        /// [`None`] if from the macro body instead of an argument.
+        field: Option<ExpansionField>,
+    },
+    Strip {
+        /// The byte position in this file that the preprocessor content was removed from.
+        at: uspan,
+
+        /// The original byte-range of the item (before it was stripped)
+        pre: Span,
+    },
+}
+
+impl ExpansionData {
+    pub const fn origin(&self) -> &Span {
+        match self {
+            Self::Call { call: og, .. } | Self::Strip { pre: og, .. } => og,
+        }
+    }
+
+    pub const fn dest(&self) -> RelSpan {
+        match *self {
+            Self::Call { exp, .. } => exp,
+            Self::Strip { at, .. } => RelSpan(Range { start: at, end: at }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -630,8 +654,14 @@ impl SourceCode {
     pub fn expansion(&self, span: RelSpan) -> Option<&ExpansionData> {
         self.mac
             .iter()
-            .filter(|x| x.exp.contains(span))
-            .reduce(|best, x| if best.exp.contains(x.exp) { x } else { best })
+            .filter(|x| x.dest().contains(span))
+            .reduce(|best, curr| {
+                if best.dest().contains(curr.dest()) {
+                    curr
+                } else {
+                    best
+                }
+            })
     }
 
     pub const fn expansions(&self) -> &[ExpansionData] {

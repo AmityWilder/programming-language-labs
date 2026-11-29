@@ -1,3 +1,5 @@
+def \assert($expr $msg) {if !($expr) { fail $msg; }}
+
 // TODO: replace this with a `cat`
 let INVALID: byte = 0b;
 let WSPACE: byte = 1b;
@@ -25,17 +27,53 @@ fun is_ws(c: char) -> bool {
     give c == ' ' | c == '\n' | c == '\r' | c == '\t';
 }
 
+fun debug_prnt(s: text, color: byte | none, escape_color: byte | none) {
+    // HACK: oh no... the `!!` operator can't distinguish "not `none`" from "not `0`"...
+    // fortunately `0` happens to have the same effect as `none` here
+    // (except in a niche edge case that isn't present)
+    if !!color {
+        prnt("\x1b[", color, 'm');
+    }
+    prnt('"');
+    for ch in s {
+        if ch == '\n' | ch == '\r' | ch == '\t' | ch == '"' {
+            if !!escape_color {
+                prnt("\x1b[", escape_color, 'm');
+            }
+            // TODO: replace this with a `pick` statement once they can handle `char`s
+            if ch == '\n' {
+                prnt("\\n");
+            } or if ch == '\t' {
+                prnt("\\t");
+            } or if ch == '\r' {
+                prnt("\\r");
+            } or if ch == '"' {
+                prnt("\\\"");
+            }
+            if !!escape_color {
+                let x: byte;
+                if !!color { x = color; } or { x = 0b; }
+                prnt("\x1b[", x, 'm');
+            }
+        } or {
+            prnt(ch);
+        }
+    }
+    prnt('"');
+    if !!color {
+        prnt("\x1b[0m");
+    }
+}
+
 prnt("path: ");
 prnt; // flush stdout
 let path = inpt; // take input from the user
 let code: text | fail = read(path); // TODO: handle error
-rep !!code {
-    let first = code++;
+rep !!code { // do while `code` is non-empty
+    let first = code++; // iterate `code`, assigning the next character into `first`.
     let kind;
     let lexeme = "" + first;
-    // assertion
-    // TODO: make this a macro once macro locations have better tracing
-    if !(!!first) { fail "`!!code` should ensure `code++` will have an output"; }
+    \assert{!!first}{"`!!code` should ensure `code++` will have an output"}
     if is_ws(first) {
         kind = WSPACE;
         for ch in code {
@@ -43,7 +81,7 @@ rep !!code {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                code = ch + code;
+                code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
                 done;
             }
         }
@@ -54,8 +92,8 @@ rep !!code {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                code = ch + code;
-                done;
+                code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
+                done; // break out of the `for` loop
             }
         }
     } or if is_numn't_word(first) {
@@ -65,8 +103,8 @@ rep !!code {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                code = ch + code;
-                done;
+                code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
+                done; // break out of the `for` loop
             }
         }
         if lexeme == "let" | lexeme == "print" | lexeme == "if" | lexeme == "else" {
@@ -79,15 +117,16 @@ rep !!code {
                 lexeme += ch;
             } or {
                 // TODO: seems a bit expensive...
-                code = ch + code;
-                done;
+                code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
+                done; // break out of the `for` loop
             }
         }
     } or if first == '"' {
         kind = STRING;
         for ch in code {
             lexeme += ch;
-            if ch == '"' { done; }
+            if ch == '"' { done; } // break out of the `for` loop
+            // no `or` case putting `ch` back in because we want to include the closing-`"` delimiter
         }
     } or if first == ';' | first == '='
         | first == '+' | first == '-' | first == '*' | first == ','
@@ -96,31 +135,22 @@ rep !!code {
         | first == '[' | first == ']' | first == '(' | first == ')'
     {
         kind = PUNC;
+        // TODO: multi-character punctuation
     } or {
         kind = INVALID;
+        // invalid always takes only one character
     }
     let kind_name;
     // TODO: replace this with a `pick` statement
-    if kind == INVALID { kind_name = "\x1b[91mInvalid\x1b[0m"; } or
-    if kind == WSPACE { kind_name = "\x1b[90mWhitespace\x1b[0m"; } or
-    if kind == COMMENT { kind_name = "\x1b[90mComment\x1b[0m"; } or
-    if kind == IDENT { kind_name = "\x1b[96mIdentifier\x1b[0m"; } or
-    if kind == KEYWORD { kind_name = "\x1b[94mKeyword\x1b[0m"; } or
-    if kind == NUMBER { kind_name = "\x1b[92mNumberLiteral\x1b[0m"; } or
-    if kind == STRING { kind_name = "\x1b[93mStringLiteral\x1b[0m"; } or
-    if kind == PUNC { kind_name = "Punctuation"; }
-    prnt(kind_name, "(\"");
-    let lex = lexeme + ""; // make a copy of the lexeme
-    for ch in lex {
-        let s: text;
-        // escape lexeme content
-        // TODO: replace this with a `pick` statement once they can handle chars
-        if ch == '\n' { s = "\\n"; }
-        or if ch == '\t' { s = "\\t"; }
-        or if ch == '\r' { s = "\\r"; }
-        or if ch == '"' { s = "\\\""; }
-        or { s = ch + ""; } // convert to string
-        prnt(s);
-    }
-    prnt("\")\n");
+    if kind == INVALID { kind_name = "\x1b[91mInvalid\x1b[0m";       } or // red
+    if kind == WSPACE  { kind_name = "\x1b[90mWhitespace\x1b[0m";    } or // gray
+    if kind == COMMENT { kind_name = "\x1b[90mComment\x1b[0m";       } or // gray
+    if kind == IDENT   { kind_name = "\x1b[96mIdentifier\x1b[0m";    } or // cyan
+    if kind == KEYWORD { kind_name = "\x1b[94mKeyword\x1b[0m";       } or // blue
+    if kind == NUMBER  { kind_name = "\x1b[92mNumberLiteral\x1b[0m"; } or // green
+    if kind == STRING  { kind_name = "\x1b[93mStringLiteral\x1b[0m"; } or // yellow
+    if kind == PUNC    { kind_name = "Punctuation";                  }    // default
+    prnt(kind_name, "(");
+    debug_prnt(lexeme + "", 93b, 95b); // pass in a copy of the lexeme, because text gets taken by reference
+    prnt(")\n");
 }

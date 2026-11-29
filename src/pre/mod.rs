@@ -42,23 +42,37 @@ pub fn preprocess(
     let mac: Vec<_> = mac
         .into_iter()
         .flat_map(|x| {
-            let call = x.call.within_file(id);
-            let def = x.def;
-            std::iter::once(ExpansionData {
-                exp: x.exp,
-                call,
-                def,
-                field: None,
-            })
-            .chain(x.args.into_iter().map(move |arg| ExpansionData {
-                exp: arg.exp,
-                call,
-                def,
-                field: Some(ExpansionField {
-                    arg: arg.arg,
-                    param: arg.param,
-                }),
-            }))
+            let first;
+            let rest;
+            match x {
+                ExpansionCluster::Call(x) => {
+                    let call = x.call.within_file(id);
+                    let def = x.def;
+                    first = ExpansionData::Call {
+                        exp: x.exp,
+                        call,
+                        def,
+                        field: None,
+                    };
+                    rest = Some(x.args.into_iter().map(move |arg| ExpansionData::Call {
+                        exp: arg.exp,
+                        call,
+                        def,
+                        field: Some(ExpansionField {
+                            arg: arg.arg,
+                            param: arg.param,
+                        }),
+                    }));
+                }
+                ExpansionCluster::Strip(x) => {
+                    first = ExpansionData::Strip {
+                        at: x.at,
+                        pre: x.pre.within_file(id),
+                    };
+                    rest = None;
+                }
+            };
+            std::iter::once(first).chain(rest.into_flat_iter())
         })
         .collect();
     if mac.is_empty() {
@@ -96,9 +110,8 @@ struct ArgExpansion {
     param: Span,
 }
 
-/// Multiple expansions in one (grouping their fields)
 #[derive(Debug, Clone, PartialEq, PartialOrd, Hash)]
-struct ExpansionCluster {
+struct CallExpansion {
     /// The definition location
     def: Span,
     /// The original byte-range of the call (before it was stripped)
@@ -108,6 +121,21 @@ struct ExpansionCluster {
     /// The expansions that came from arguments, and which argument they came from.
     /// Arguments cannot have overlapping expansions, so only the most recent one needs to be updated.
     args: Vec<ArgExpansion>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
+struct Stripped {
+    /// The original byte-range of the item (before it was stripped)
+    pre: RelSpan,
+    /// The byte position in this file that the preprocessor content was removed from.
+    at: uspan,
+}
+
+/// Multiple expansions in one (grouping their fields)
+#[derive(Debug, Clone, PartialEq, PartialOrd, Hash)]
+enum ExpansionCluster {
+    Call(CallExpansion),
+    Strip(Stripped),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
@@ -474,12 +502,18 @@ impl PreProcessor<'_, '_> {
 
         #[cfg(debug_assertions)]
         for item in &self.expansions {
-            println!(
-                "expansion: from {:?} to {:?}, defined with {:?}",
-                &self.code[item.call],
-                &self.processed[<Range<usize>>::from(item.exp)],
-                &self.source[item.def],
-            );
+            match item {
+                ExpansionCluster::Call(item) => println!(
+                    "expansion: from {:?} to {:?}, defined with {:?}",
+                    &self.code[item.call],
+                    &self.processed[<Range<usize>>::from(item.exp)],
+                    &self.source[item.def],
+                ),
+                ExpansionCluster::Strip(item) => println!(
+                    "expansion: from {:?} at {:?}",
+                    &self.code[item.pre], item.at,
+                ),
+            }
         }
 
         (self.processed, self.expansions)
@@ -517,7 +551,7 @@ impl PreProcessor<'_, '_> {
 
     fn expand_item(&mut self) {
         #[cfg(debug_assertions)]
-        if let Some(curr) = self.expansions.last() {
+        if let Some(ExpansionCluster::Call(curr)) = self.expansions.last() {
             if self.processed_len() >= curr.exp.end {
                 for _ in self.printed_expansions..self.expansions.len() {
                     println!(
@@ -586,10 +620,23 @@ impl PreProcessor<'_, '_> {
 
         // strip from current expansion
         let processed_len = self.processed_len();
-        if let Some(curr) = self.expansions.last_mut()
+        if let Some(ExpansionCluster::Call(curr)) = self.expansions.last_mut()
             && curr.exp.0.end >= processed_len
         {
             curr.exp.end = curr.exp.end.strict_sub(def.len);
+        } else {
+            let start = def
+                .first_span()
+                .original()
+                .expect("tokens outside of an expansion should be original");
+            let end = def
+                .last_span()
+                .original()
+                .expect("tokens outside of an expansion should be original");
+            self.expansions.push(ExpansionCluster::Strip(Stripped {
+                at: processed_len,
+                pre: start.super_union(end),
+            }));
         }
 
         _ = self.definitions.insert(
@@ -688,13 +735,13 @@ impl PreProcessor<'_, '_> {
                     name_end.is_original(),
                     "call with original name should not have injected tokens in its arguments until they are lazily expanded"
                 );
-                self.expansions.push(ExpansionCluster {
+                self.expansions.push(ExpansionCluster::Call(CallExpansion {
                     def: def.ast.name.into_span(self.file),
                     call: name_start.rel().super_union(*name_end.rel()),
                     exp,
                     args: Vec::new(), // TODO
-                });
-            } else if let Some(curr) = self.expansions.last_mut() {
+                }));
+            } else if let Some(ExpansionCluster::Call(curr)) = self.expansions.last_mut() {
                 #[cfg(debug_assertions)]
                 println!("updating expansion {:?}", curr.exp);
 

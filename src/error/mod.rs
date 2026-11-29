@@ -22,11 +22,18 @@ use crate::{
         },
     },
     pre::eval::PreVal,
-    src_code::{code::CreateSourceCodeError, map::SourceMap, span::Span},
+    src_code::{
+        code::CreateSourceCodeError,
+        map::SourceMap,
+        span::{RelSpan, Span, uspan},
+    },
     types::{byte, sint, uint},
     util::drop_all,
 };
-use std::fmt::{self, Display, Formatter};
+use std::{
+    fmt::{self, Display, Formatter},
+    range::Range,
+};
 
 pub mod fail;
 pub mod inline;
@@ -1410,6 +1417,120 @@ impl Display for ContextDiagnostic<'_, '_> {
                 .begin()
         )?;
         self.error.span.display_loc(self.source).fmt(f)?;
+        let mut is_from_expansion = false;
+        for data in self.source.lookup_macro_recursive(self.error.span) {
+            is_from_expansion = true;
+            write!(
+                f,
+                " {}expanded from\x1b[0m ",
+                Style::new()
+                    .foreground(Color::BrightBlue)
+                    .bold(true)
+                    .begin()
+            )?;
+            data.origin().display_loc(self.source).fmt(f)?;
+        }
+        if !is_from_expansion && let Some(og) = self.source[self.error.span.file].loc().original() {
+            write!(
+                f,
+                "  {}-->\x1b[0m ",
+                Style::new()
+                    .foreground(Color::BrightBlue)
+                    .bold(true)
+                    .begin()
+            )?;
+
+            // span in the preprocessed file
+            let proc_span = self.error.span.rel;
+
+            // preprocessed file code
+            let proc_code = &self.source[self.error.span.file];
+
+            let mut add: uspan = 0;
+            let mut sub: uspan = 0;
+            for data in proc_code.expansions() {
+                let proc = data.dest();
+                match proc.partial_cmp(&proc_span) {
+                    Some(std::cmp::Ordering::Less) => {
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "all of the origins are physically present in the unprocessed file,
+                                      so the sum of their bytes should not exceed the total bytes in that file
+                                      (which must fit in uspan)."
+                        )]
+                        (add += data.origin().len());
+
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "all of the destinations are physically present in the processed file,
+                                      so the sum of their bytes should not exceed the total bytes in that file
+                                      (which must fit in uspan)."
+                        )]
+                        (sub += proc.len());
+
+                        // NOTE: while every origin is physically present in a file,
+                        // and every destination is physically present in a file,
+                        // there is no one file in which all of BOTH are present.
+                        //
+                        // consider a hypothetical architecture where uspan::MAX is 255:
+                        // let's say the unprocessed file has 120 bytes of macro origins,
+                        // which process into 230 bytes of expanded data.
+                        // the delta is 110 bytes. this fits in our uspan.
+                        //
+                        // however, if we tried adding them together, we would get 350 bytes.
+                        // 350 > 255, so it would not fit in our hypothetical uspan,
+                        // despite every number involved representing a physical byte range
+                        // capable of being represented with our uspan.
+                        //
+                        // why not just store them together in one integer?
+                        //
+                        // continuing our hypothetical with a 1-byte uspan, imagine
+                        // we have an unprocessed file "A" containing 255 bytes of macro origins,
+                        // which process into 0 bytes of expanded data.
+                        // (perhaps the entire file is definitions).
+                        //
+                        // and say we have another unprocessed file "B" containing 2 bytes of
+                        // macro origins, which expand into 255 bytes of expanded data.
+                        // (perhaps the entire file is `\a`, defined in another file, with a
+                        // 255 byte definition).
+                        //
+                        // Batscript needs to be able to handle both of these files.
+                        //
+                        // file "A" has a delta of -255 bytes, since every one of them is stripped.
+                        // file "B" has a delta of +253 bytes, since 2 bytes are replaced with 255.
+                        // a uspan-sized, signed integer cannot store both -255 and +253; its range
+                        // would only be -128 through +127. so instead, we store both the positive
+                        // and negative parts of the delta, allowing us to add them together at the end.
+                    }
+
+                    Some(std::cmp::Ordering::Greater) => {
+                        // ignore
+                    }
+
+                    Some(std::cmp::Ordering::Equal) | None => {
+                        unreachable!(
+                            "should never overlap\
+                            \n      proc: {proc:?}\
+                            \n proc_span: {proc_span:?}"
+                        )
+                    }
+                }
+            }
+
+            // span in the unprocessed file
+            let unproc_span = RelSpan(Range {
+                // the final spans are guaranteed to fit in uspan, since the offset refers to a position in the original source code.
+                // however, the added/subtracted bytes may, individually, exceed uspan::MAX.
+                // by performing wrapping operations, any overflow caused by one will be cancelled out by the other wrapping back around.
+                start: proc_span.start.wrapping_add(add).wrapping_sub(sub),
+                end: proc_span.end.wrapping_add(add).wrapping_sub(sub),
+            });
+
+            unproc_span
+                .within_file(og)
+                .display_loc(self.source)
+                .fmt(f)?;
+        }
         writeln!(f)?;
 
         // render

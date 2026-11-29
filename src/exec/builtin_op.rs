@@ -170,10 +170,17 @@ mod inner {
                         // unary
                         Self::Incr | Self::Decr => {
                             debug_assert_eq!(rest, [], "should be unary");
-                            let var = env
+                            let mut var = env
                                 .get_mut(var)
                                 .expect("cannot initialize with mutator; need something to mutate");
+                            while let &mut Value::Var(id) = var {
+                                var = env.get_mut(id).expect(
+                                    "cannot initialize with mutator; need something to mutate",
+                                );
+                            }
                             match (self, var) {
+                                (_, Value::Var(_)) => unreachable!(),
+
                                 // base case - when an iterator is finished, it may switch out with None which should never iterate
                                 (Self::Incr | Self::Decr, Value::None) => Value::None,
 
@@ -194,8 +201,6 @@ mod inner {
                                         Value::Char(s.remove(0))
                                     }
                                 }
-                                // TBD: treat as a reference and dereference, or a pointer and go to the next id?
-                                (Self::Incr, Value::Var(_)) => todo!("increment reference(?)"),
                                 (Self::Incr, var @ &mut Value::View { start, count }) => {
                                     if let Some(count) = count.checked_sub(1) {
                                         *var = Value::View {
@@ -228,7 +233,6 @@ mod inner {
                                         Value::None
                                     }
                                 }
-                                (Self::Decr, Value::Var(_)) => todo!("decrement reference(?)"),
                                 (Self::Decr, var @ &mut Value::View { start, count }) => {
                                     if let Some(count) = count.checked_sub(1) {
                                         // count after subtraction is the index of the final item
