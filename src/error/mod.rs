@@ -1435,7 +1435,7 @@ impl Display for ContextDiagnostic<'_, '_> {
         if !is_from_expansion && let Some(og) = proc_code.loc().original() {
             write!(
                 f,
-                "  {}-->\x1b[0m ",
+                " {}-->\x1b[0m ",
                 Style::new()
                     .foreground(Color::BrightBlue)
                     .bold(true)
