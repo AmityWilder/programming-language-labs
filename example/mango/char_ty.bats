@@ -1,6 +1,6 @@
 // A digit character ([0-9])
 fun is_num(c: char) -> bool {
-    give c >= '0' & c <= '9';
+    give std::is_ascii_digit(c);
 }
 
 // A word character, excluding numbers ([a-zA-Z_])
@@ -15,5 +15,5 @@ fun is_word(c: char) -> bool {
 
 // A whitespace character (\s)
 fun is_ws(c: char) -> bool {
-    give c == ' ' | c == '\n' | c == '\r' | c == '\t';
+    give std::is_ascii_whitespace(c);
 }

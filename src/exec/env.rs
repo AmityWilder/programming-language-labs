@@ -3,10 +3,22 @@ use crate::exec::{EnvId, Value};
 // TODO: push down automata
 
 /// Runtime environment
-#[derive(Debug)]
 pub struct Environment {
     stack: Vec<Value>,
     heap: Vec<Box<[Value]>>,
+}
+
+impl std::fmt::Debug for Environment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Environment")
+            .field_with("stack", |f| {
+                f.debug_map()
+                    .entries(self.stack.iter().enumerate().map(|(i, x)| (EnvId(i), x)))
+                    .finish()
+            })
+            .field("heap", &self.heap)
+            .finish()
+    }
 }
 
 impl Environment {
@@ -57,8 +69,16 @@ impl Environment {
 
     /// If an ID is invalid, returns the invalid ID
     pub fn get_deref<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, EnvId> {
-        // TODO: what if there's a cycle?
+        #[cfg(debug_assertions)]
+        let mut visited = std::collections::BTreeSet::new();
+
         while let &Value::Var(id) = value {
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                visited.insert(id),
+                "cycle detected: visited {id:?} multiple times\n env: {self:#?}"
+            );
+
             value = self.get(id).ok_or(id)?;
         }
         Ok(value)
@@ -66,9 +86,17 @@ impl Environment {
 
     /// If an ID is invalid, returns the invalid ID
     pub fn get_deref_mut(&mut self, id: EnvId) -> Result<&mut Value, EnvId> {
+        #[cfg(debug_assertions)]
+        let mut visited = std::collections::BTreeSet::new();
+
         let mut value = self.get_mut(id).ok_or(id)?;
-        // TODO: what if there's a cycle?
         while let &mut Value::Var(id) = value {
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                visited.insert(id),
+                "cycle detected: visited {id:?} multiple times\n env: {self:#?}"
+            );
+
             value = self.get_mut(id).ok_or(id)?;
         }
         Ok(value)

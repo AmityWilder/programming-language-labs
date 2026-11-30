@@ -79,6 +79,12 @@ mod inner {
             env: &mut Environment,
             args: &[Expr],
         ) -> ControlFlow<Failure, Value> {
+            #[cfg(all(debug_assertions, false))]
+            println!(
+                "{}:{} BuiltinOp::eval({self:?}, {args:?})",
+                file!(),
+                line!()
+            );
             ControlFlow::Ok(match self {
                 // mutate reference
                 Self::Assign
@@ -114,7 +120,7 @@ mod inner {
                                 unimplemented!("should be binary")
                             };
                             let value = x.eval(funs, env)?;
-                            if let Ok(var) = env.get_deref_mut(var) {
+                            if let Some(var) = env.get_mut(var) {
                                 // existing
                                 *var = value;
                             } else {

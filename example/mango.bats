@@ -14,7 +14,7 @@ let PUNC: byte = 7b;
 
 prnt("path: ");
 prnt; // flush stdout
-let path = inpt; // take input from the user
+let path = "example/mango/example/foo.mango"; // inpt; // take input from the user
 let code: text | fail = read(path); // TODO: handle error
 mango::lex::tokenize(code);
 prnt("finished\n");

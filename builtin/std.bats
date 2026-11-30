@@ -1,62 +1,31 @@
-rec Vector2 {
-    x: flpt,
-    y: flpt,
+fun starts_with_char(s: text, pat: char) -> bool {
+    give s[0u] == pat;
 }
 
-//on Vector2 {
-//    fun len_sqr(me) -> flpt {
-//        let x = me.x;
-//        let y = me.y;
-//        give x*x + y*y;
-//    }
-//}
-
-rec Point2 {
-    x: sint,
-    y: sint,
+fun starts_with_text(s: text, pat: text) -> bool {
+    if szof s < szof pat {
+        give fals;
+    }
+    if szof s == szof pat {
+        // leverage more efficient memcmp
+        give s == pat;
+    }
+    // TODO: change this to a `for`-loop once range types exist
+    let i = 0u;
+    rep i < szof pat {
+        if s[i] != pat[i] {
+            give fals;
+        }
+    }
+    give true;
 }
 
-rec Size2 {
-    x: uint,
-    y: uint,
+fun is_ascii_digit(c: char) -> bool {
+    // TODO: consider replacing this with `pick` if/when range-patterns are possible
+    give c >= '0' & c <= '9';
 }
 
-rec Vector3 {
-    x: flpt,
-    y: flpt,
-    z: flpt,
+fun is_ascii_whitespace(c: char) -> bool {
+    // TODO: consider replacing this with `pick` if/when or-patterns are possible
+    give c == '\t' | c == '\n' | c == '\x0C' | c == '\r' | c == ' ';
 }
-
-//on Vector3 {
-//    fun len_sqr(me) -> flpt {
-//        let x = me.x;
-//        let y = me.y;
-//        let z = me.z;
-//        give x*x + y*y + z*z;
-//    }
-//}
-
-rec Point3 {
-    x: sint,
-    y: sint,
-    z: sint,
-}
-
-rec Size3 {
-    x: uint,
-    y: uint,
-    z: uint,
-}
-
-//fun starts_with_char(s: text, pat: char) -> bool {
-//    give s++ == pat;
-//}
-//
-//fun starts_with_text(s: text, pat: text) -> bool {
-//    for ch in pat {
-//        if !starts_with_char(s, pat++) {
-//            give fals;
-//        }
-//    }
-//    give true;
-//}
