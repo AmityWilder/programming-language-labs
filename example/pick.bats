@@ -1,5 +1,5 @@
-// TODO: stringify `$a` and `$b`
 def \assert_eq($a $b $msg) {{
+    // TODO: stringify `$a` and `$b`
     let a = $a;
     let b = $b;
     if a != b {
