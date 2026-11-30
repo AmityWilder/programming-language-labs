@@ -974,6 +974,8 @@ impl hir::PickExpr<hir::FinalPass> {
             (*b - T::ONE == *a)
         }
 
+        #[cfg(all(debug_assertions, false))]
+        println!("patterns: {pats:#?}");
         let transformer = match pats.first().expect("should be caught by parser") {
             hir::PickPattern::Literal(x) => match &x.val {
                 LitVal::None => todo!("jump with `none`"),

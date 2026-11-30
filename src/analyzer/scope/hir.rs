@@ -25,23 +25,24 @@ fn convert_iter<U, A: IntoIterator<Item: Into<U>>, B: FromIterator<U>>(vec: A) -
     vec.into_iter().map(Into::into).collect::<B>()
 }
 
-pub trait HirPass {
-    type ModDcl: super::fmt::HirDisplay;
+pub trait HirPass: std::fmt::Debug {
+    type ModDcl: std::fmt::Debug + super::fmt::HirDisplay;
 
-    type ItemDcl: super::fmt::HirDisplay;
-    type ItemRef: super::fmt::HirDisplay;
+    type ItemDcl: std::fmt::Debug + super::fmt::HirDisplay;
+    type ItemRef: std::fmt::Debug + super::fmt::HirDisplay;
 
-    type VarDcl: super::fmt::HirDisplay;
-    type VarRef: super::fmt::HirDisplay;
+    type VarDcl: std::fmt::Debug + super::fmt::HirDisplay;
+    type VarRef: std::fmt::Debug + super::fmt::HirDisplay;
 
-    type TypeRef: super::fmt::HirDisplay;
+    type TypeRef: std::fmt::Debug + super::fmt::HirDisplay;
 
-    type LabelDcl: super::fmt::HirDisplay;
-    type LabelRef: super::fmt::HirDisplay;
+    type LabelDcl: std::fmt::Debug + super::fmt::HirDisplay;
+    type LabelRef: std::fmt::Debug + super::fmt::HirDisplay;
 
-    type Literal: super::fmt::HirDisplay;
+    type Literal: std::fmt::Debug + super::fmt::HirDisplay;
 }
 
+#[derive(Debug)]
 pub struct UnlinkedPass;
 
 impl HirPass for UnlinkedPass {
@@ -61,6 +62,7 @@ impl HirPass for UnlinkedPass {
     type Literal = UnlinkedLiteral;
 }
 
+#[derive(Debug)]
 pub struct FinalPass;
 
 impl HirPass for FinalPass {
@@ -567,7 +569,7 @@ impl From<ast::PrimitiveType> for PrimitiveType {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct NamespacePathPart {
     /// Identifier
     pub name: RelSpan, // TODO
@@ -584,6 +586,7 @@ pub type UnlinkedTypename = UnlinkedVar;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedTypename(pub TypeId);
 
+#[derive(Debug)]
 pub struct GenericParam<S: HirPass>(pub S::ItemDcl);
 
 impl<V, S: HirPass> TreeWalk<V, S> for GenericParam<S>
@@ -605,7 +608,7 @@ impl From<RelSpan> for GenericParam<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct GenericParams<S: HirPass>(pub Box<[GenericParam<S>]>);
 
 impl From<ast::GenericParams> for GenericParams<UnlinkedPass> {
@@ -614,7 +617,7 @@ impl From<ast::GenericParams> for GenericParams<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct GenericArgs<S: HirPass>(pub Box<[TypeExpr<S>]>);
 
 impl From<ast::GenericArgs> for GenericArgs<UnlinkedPass> {
@@ -623,6 +626,7 @@ impl From<ast::GenericArgs> for GenericArgs<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct TypeInstance<S: HirPass> {
     pub name: S::TypeRef,
     pub args: Option<GenericArgs<S>>,
@@ -673,7 +677,7 @@ impl From<ast::OrTypeKeyword> for OrType {
 }
 
 /// Fallible Type
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct FallType<S: HirPass> {
     pub then_ty: TypeExpr<S>,
     pub ty: OrType,
@@ -695,7 +699,7 @@ impl From<ast::FallType> for FallType<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct RefType<S: HirPass> {
     // TBD: reference mutability?
     pub ty: TypeExpr<S>,
@@ -707,7 +711,7 @@ impl From<ast::RefType> for RefType<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct ViewType<S: HirPass> {
     pub item: TypeExpr<S>,
     pub count: Option<Expr<S>>,
@@ -729,6 +733,7 @@ impl From<ast::ViewType> for ViewType<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub enum AssocTypeSource<S: HirPass> {
     Simple(S::TypeRef),
     Grouped(TypeExpr<S>),
@@ -757,7 +762,7 @@ impl From<ast::AssocTypeSource> for AssocTypeSource<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct AssocType<S: HirPass> {
     pub base: AssocTypeSource<S>,
     pub assoc: TypeInstance<S>,
@@ -778,7 +783,7 @@ impl From<ast::AssocType> for AssocType<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct FunType<S: HirPass> {
     pub params: Box<[TypeExpr<S>]>,
     pub ret: Option<Box<TypeExpr<S>>>,
@@ -801,7 +806,7 @@ impl From<ast::FunType> for FunType<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct OpaqueType<S: HirPass>(pub TypeBound<S>);
 
 impl From<ast::OpaqueType> for OpaqueType<UnlinkedPass> {
@@ -811,6 +816,7 @@ impl From<ast::OpaqueType> for OpaqueType<UnlinkedPass> {
 }
 
 /// All/Any/One
+#[derive(Debug)]
 pub struct ComboBound<S: HirPass> {
     pub cmb: Combinator,
     pub bounds: Box<[TypeBound<S>]>,
@@ -850,7 +856,7 @@ impl From<ast::ComboBound> for ComboBound<UnlinkedPass> {
 }
 
 /// Not
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct NegativeBound<S: HirPass>(pub TypeBound<S>);
 
 impl From<ast::NegativeBound> for NegativeBound<UnlinkedPass> {
@@ -860,7 +866,7 @@ impl From<ast::NegativeBound> for NegativeBound<UnlinkedPass> {
 }
 
 /// Only
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct ExactTypeBound<S: HirPass>(pub TypeExpr<S>);
 
 impl From<ast::ExactTypeBound> for ExactTypeBound<UnlinkedPass> {
@@ -870,6 +876,7 @@ impl From<ast::ExactTypeBound> for ExactTypeBound<UnlinkedPass> {
 }
 
 /// Has
+#[derive(Debug)]
 pub struct MemberBound<S: HirPass> {
     /// Identifier
     // TBD: should this be an ID at any point before monomorphization?
@@ -900,7 +907,7 @@ impl From<ast::MemberBound> for MemberBound<UnlinkedPass> {
 }
 
 /// Shape
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct ShapeBound<S: HirPass>(pub FunType<S>);
 
 impl From<ast::FunType> for ShapeBound<UnlinkedPass> {
@@ -910,7 +917,7 @@ impl From<ast::FunType> for ShapeBound<UnlinkedPass> {
 }
 
 /// Supports
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct OverloadBound {
     // TODO
 }
@@ -922,6 +929,7 @@ impl From<ast::OverloadBound> for OverloadBound {
 }
 
 /// Satisfies
+#[derive(Debug)]
 pub struct ExprBound<S: HirPass> {
     // TBD: should this be a special ID since it never actually appears in the program?
     pub param: S::VarDcl,
@@ -966,7 +974,7 @@ impl From<ast::ExprBound> for ExprBound<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum TypeBound<S: HirPass> {
     Combo(ComboBound<S>),
     Not(Box<NegativeBound<S>>),
@@ -996,7 +1004,7 @@ impl From<ast::TypeBound> for TypeBound<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum TypeExpr<S: HirPass> {
     Primitive(PrimitiveType),
     Instance(TypeInstance<S>),
@@ -1029,6 +1037,7 @@ impl From<ast::TypeAnnotation> for TypeExpr<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct BindingPattern<S: HirPass> {
     pub var: S::VarDcl,
 }
@@ -1046,6 +1055,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub enum PickPattern<S: HirPass> {
     Constant(S::ItemRef),
     Literal(S::Literal),
@@ -1085,7 +1095,7 @@ impl From<ast::PickPatternDefault> for UnlinkedDecl {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum Decl<S: HirPass> {
     Mod(DeclMod<S>),
     On(DeclOn<S>),
@@ -1152,6 +1162,7 @@ impl From<ast::Decl> for Decl<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclMod<S: HirPass> {
     pub id: S::ModDcl,
 }
@@ -1175,7 +1186,7 @@ impl From<ast::DeclMod> for DeclMod<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct TypeBoundClause<S: HirPass> {
     pub target: TypeExpr<S>,
     pub bound: TypeBound<S>,
@@ -1196,7 +1207,7 @@ impl From<ast::TypeBoundClause> for TypeBoundClause<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct IffClause<S: HirPass>(pub Box<[TypeBoundClause<S>]>);
 
 impl From<ast::IffClause> for IffClause<UnlinkedPass> {
@@ -1205,6 +1216,7 @@ impl From<ast::IffClause> for IffClause<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclOn<S: HirPass> {
     pub generics: Option<GenericParams<S>>,
     pub target: TypeExpr<S>,
@@ -1265,6 +1277,7 @@ impl From<ast::DeclOn> for DeclOn<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct SelfParam<S: HirPass> {
     pub id: S::VarDcl,
 }
@@ -1293,6 +1306,7 @@ impl From<ast::SelfParam> for SelfParam<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclFun<S: HirPass> {
     pub id: S::ItemDcl,
     pub generics: Option<GenericParams<S>>,
@@ -1376,6 +1390,7 @@ impl From<ast::DeclFun> for DeclFun<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct FunParam<S: HirPass> {
     /// Treated as a member of the function
     pub id: S::VarDcl,
@@ -1408,6 +1423,7 @@ impl From<ast::FnParam> for FunParam<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclRec<S: HirPass> {
     pub id: S::ItemDcl,
     pub generics: Option<GenericParams<S>>,
@@ -1467,6 +1483,7 @@ impl From<ast::DeclRec> for DeclRec<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct Field<S: HirPass> {
     pub id: S::ItemDcl, // TODO: these should be treated like unique items
     pub ty: TypeExpr<S>,
@@ -1498,6 +1515,7 @@ impl From<ast::Field> for Field<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclCat<S: HirPass> {
     pub id: S::ItemDcl, // TODO: these should be treated like unique items
     pub discriminants: Box<[Discriminant<S>]>,
@@ -1543,6 +1561,7 @@ impl From<ast::DeclCat> for DeclCat<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct Discriminant<S: HirPass> {
     pub id: S::ItemDcl,
     pub val: Option<Expr<S>>,
@@ -1574,6 +1593,7 @@ impl From<ast::CatDisc> for Discriminant<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclUni<S: HirPass> {
     pub id: S::ItemDcl,
     pub ty: Option<TypeExpr<S>>,
@@ -1600,6 +1620,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub enum Expr<S: HirPass> {
     Block(BlockExpr<S>),
     Binary(Box<Binary<S>>),
@@ -1670,6 +1691,7 @@ impl From<ast::Grouping> for Expr<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct Binary<S: HirPass> {
     pub op: Operator,
     pub lhs: Expr<S>,
@@ -1711,6 +1733,7 @@ impl From<ast::Binary> for Binary<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct Unary<S: HirPass> {
     pub op: Operator,
     pub operand: Expr<S>,
@@ -1751,6 +1774,7 @@ impl From<ast::Unary> for Unary<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct Sequence<S: HirPass> {
     pub items: Vec<Expr<S>>,
 }
@@ -1782,7 +1806,7 @@ impl From<ast::Sequence> for Sequence<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct Subscript<S: HirPass> {
     pub arr: Expr<S>,
     pub idx: Expr<S>,
@@ -1804,7 +1828,7 @@ impl From<ast::Subscript> for Subscript<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct FnCall<S: HirPass> {
     pub fun: Expr<S>,
     pub args: Box<[Expr<S>]>,
@@ -1897,6 +1921,7 @@ pub struct UnlinkedDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedDecl(pub ItemId);
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnlinkedMod(pub ast::DeclMod);
 
 impl From<ast::DeclMod> for UnlinkedMod {
@@ -1908,6 +1933,7 @@ impl From<ast::DeclMod> for UnlinkedMod {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedMod(pub ModId);
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct UnlinkedVar(pub ast::Variable);
 
 impl From<ast::Variable> for UnlinkedVar {
@@ -1923,7 +1949,7 @@ pub struct LinkedVar {
 }
 
 /// An [`Expr`] whose value comes from a block-like context
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum BlockExpr<S: HirPass> {
     If(Box<IfStmt<S>>),
     Pick(Box<PickExpr<S>>),
@@ -1956,6 +1982,7 @@ impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DeclPvt<S: HirPass> {
     pub id: S::ItemDcl,
     pub ty: Option<TypeExpr<S>>,
@@ -1982,6 +2009,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct DeclLet<S: HirPass> {
     // TODO: complex bindings
     pub id: S::VarDcl,
@@ -2009,7 +2037,7 @@ where
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct DeclDfer<S: HirPass> {
     pub param: Option<BindingPattern<S>>,
     pub on_pop: BlockStmt<S>,
@@ -2041,7 +2069,7 @@ impl From<ast::DeclDfer> for DeclDfer<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum Stmt<S: HirPass> {
     Expr(ExprStmt<S>),
     If(IfStmt<S>),
@@ -2106,7 +2134,7 @@ impl From<ast::Stmt> for Stmt<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct ExprStmt<S: HirPass>(pub Expr<S>);
 
 impl From<ast::ExprStmt> for ExprStmt<UnlinkedPass> {
@@ -2115,7 +2143,7 @@ impl From<ast::ExprStmt> for ExprStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct IfStmt<S: HirPass> {
     pub pred: Expr<S>,
     pub then: BlockStmt<S>,
@@ -2139,7 +2167,7 @@ impl From<ast::IfStmt> for IfStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub enum OrStmt<S: HirPass> {
     More(IfStmt<S>),
     Last(BlockStmt<S>),
@@ -2160,7 +2188,7 @@ impl From<ast::OrStmt> for OrStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct PickExpr<S: HirPass> {
     pub expr: Expr<S>,
     pub arms: Box<[PickArm<S>]>,
@@ -2183,7 +2211,7 @@ impl From<ast::PickStmt> for PickExpr<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct PickArm<S: HirPass> {
     pub pat: PickPattern<S>,
     pub expr: BlockStmt<S>,
@@ -2204,6 +2232,7 @@ impl From<ast::PickArm> for PickArm<UnlinkedPass> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
 pub struct UnlinkedLabel(pub RelSpan);
 
 impl From<ast::Label> for UnlinkedLabel {
@@ -2218,8 +2247,10 @@ impl From<ast::ScopeLabel> for UnlinkedLabel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
 pub struct LinkedLabel(pub LabelId);
 
+#[derive(Debug)]
 pub struct LoopStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
     pub body: BlockStmt<S>,
@@ -2249,6 +2280,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct CordStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
     pub body: BlockStmt<S>,
@@ -2278,6 +2310,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct RepStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
     pub pred: Expr<S>,
@@ -2303,6 +2336,7 @@ where
     }
 }
 
+#[derive(Debug)]
 pub struct ForStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
     pub var: BindingPattern<S>,
@@ -2343,7 +2377,7 @@ where
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct GiveStmt<S: HirPass> {
     pub expr: Option<Expr<S>>,
 }
@@ -2362,7 +2396,7 @@ impl From<ast::GiveStmt> for GiveStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Walkable)]
+#[derive(Debug, Walkable)]
 pub struct FailStmt<S: HirPass> {
     pub expr: Option<Expr<S>>,
 }
@@ -2381,6 +2415,7 @@ impl From<ast::FailStmt> for FailStmt<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct DoneStmt<S: HirPass> {
     pub label: Option<S::LabelRef>,
     pub expr: Option<Expr<S>>,
@@ -2419,6 +2454,7 @@ impl From<ast::DoneStmt> for DoneStmt<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct SkipStmt<S: HirPass> {
     pub label: Option<S::LabelRef>,
 }
@@ -2450,6 +2486,7 @@ impl From<ast::SkipStmt> for SkipStmt<UnlinkedPass> {
     }
 }
 
+#[derive(Debug)]
 pub struct BlockStmt<S: HirPass> {
     pub decls: VecDeque<Decl<S>>,
 }

@@ -18,6 +18,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+#[derive(Debug)]
 pub struct PostDeclModPass;
 
 impl HirPass for PostDeclModPass {
@@ -122,6 +123,7 @@ impl hir::IgnoreLabelRef<<UnlinkedPass as HirPass>::LabelRef> for DeclModVisitor
 impl hir::IgnoreLiteral<<UnlinkedPass as HirPass>::Literal> for DeclModVisitor<'_, '_, '_> {}
 impl hir::IgnoreScope for DeclModVisitor<'_, '_, '_> {}
 
+#[derive(Debug)]
 pub struct PostDeclPass;
 
 impl HirPass for PostDeclPass {
@@ -253,6 +255,7 @@ impl hir::IgnoreLabelRef<<PostDeclModPass as HirPass>::LabelRef> for DeclVisitor
 impl hir::IgnoreLiteral<<PostDeclModPass as HirPass>::Literal> for DeclVisitor<'_, '_, '_> {}
 // impl hir::IgnoreScope for DeclVisitor<'_, '_, '_> {}
 
+#[derive(Debug)]
 pub struct PostVarRefPass;
 
 impl HirPass for PostVarRefPass {

@@ -516,17 +516,22 @@ impl<Idx: std::fmt::Debug + Copy + Ord> JumpClusters<Idx> {
 impl<Idx: Ord + std::ops::Sub<Output = Idx>> JumpClusters<Idx> {
     fn find(&self, seek: &Idx) -> Option<&Cluster<Idx>> {
         self.clusters
-            .binary_search_by(|probe| match probe.values.start.cmp(seek) {
-                std::cmp::Ordering::Greater => match probe.values.last.cmp(seek) {
-                    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
-                        std::cmp::Ordering::Equal
-                    }
-                    ord @ std::cmp::Ordering::Greater => ord,
-                },
-                ord @ (std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => ord,
+            .binary_search_by(|probe| {
+                if probe.values.contains(seek) {
+                    std::cmp::Ordering::Equal
+                } else {
+                    // only need to check one end, it doesn't matter which because we've excluded the range itself
+                    probe.values.start.cmp(seek)
+                }
             })
             .ok()
-            .map(|idx| &self.clusters[idx])
+            .map(
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "binary_search_by should return a valid index on Ok"
+                )]
+                |idx| &self.clusters[idx],
+            )
     }
 }
 
