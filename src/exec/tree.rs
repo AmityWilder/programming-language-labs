@@ -672,7 +672,7 @@ impl TextJumpNode {
                     )
                     .filter(|x| !x.is_empty())
                     .collect::<Vec<_>>());
-                subcase_count = children.iter().map(|x| x.subcase_count).sum::<usize>() + children.len();
+                subcase_count = children.iter().map(|x| x.subcase_count.max(1)).sum::<usize>();
             }
             Self {
                 shared: Box::from(longest_shared),
