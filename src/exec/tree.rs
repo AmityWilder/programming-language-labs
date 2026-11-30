@@ -454,13 +454,17 @@ impl JumpTable {
             transformer,
             thens,
         } = self;
+        // TODO: assign the default case variable
         let val = expr.eval(funs, env)?;
-        let idx = transformer.find(val);
+        let idx = transformer.find(env.get_read(val).expect("invalid ID"));
         debug_assert!(
             idx < thens.len(),
             "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
         );
-        thens[idx].eval(funs, env)
+        thens
+            .get(idx)
+            .expect("transformer malformed")
+            .eval(funs, env)
     }
 }
 
@@ -477,7 +481,7 @@ pub struct JumpClusters<Idx> {
     default_offset: usize,
 }
 
-impl<Idx: Copy + Ord> JumpClusters<Idx> {
+impl<Idx: std::fmt::Debug + Copy + Ord> JumpClusters<Idx> {
     pub fn new<P, F>(patterns: &[Idx], is_adjacent: P, mut range_len: F) -> Self
     where
         P: FnMut(&Idx, &Idx) -> bool,
@@ -489,7 +493,7 @@ impl<Idx: Copy + Ord> JumpClusters<Idx> {
             patterns.array_windows::<2>().all(|[a, b]| a != b),
             "should not contain duplicates"
         );
-        let mut acc: usize = 0;
+        let mut offset: usize = 0;
         Self {
             clusters: patterns
                 .chunk_by(is_adjacent)
@@ -500,17 +504,13 @@ impl<Idx: Copy + Ord> JumpClusters<Idx> {
                         .copied()
                         .zip(chunk.last().copied())
                         .expect("chunk_by should not return empty chunks");
-                    RangeInclusive { start, last }
-                })
-                .map({
-                    |values| {
-                        let offset = acc;
-                        acc += range_len(values);
-                        Cluster { values, offset }
-                    }
+                    let values = RangeInclusive { start, last };
+                    let res = Cluster { values, offset };
+                    offset += range_len(values);
+                    res
                 })
                 .collect(),
-            default_offset: acc,
+            default_offset: offset,
         }
     }
 }

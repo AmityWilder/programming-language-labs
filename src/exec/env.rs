@@ -18,7 +18,7 @@ impl Environment {
     }
 
     /// Get the current position of the stack, so that a function can remember where to rewind to when it ends
-    pub fn stack_ptr(&mut self) -> EnvId {
+    pub const fn stack_ptr(&mut self) -> EnvId {
         EnvId(self.stack.len())
     }
 
@@ -53,6 +53,34 @@ impl Environment {
 
     pub fn get_mut(&mut self, id: EnvId) -> Option<&mut Value> {
         self.stack.get_mut(id.0)
+    }
+
+    /// If an ID is invalid, returns the invalid ID
+    pub fn get_deref<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, EnvId> {
+        // TODO: what if there's a cycle?
+        while let &Value::Var(id) = value {
+            value = self.get(id).ok_or(id)?;
+        }
+        Ok(value)
+    }
+
+    /// If an ID is invalid, returns the invalid ID
+    pub fn get_deref_mut(&mut self, id: EnvId) -> Result<&mut Value, EnvId> {
+        let mut value = self.get_mut(id).ok_or(id)?;
+        // TODO: what if there's a cycle?
+        while let &mut Value::Var(id) = value {
+            value = self.get_mut(id).ok_or(id)?;
+        }
+        Ok(value)
+    }
+
+    /// If an ID is invalid, returns the invalid ID
+    pub fn get_read(&mut self, value: Value) -> Result<Value, EnvId> {
+        if matches!(value, Value::Var(_)) {
+            self.get_deref(&value).cloned()
+        } else {
+            Ok(value)
+        }
     }
 
     pub fn slice(&self, start: EnvId, count: usize) -> Option<&[Value]> {

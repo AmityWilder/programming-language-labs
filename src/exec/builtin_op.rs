@@ -114,7 +114,7 @@ mod inner {
                                 unimplemented!("should be binary")
                             };
                             let value = x.eval(funs, env)?;
-                            if let Some(var) = env.get_mut(var) {
+                            if let Ok(var) = env.get_deref_mut(var) {
                                 // existing
                                 *var = value;
                             } else {
@@ -161,7 +161,7 @@ mod inner {
                             };
                             let value = op.eval(funs, env, args)?; // TODO: what if lhs shouldn't be evaluated multiple times
                             let var = env
-                                .get_mut(var)
+                                .get_deref_mut(var)
                                 .expect("cannot initialize with mutator; need something to mutate");
                             *var = value;
                             Value::None
@@ -170,14 +170,9 @@ mod inner {
                         // unary
                         Self::Incr | Self::Decr => {
                             debug_assert_eq!(rest, [], "should be unary");
-                            let mut var = env
-                                .get_mut(var)
+                            let var = env
+                                .get_deref_mut(var)
                                 .expect("cannot initialize with mutator; need something to mutate");
-                            while let &mut Value::Var(id) = var {
-                                var = env.get_mut(id).expect(
-                                    "cannot initialize with mutator; need something to mutate",
-                                );
-                            }
                             match (self, var) {
                                 (_, Value::Var(_)) => unreachable!(),
 
@@ -297,18 +292,9 @@ mod inner {
                         .iter()
                         .map(|x| {
                             x.eval(funs, env).ok().map(|val| {
-                                if matches!(val, Value::Var(_)) {
-                                    let mut val = &val;
-                                    while let Value::Var(id) = *val {
-                                        // TODO: what if there's a cycle?
-                                        val = env.get(id).unwrap_or_else(|| {
-                                            panic!("reference should be valid\n reference: {id:?}\n environment: {env:?}\n operation: {self:?}")
-                                        });
-                                    }
-                                    val.clone()
-                                } else {
-                                    val
-                                }
+                                env.get_read(val).unwrap_or_else(|id| {
+                                    panic!("reference should be valid\n reference: {id:?}\n environment: {env:?}\n operation: {self:?}")
+                                })
                             })
                         })
                         .collect::<Result<Vec<Value>, ControlFlow<Failure, !, Value>>>()

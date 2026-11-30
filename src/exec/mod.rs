@@ -275,72 +275,82 @@ impl TryFrom<Value> for EnvId {
 
 impl Value {
     pub fn none(self) -> Option<none> {
-        match self {
-            Value::None => Some(()),
-            _ => None,
+        if let Value::None = self {
+            Some(())
+        } else {
+            None
         }
     }
 
     pub fn fail(self) -> Option<fail> {
-        match self {
-            Self::Fail(x) => Some(x),
-            _ => None,
+        if let Self::Fail(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn bool(self) -> Option<bool> {
-        match self {
-            Self::Bool(x) => Some(x),
-            _ => None,
+        if let Self::Bool(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn byte(self) -> Option<byte> {
-        match self {
-            Self::Byte(x) => Some(x),
-            _ => None,
+        if let Self::Byte(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn uint(self) -> Option<uint> {
-        match self {
-            Self::Uint(x) => Some(x),
-            _ => None,
+        if let Self::Uint(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn sint(self) -> Option<sint> {
-        match self {
-            Self::Sint(x) => Some(x),
-            _ => None,
+        if let Self::Sint(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn flpt(self) -> Option<flpt> {
-        match self {
-            Self::Flpt(x) => Some(x),
-            _ => None,
+        if let Self::Flpt(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn char(self) -> Option<char> {
-        match self {
-            Self::Char(x) => Some(x),
-            _ => None,
+        if let Self::Char(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn text(self) -> Option<text> {
-        match self {
-            Self::Text(x) => Some(x),
-            _ => None,
+        if let Self::Text(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 
     pub fn var(self) -> Option<EnvId> {
-        match self {
-            Self::Var(x) => Some(x),
-            _ => None,
+        if let Self::Var(x) = self {
+            Some(x)
+        } else {
+            None
         }
     }
 }

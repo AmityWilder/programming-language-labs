@@ -837,7 +837,7 @@ impl hir::PickExpr<hir::FinalPass> {
             (hir::PickPattern::Literal(a), hir::PickPattern::Literal(b)) => {
                 match (&a.val, &b.val) {
                     (a @ LitVal::None, b) | (a, b @ LitVal::None) => {
-                        // reverse order because `none` is more similar to `0` than `infinity`
+                        // reverse order because `none` is more similar to 0 than infinity
                         matches!(b, LitVal::None).cmp(&matches!(a, LitVal::None))
                     }
 
@@ -852,7 +852,15 @@ impl hir::PickExpr<hir::FinalPass> {
                         unimplemented!("cannot jump with floats")
                     }
 
-                    _ => todo!("multi-type jump table"),
+                    (
+                        LitVal::Bool(_)
+                        | LitVal::Byte(_)
+                        | LitVal::Uint(_)
+                        | LitVal::Sint(_)
+                        | LitVal::Char(_)
+                        | LitVal::Text(_),
+                        _,
+                    ) => todo!("multi-type jump table"),
                 }
             }
 
@@ -863,7 +871,9 @@ impl hir::PickExpr<hir::FinalPass> {
                 ord
             }
 
-            _ => todo!("non-literal jump table"),
+            (hir::PickPattern::Constant(_), _) | (_, hir::PickPattern::Constant(_)) => {
+                todo!("non-literal jump table")
+            }
         });
         arms.dedup_by(|&mut (ref a, _), &mut (ref b, _)| {
             // note: `b` comes before `a`. they are being swapped here so the order is more obvious in the patterns
@@ -883,19 +893,33 @@ impl hir::PickExpr<hir::FinalPass> {
                             unimplemented!("cannot jump with floats")
                         }
 
-                        _ => todo!("multi-type jump table"),
+                        (
+                            LitVal::Bool(_)
+                            | LitVal::Byte(_)
+                            | LitVal::Uint(_)
+                            | LitVal::Sint(_)
+                            | LitVal::Char(_)
+                            | LitVal::Text(_),
+                            _,
+                        ) => todo!("multi-type jump table"),
                     }
                 }
 
                 (other, hir::PickPattern::Default(_)) => matches!(other, hir::PickPattern::Default(_)),
                 (hir::PickPattern::Default(_), _) => unreachable!("should be sorted so the default case comes last"),
 
-                _ => todo!("non-literal jump table"),
+                (hir::PickPattern::Constant(_), _) |(_, hir::PickPattern::Constant(_)) => todo!("non-literal jump table"),
             };
             if is_eq {
                 let span = match a {
                     hir::PickPattern::Literal(x) => x.span.within_file(file),
-                    _ => todo!("non-literal jump table"),
+                    // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
+                    hir::PickPattern::Default(x) => env
+                        .get_decl(x.0)
+                        .expect("passes should not provide an invalid decl ID")
+                        .decl
+                        .within_file(file),
+                    hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
                 };
                 diagnostics.push(Diagnostic::new(
                     span,
@@ -950,7 +974,6 @@ impl hir::PickExpr<hir::FinalPass> {
             (*b - T::ONE == *a)
         }
 
-        let num_pats = pats.len();
         let transformer = match pats.first().expect("should be caught by parser") {
             hir::PickPattern::Literal(x) => match &x.val {
                 LitVal::None => todo!("jump with `none`"),
@@ -1148,7 +1171,8 @@ impl hir::PickExpr<hir::FinalPass> {
                 LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
             },
 
-            _ => todo!("non-literal jump table"),
+            hir::PickPattern::Default(_) => todo!("pick has only a default case"),
+            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
         };
 
         Ok(tree::Branch::Table(tree::JumpTable {
