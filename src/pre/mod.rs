@@ -15,10 +15,7 @@ use crate::{
         span::{FileId, RelSpan, Span, usize_to_uspan, uspan, uspan_to_usize},
     },
 };
-use std::{
-    collections::{HashMap, VecDeque},
-    range::Range,
-};
+use std::collections::{HashMap, VecDeque};
 
 pub mod ast;
 pub mod eval;
@@ -42,35 +39,35 @@ pub fn preprocess(
     let mac: Vec<_> = mac
         .into_iter()
         .flat_map(|x| {
-            let first;
-            let rest;
-            match x {
+            let (first, rest) = match x {
                 ExpansionCluster::Call(x) => {
                     let call = x.call.within_file(id);
                     let def = x.def;
-                    first = ExpansionData::Call {
-                        exp: x.exp,
-                        call,
-                        def,
-                        field: None,
-                    };
-                    rest = Some(x.args.into_iter().map(move |arg| ExpansionData::Call {
-                        exp: arg.exp,
-                        call,
-                        def,
-                        field: Some(ExpansionField {
-                            arg: arg.arg,
-                            param: arg.param,
-                        }),
-                    }));
+                    (
+                        ExpansionData::Call {
+                            exp: x.exp,
+                            call,
+                            def,
+                            field: None,
+                        },
+                        Some(x.args.into_iter().map(move |arg| ExpansionData::Call {
+                            exp: arg.exp,
+                            call,
+                            def,
+                            field: Some(ExpansionField {
+                                arg: arg.arg,
+                                param: arg.param,
+                            }),
+                        })),
+                    )
                 }
-                ExpansionCluster::Strip(x) => {
-                    first = ExpansionData::Strip {
+                ExpansionCluster::Strip(x) => (
+                    ExpansionData::Strip {
                         at: x.at,
                         pre: x.pre.within_file(id),
-                    };
-                    rest = None;
-                }
+                    },
+                    None,
+                ),
             };
             std::iter::once(first).chain(rest.into_flat_iter())
         })
@@ -500,7 +497,7 @@ impl PreProcessor<'_, '_> {
             self.expand_item();
         }
 
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, false))]
         for item in &self.expansions {
             match item {
                 ExpansionCluster::Call(item) => println!(
@@ -520,7 +517,7 @@ impl PreProcessor<'_, '_> {
     }
 
     /// Returns the substring within the incomplete document
-    #[cfg(debug_assertions)]
+    #[cfg(false)]
     fn span_str(&self, span: RelSpan) -> std::borrow::Cow<'_, str> {
         self.processed.get(<Range<usize>>::from(span)).map_or_else(
             || {
@@ -550,7 +547,7 @@ impl PreProcessor<'_, '_> {
     }
 
     fn expand_item(&mut self) {
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, false))]
         if let Some(ExpansionCluster::Call(curr)) = self.expansions.last() {
             if self.processed_len() >= curr.exp.end {
                 for _ in self.printed_expansions..self.expansions.len() {
@@ -633,9 +630,10 @@ impl PreProcessor<'_, '_> {
                 .last_span()
                 .original()
                 .expect("tokens outside of an expansion should be original");
+            let pre = start.super_union(end);
             self.expansions.push(ExpansionCluster::Strip(Stripped {
                 at: processed_len,
-                pre: start.super_union(end),
+                pre,
             }));
         }
 
@@ -742,7 +740,7 @@ impl PreProcessor<'_, '_> {
                     args: Vec::new(), // TODO
                 }));
             } else if let Some(ExpansionCluster::Call(curr)) = self.expansions.last_mut() {
-                #[cfg(debug_assertions)]
+                #[cfg(all(debug_assertions, false))]
                 println!("updating expansion {:?}", curr.exp);
 
                 curr.exp.end = curr
@@ -753,7 +751,7 @@ impl PreProcessor<'_, '_> {
                     // add expanded_len because the expansion is replacing the call
                     .strict_add(expanded_len);
 
-                #[cfg(debug_assertions)]
+                #[cfg(all(debug_assertions, false))]
                 println!("expansion is now {:?}", curr.exp);
             }
 

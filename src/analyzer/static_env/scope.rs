@@ -271,10 +271,16 @@ impl ScopeEnvironment {
     }
 
     pub fn find_library(&self, name: &str) -> Option<LibId> {
-        self.modules
-            .iter()
-            .position(|ent| ent.decl.is_none() && *name == ent.name)
-            .map(ModId)
+        let pred = |ent: &ModEntry| ent.decl.is_none() && *name == ent.name;
+        let mut iter = self.modules.iter();
+        let res = iter.position(pred).map(ModId);
+        debug_assert_eq!(
+            iter.find(|ent| pred(ent)),
+            None,
+            "should not contain duplicatively-named libraries \
+            (duplicate submodules are fine if they are in different parent modules)"
+        );
+        res
     }
 
     pub fn get_module(&self, id: ModId) -> Option<&ModEntry> {
@@ -286,6 +292,8 @@ impl ScopeEnvironment {
     }
 
     pub fn decl_library(&mut self, name: String) -> Result<LibId, DuplicateModuleError> {
+        #[cfg(all(debug_assertions, false))]
+        println!("declaring `{name}` as a LIBRARY");
         if let Some(og) = self.find_library(name.as_str()) {
             Err(DuplicateModuleError { og })
         } else {
@@ -305,6 +313,8 @@ impl ScopeEnvironment {
         name: String,
         decl: ast::DeclMod,
     ) -> Result<ModId, CreateSubmoduleError> {
+        #[cfg(all(debug_assertions, false))]
+        println!("declaring `{name}` as a SUBMODULE of {parent}");
         let id = ModId(self.modules.len());
         self.modules
             .get_mut(parent.0)
@@ -404,8 +414,14 @@ impl ScopeEnvironment {
 }
 
 /// Does not support shadowing, every item in a scope must be unique
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ItemScope(HashMap<String, ItemId>);
+
+impl std::fmt::Debug for ItemScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 impl Default for ItemScope {
     fn default() -> Self {
@@ -435,16 +451,22 @@ impl ItemScope {
 }
 
 /// Supports shadowing; does not store all previous names, just the most recent item by a particular name
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShadowScope<T>(HashMap<String, T>);
+#[derive(Clone, PartialEq, Eq)]
+pub struct VarScope(HashMap<String, VarId>);
 
-impl<T> Default for ShadowScope<T> {
+impl std::fmt::Debug for VarScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Default for VarScope {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T> ShadowScope<T> {
+impl VarScope {
     pub fn new() -> Self {
         Self(HashMap::new())
     }
@@ -453,17 +475,14 @@ impl<T> ShadowScope<T> {
         self.0.clear();
     }
 
-    fn decl(&mut self, key: String, id: T) {
+    fn decl(&mut self, key: String, id: VarId) {
         self.0.insert(key, id);
     }
 
-    pub fn get(&self, key: &str) -> Option<&T> {
+    pub fn get(&self, key: &str) -> Option<&VarId> {
         self.0.get(key)
     }
 }
-
-pub type LabelScope = ShadowScope<LabelId>;
-pub type VarScope = ShadowScope<VarId>;
 
 /// Functions have special scope limited to only themselves and global scope
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -474,6 +493,9 @@ pub struct Module {
     /// It is used to guarantee the stack is never empty.
     global: Layer,
     layers: Vec<Layer>,
+
+    #[cfg(debug_assertions)]
+    exports: Layer,
 }
 
 pub type MinOneIntoIter<T> = std::iter::Chain<std::iter::Once<T>, std::vec::IntoIter<T>>;
@@ -502,6 +524,9 @@ impl Module {
             submodules: BTreeMap::new(),
             global: Layer::new(),
             layers: Vec::new(),
+
+            #[cfg(debug_assertions)]
+            exports: Layer::new(),
         }
     }
 
@@ -536,6 +561,11 @@ impl Module {
 
     /// Clears the scope data without removing any IDs
     pub fn clear_scopes(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            self.exports = std::mem::take(&mut self.global);
+        }
+
         self.global.clear();
         self.layers.clear();
     }
@@ -602,19 +632,28 @@ impl Module {
 
         let res = self
             .scope_iter()
-            .map(|scope| &scope.items)
             .rev()
-            .find_map(|items| {
+            .find_map(|scope| {
                 #[cfg(all(debug_assertions, false))]
-                println!("    looking in {items:?}");
-
-                items.get(name).copied()
-            });
+                println!("    looking in {scope:?}");
+                scope.items.get(name)
+            })
+            .copied();
         #[cfg(all(debug_assertions, false))]
         if let Some(res) = &res {
             println!("  found: `{res}`");
         } else {
             println!("  no match found");
+        }
+        #[cfg(debug_assertions)]
+        if res.is_none() {
+            debug_assert_eq!(
+                self.exports
+                    .scope_iter()
+                    .find_map(|scope| scope.items.get(name)),
+                None,
+                "item missing from current module, but present before last clear"
+            );
         }
         res
     }
@@ -633,15 +672,24 @@ impl Module {
 
         let res = self
             .scope_iter()
-            .map(|scope| &scope.vars)
             .rev()
-            .find_map(|scope| scope.get(name))
+            .find_map(|scope| scope.vars.get(name))
             .copied();
         #[cfg(all(debug_assertions, false))]
         if let Some(res) = &res {
             println!("  found: `{res}`");
         } else {
             println!("  no match found");
+        }
+        #[cfg(debug_assertions)]
+        if res.is_none() {
+            debug_assert_eq!(
+                self.exports
+                    .scope_iter()
+                    .find_map(|scope| scope.vars.get(name)),
+                None,
+                "var missing from current module, but present before last clear"
+            );
         }
         res
     }

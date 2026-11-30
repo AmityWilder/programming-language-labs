@@ -329,7 +329,7 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                 CheckDiagnostics
             })?;
             #[cfg(all(debug_assertions, false))]
-            println!("  found {id} exporting: {:?}", self.env[id]);
+            println!("  found {id}");
             let mut prev_name = name;
             for submod in path_iter {
                 let name = &self.source[submod];
@@ -339,7 +339,7 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                     .find_submodule(&self.source[submod])
                     .ok_or_else(|| {
                         self.diagnostics.push(Diagnostic::new(
-                            root,
+                            submod,
                             DiagnosticKind::Other {
                                 severity: Severity::Error,
                                 category: StaticAnalysis,
@@ -350,7 +350,7 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                         CheckDiagnostics
                     })?;
                 #[cfg(all(debug_assertions, false))]
-                println!("  found {id} exporting: {:?}", self.env[id]);
+                println!("  found {id} exporting: {:#?}", self.env[id]);
                 prev_name = name;
             }
             #[cfg(all(debug_assertions, false))]
@@ -451,6 +451,7 @@ impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
             .lookup_item(name)
             .map(|id| hir::LinkedVar { span, id })
             .ok_or_else(|| {
+                // TODO: give this a distinct error
                 self.diagnostics
                     .push(Diagnostic::new(ident, DiagnosticKind::UnknownVar));
                 CheckDiagnostics
@@ -463,6 +464,21 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
 
     fn visit_var_ref(&mut self, x: hir::UnlinkedVar) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedVar(ast::Variable { path, ident: span }) = x;
+        #[cfg(all(debug_assertions, false))]
+        println!(
+            "from `{}` looking for `{}` within:",
+            self.env
+                .get_module(self.mod_id)
+                .expect("should be a valid module")
+                .name,
+            path.iter()
+                .flatten()
+                .map(|ast::ModPathPart { ident, sep: _ }| ident)
+                .chain(std::iter::once(&span))
+                .map(|&span| &self.source[self.file][span])
+                .collect::<Vec<&str>>()
+                .join("::")
+        );
         let mod_id = self.lookup_mod_path(
             path.into_iter()
                 .flatten()
@@ -470,12 +486,21 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
         )?;
         let ident = span.within_file(self.file);
         let name = &self.source[ident];
-        self.env[mod_id]
+        let module = &self.env[mod_id];
+        #[cfg(all(debug_assertions, false))]
+        module.debug_exports();
+        module
             .lookup_var(name)
             // might be a function
             .or_else(|| self.env[mod_id].lookup_item(name))
             .map(|id| hir::LinkedVar { span, id })
+            .inspect(|var| {
+                #[cfg(all(debug_assertions, false))]
+                println!("found {var:?}\n");
+            })
             .ok_or_else(|| {
+                #[cfg(all(debug_assertions, false))]
+                panic!("  search failed");
                 self.diagnostics
                     .push(Diagnostic::new(ident, DiagnosticKind::UnknownVar));
                 CheckDiagnostics
@@ -499,6 +524,7 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
                     .lookup_item(ident)
                     .map(hir::LinkedTypename)
                     .ok_or_else(|| {
+                        // TODO: give this its own error
                         self.diagnostics
                             .push(Diagnostic::new(span, DiagnosticKind::UnknownVar));
                         CheckDiagnostics

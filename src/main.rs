@@ -771,15 +771,24 @@ fn comp_file(
     let unit: hir::HirUnit<hir::UnlinkedPass> = unit.into();
 
     println!("searching for dependencies...");
-    match file_mod_ids.entry(id).or_try_insert_with(|| {
-        scope_env.decl_library(
-            code.loc()
-                .name()
-                .unwrap_or_else(|| todo!("REPL mode library name"))
-                .to_owned(),
-        )
-    }) {
-        Ok(&mut mod_id) => {
+    let og_id = source[unit.file].loc().original();
+    let mod_id = file_mod_ids
+        .entry(og_id.unwrap_or(id))
+        .or_try_insert_with(|| {
+            scope_env.decl_library(
+                code.loc()
+                    .name()
+                    .unwrap_or_else(|| todo!("REPL mode library name"))
+                    .to_owned(),
+            )
+        })
+        .copied();
+    match mod_id {
+        Ok(mod_id) => {
+            // alias to the same module
+            if og_id.is_some() {
+                file_mod_ids.insert(id, mod_id);
+            }
             let mut visitor = DeclModVisitor::new(source, scope_env, diagnostics, id, mod_id);
             let unit = unit.walk(&mut visitor)?;
             let submods = visitor.mapping();
@@ -864,6 +873,9 @@ fn compile(
             .begin(),
     );
 
+    #[cfg(all(debug_assertions, false))]
+    println!("scope_env: {scope_env:#?}");
+
     // declaration analysis
     if cfg!(false) {
         println!("analyzing declarations...");
@@ -888,9 +900,9 @@ fn compile(
                             hir,
                         }
                     );
-                    #[cfg(all(debug_assertions, false))]
-                    scope_env[mod_id].debug_exports();
                 }
+                #[cfg(all(debug_assertions, false))]
+                scope_env[mod_id].debug_exports();
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
@@ -928,9 +940,9 @@ fn compile(
                             hir,
                         }
                     );
-                    #[cfg(all(debug_assertions, false))]
-                    scope_env[mod_id].debug_exports();
                 }
+                #[cfg(all(debug_assertions, false))]
+                scope_env[mod_id].debug_exports();
             })?;
 
             // literals
@@ -951,9 +963,9 @@ fn compile(
                             hir,
                         }
                     );
-                    #[cfg(all(debug_assertions, false))]
-                    scope_env[mod_id].debug_exports();
                 }
+                #[cfg(all(debug_assertions, false))]
+                scope_env[mod_id].debug_exports();
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
