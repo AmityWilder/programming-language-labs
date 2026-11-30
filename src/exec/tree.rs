@@ -538,51 +538,55 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
         let &(map, expr) = self;
         write!(
             f,
-            "{} ",
+            "({} ",
             SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
         )?;
         expr.fmt(f)?;
-        let mut f = super::fmt::helpers::MirBlock::new(f);
-        for pattern in &map.clusters {
-            f.entry_with(|f| {
-                write!(
-                    f,
-                    "{}",
-                    SYNTAX_STYLE_ANSI
-                        .read()
-                        .number_literal
-                        .style(&pattern.values.start)
-                )?;
-                if pattern.values.start != pattern.values.last {
+        f.write_str(" ")?;
+        {
+            let mut f = super::fmt::helpers::MirBlock::new(f);
+            for pattern in &map.clusters {
+                f.entry_with(|f| {
                     write!(
                         f,
-                        "..={}",
+                        "{}",
+                        SYNTAX_STYLE_ANSI
+                            .read()
+                            .number_literal
+                            .style(&pattern.values.start)
+                    )?;
+                    if pattern.values.start != pattern.values.last {
+                        write!(
+                            f,
+                            "..={}",
+                            SYNTAX_STYLE_ANSI
+                                .read()
+                                .number_literal
+                                .style(&pattern.values.last),
+                        )?;
+                    }
+                    f.write_str(" => ")?;
+                    write!(
+                        f,
+                        "{} + ({} - {}) {} {},",
+                        SYNTAX_STYLE_ANSI
+                            .read()
+                            .number_literal
+                            .style(&pattern.offset),
+                        // TODO: this isn't very clear
+                        SYNTAX_STYLE_ANSI.read().language_variable.style("_"),
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal
                             .style(&pattern.values.start),
-                    )?;
-                }
-                f.write_str(" => ")?;
-                write!(
-                    f,
-                    "{} + ({} - {}) {} {},",
-                    SYNTAX_STYLE_ANSI
-                        .read()
-                        .number_literal
-                        .style(&pattern.offset),
-                    // TODO: this isn't very clear
-                    SYNTAX_STYLE_ANSI.read().language_variable.style("_"),
-                    SYNTAX_STYLE_ANSI
-                        .read()
-                        .number_literal
-                        .style(&pattern.values.start),
-                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
-                    SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Uint),
-                )
-            });
+                        SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+                        SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
+                    )
+                });
+            }
+            f.finish()?;
         }
-        f.finish()
+        f.write_str(")")
     }
 }
 
@@ -622,18 +626,16 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::{SYNTAX_STYLE_ANSI, highlight::style::StyleWrapper as _};
         let &(map, expr) = self;
-        write!(
-            f,
-            "{} ",
-            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
-        )?;
+        write!(f, "({}(", SYNTAX_STYLE_ANSI.read().keyword.style("magic!!"))?;
         expr.fmt(f)?;
-
+        let comment_style = SYNTAX_STYLE_ANSI.read().comment;
         write!(
             f,
-            " {} {} ({map:?})",
-            SYNTAX_STYLE_ANSI.read().keyword.style("magic!"),
-            SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+            ") {}/* magic: {map:#?} */{}) {} {}",
+            comment_style.begin(),
+            comment_style.end(),
+            SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+            SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
         )
     }
 }
@@ -670,7 +672,7 @@ impl TextJumpNode {
                     )
                     .filter(|x| !x.is_empty())
                     .collect::<Vec<_>>());
-                subcase_count = children.iter().map(|x| x.subcase_count).sum();
+                subcase_count = children.iter().map(|x| x.subcase_count).sum::<usize>() + children.len();
             }
             Self {
                 shared: Box::from(longest_shared),

@@ -13,30 +13,30 @@ pick "eee" {
 }
 
 // adjacent
-pick 1 {
-    0 => { prnt("apple\n"); }
-    1 => { prnt("banana\n"); }
-    2 => { prnt("mango\n"); }
-    3 => { prnt("pineapple\n"); }
+pick 1s {
+    0s => { prnt("apple\n"); }
+    1s => { prnt("banana\n"); }
+    2s => { prnt("mango\n"); }
+    3s => { prnt("pineapple\n"); }
     or _ => { prnt("default\n"); }
 }
 
 // adjacent, but out of order and not starting at 0
-pick 8 {
-    12 => { prnt("apple\n"); }
-    10 => { prnt("banana\n"); }
-    8 => { prnt("strawberry\n"); }
-    11 => { prnt("raspberry\n"); }
-    9 => { prnt("pineapple\n"); }
-    13 => { prnt("mango\n"); }
+pick 8s {
+    12s => { prnt("apple\n"); }
+    10s => { prnt("banana\n"); }
+    8s => { prnt("strawberry\n"); }
+    11s => { prnt("raspberry\n"); }
+    9s => { prnt("pineapple\n"); }
+    13s => { prnt("mango\n"); }
     or _ => { prnt("default\n"); }
 }
 
 // sparse
-pick 4 {
-    0 => { prnt("apple\n"); }
-    1 => { prnt("banana\n"); }
-    2 => { prnt("mango\n"); }
-    4 => { prnt("pineapple\n"); }
+pick 4s {
+    0s => { prnt("apple\n"); }
+    1s => { prnt("banana\n"); }
+    2s => { prnt("mango\n"); }
+    4s => { prnt("pineapple\n"); }
     or _ => { prnt("default\n"); }
 }

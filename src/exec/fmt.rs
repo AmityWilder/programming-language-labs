@@ -696,7 +696,11 @@ impl MirDisplay for tree::JumpTable {
         let mut f = MirBlock::new(f);
         for (i, x) in thens.iter().enumerate() {
             f.entry_with(|f| {
-                write!(f, "{i} => ")?;
+                write!(
+                    f,
+                    "{} => ",
+                    SYNTAX_STYLE_ANSI.read().number_literal.style(i)
+                )?;
                 x.fmt(f)
             });
         }
