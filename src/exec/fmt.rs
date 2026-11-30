@@ -20,7 +20,7 @@ use crate::{
 };
 use std::fmt::{self, Write};
 
-mod helpers {
+pub mod helpers {
     use super::*;
 
     /// [`std::fmt::PadAdapter`] is private :c
@@ -685,51 +685,12 @@ impl MirDisplay for tree::JumpTable {
                 )?;
             }
 
-            tf @ (tree::JumpLookup::AdjacentBytes(_)
-            | tree::JumpLookup::AdjacentUints(_)
-            | tree::JumpLookup::AdjacentSints(_)
-            | tree::JumpLookup::AdjacentChars(_)) => {
-                f.write_str("(")?;
-                expr.fmt(f)?;
-                f.write_str(" - ")?;
-                match tf {
-                    tree::JumpLookup::AdjacentBytes(min) => min.fmt(f)?,
-                    tree::JumpLookup::AdjacentUints(min) => min.fmt(f)?,
-                    tree::JumpLookup::AdjacentSints(min) => min.fmt(f)?,
-                    tree::JumpLookup::AdjacentChars(min) => min.fmt(f)?,
-                    _ => unreachable!(),
-                }
-                f.write_str(")")?;
-                if !matches!(tf, tree::JumpLookup::AdjacentUints(_)) {
-                    write!(
-                        f,
-                        " {} {}",
-                        SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
-                        SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
-                    )?;
-                }
-            }
+            tree::JumpLookup::Bytes(x) => (x, expr).fmt(f)?,
+            tree::JumpLookup::Uints(x) => (x, expr).fmt(f)?,
+            tree::JumpLookup::Sints(x) => (x, expr).fmt(f)?,
+            tree::JumpLookup::Chars(x) => (x, expr).fmt(f)?,
 
-            tree::JumpLookup::SparseBytes(_)
-            | tree::JumpLookup::SparseUints(_)
-            | tree::JumpLookup::SparseSints(_)
-            | tree::JumpLookup::SparseChars(_) => return Err(fmt::Error), // TODO
-
-            tree::JumpLookup::Strings(map) => {
-                write!(f, "{}[", SYNTAX_STYLE_ANSI.read().keyword.style("table@"))?;
-                let mut has_prev = false;
-                for k in map.keys() {
-                    if has_prev {
-                        f.write_str(", ")?;
-                    } else {
-                        has_prev = true;
-                    }
-                    write!(f, "{k:?}")?;
-                }
-                write!(f, "]{}(", SYNTAX_STYLE_ANSI.read().keyword.style(".find"))?;
-                expr.fmt(f)?;
-                f.write_str(")")?;
-            }
+            tree::JumpLookup::Strings(x) => (x, expr).fmt(f)?,
         }
         f.write_str(" ")?;
         let mut f = MirBlock::new(f);

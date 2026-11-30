@@ -5,10 +5,11 @@ pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
     exec::{EnvId, FunId, LblId, Value, env::Environment, funcs::FuncTable},
-    todo_types::Todo,
+    lex::token::{keyword::Keyword, punc::Punctuation},
     types::{byte, fail, flpt, none, sint, text, uint},
+    util::InspectNone as _,
 };
-use std::collections::HashMap;
+use std::{collections::BTreeSet, range::RangeInclusive};
 
 const STATIC_GUARANTEE: &str = "should be guaranteed by static analysis";
 
@@ -455,52 +456,285 @@ impl JumpTable {
         } = self;
         let val = expr.eval(funs, env)?;
         let idx = transformer.find(val);
-        debug_assert!(idx < thens.len(), "{STATIC_GUARANTEE}");
+        debug_assert!(
+            idx < thens.len(),
+            "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
+        );
         thens[idx].eval(funs, env)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cluster<Idx> {
+    pub values: RangeInclusive<Idx>,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpClusters<Idx> {
+    /// Ranges must be ordered cannot overlap/repeat
+    clusters: Vec<Cluster<Idx>>,
+    default_offset: usize,
+}
+
+impl<Idx: Copy + Ord> JumpClusters<Idx> {
+    pub fn new<P, F>(patterns: &[Idx], is_adjacent: P, mut range_len: F) -> Self
+    where
+        P: FnMut(&Idx, &Idx) -> bool,
+        F: FnMut(RangeInclusive<Idx>) -> usize,
+    {
+        debug_assert!(patterns.is_sorted(), "should be sorted");
+        // just confirmed it is sorted, so we only need to check adjacent elements
+        debug_assert!(
+            patterns.array_windows::<2>().all(|[a, b]| a != b),
+            "should not contain duplicates"
+        );
+        let mut acc: usize = 0;
+        Self {
+            clusters: patterns
+                .chunk_by(is_adjacent)
+                .map(|chunk| {
+                    // first and last are possibly the same element. this is fine.
+                    let (start, last) = chunk
+                        .first()
+                        .copied()
+                        .zip(chunk.last().copied())
+                        .expect("chunk_by should not return empty chunks");
+                    RangeInclusive { start, last }
+                })
+                .map({
+                    |values| {
+                        let offset = acc;
+                        acc += range_len(values);
+                        Cluster { values, offset }
+                    }
+                })
+                .collect(),
+            default_offset: acc,
+        }
+    }
+}
+
+impl<Idx: Ord + std::ops::Sub<Output = Idx>> JumpClusters<Idx> {
+    fn find(&self, seek: &Idx) -> Option<&Cluster<Idx>> {
+        self.clusters
+            .binary_search_by(|probe| match probe.values.start.cmp(seek) {
+                std::cmp::Ordering::Greater => match probe.values.last.cmp(seek) {
+                    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
+                        std::cmp::Ordering::Equal
+                    }
+                    ord @ std::cmp::Ordering::Greater => ord,
+                },
+                ord @ (std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => ord,
+            })
+            .ok()
+            .map(|idx| &self.clusters[idx])
+    }
+}
+
+impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpClusters<Idx>, &Expr) {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::{SYNTAX_STYLE_ANSI, highlight::style::StyleWrapper as _};
+        let &(map, expr) = self;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
+        )?;
+        expr.fmt(f)?;
+        let mut f = super::fmt::helpers::MirBlock::new(f);
+        for pattern in &map.clusters {
+            f.entry_with(|f| {
+                write!(
+                    f,
+                    "{}",
+                    SYNTAX_STYLE_ANSI
+                        .read()
+                        .number_literal
+                        .style(&pattern.values.start)
+                )?;
+                if pattern.values.start != pattern.values.last {
+                    write!(
+                        f,
+                        "..={}",
+                        SYNTAX_STYLE_ANSI
+                            .read()
+                            .number_literal
+                            .style(&pattern.values.start),
+                    )?;
+                }
+                f.write_str(" => ")?;
+                write!(
+                    f,
+                    "{} + ({} - {}) {} {},",
+                    SYNTAX_STYLE_ANSI
+                        .read()
+                        .number_literal
+                        .style(&pattern.offset),
+                    // TODO: this isn't very clear
+                    SYNTAX_STYLE_ANSI.read().language_variable.style("_"),
+                    SYNTAX_STYLE_ANSI
+                        .read()
+                        .number_literal
+                        .style(&pattern.values.start),
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Uint),
+                )
+            });
+        }
+        f.finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextJumpTable {
+    root: TextJumpNode,
+}
+
+impl TextJumpTable {
+    pub fn new(options: &BTreeSet<text>) -> Self {
+        // still sorted and unique
+        let options = options.iter().map(text::as_bytes).collect::<Box<_>>();
+        let mut children = TextJumpNode::build(&options);
+        match &children {
+            [] => todo!("error: empty table"),
+
+            [_] => Self {
+                root: children.pop().expect("guarded by arm"),
+            },
+
+            [..] => Self {
+                root: TextJumpNode {
+                    shared: Box::default(),
+                    subcase_count: children.iter().map(|x| x.subcase_count).sum(),
+                    children,
+                },
+            },
+        }
+    }
+
+    fn find(&self, seek: &[u8]) -> usize {
+        self.root.find(seek).unwrap_or(self.root.subcase_count)
+    }
+}
+
+impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::{SYNTAX_STYLE_ANSI, highlight::style::StyleWrapper as _};
+        let &(map, expr) = self;
+        write!(
+            f,
+            "{} ",
+            SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
+        )?;
+        expr.fmt(f)?;
+
+        write!(
+            f,
+            " {} {} ({map:?})",
+            SYNTAX_STYLE_ANSI.read().keyword.style("magic!"),
+            SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TextJumpNode {
+    shared: Box<[u8]>,
+    children: Vec<TextJumpNode>,
+    /// Total number of descendents of this node
+    subcase_count: usize,
+}
+
+impl TextJumpNode {
+    fn build(options: &[&[u8]]) -> Vec<Self> {
+        options.chunk_by(|a, b| a.first() == b.first()).map(|chunk| {
+            let longest_shared = chunk.iter().copied().reduce(|acc, x| {
+                let len = std::iter::zip(acc, x).take_while(|(a, b)| a == b).count();
+                #[expect(clippy::indexing_slicing, reason = "`len` is at most the *shorter* item length, thus *either* slice can be indexed with it")]
+                &acc[..len]
+            }).expect("chunk_by should not output empty chunks");
+            let shared_len = longest_shared.len();
+            let children;
+            let subcase_count;
+            if shared_len == 0 {
+                // leaf
+                children = Vec::new();
+                subcase_count = 0;
+            } else {
+                children = TextJumpNode::build(&chunk.iter()
+                    .copied()
+                    .map(
+                        #[expect(clippy::indexing_slicing, reason = "shared_len is in every item")]
+                        |x| &x[shared_len..]
+                    )
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>());
+                subcase_count = children.iter().map(|x| x.subcase_count).sum();
+            }
+            Self {
+                shared: Box::from(longest_shared),
+                subcase_count,
+                children,
+            }
+        }).collect()
+    }
+
+    fn find(&self, seek: &[u8]) -> Option<usize> {
+        let rest = seek.strip_prefix(&*self.shared)?;
+        self.children.iter().find_map({
+            let mut skipped = 0;
+            move |child| {
+                child
+                    .find(rest)
+                    .map(|i| skipped + i)
+                    .inspect_none(|| skipped += child.subcase_count)
+            }
+        })
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum JumpLookup {
     Bools,
-
-    AdjacentBytes(byte),
-    AdjacentUints(uint),
-    AdjacentSints(sint),
-    AdjacentChars(char),
-
-    SparseBytes(Todo),
-    SparseUints(Todo),
-    SparseSints(Todo),
-    SparseChars(Todo),
-
-    Strings(HashMap<String, usize>),
+    Bytes(JumpClusters<byte>),
+    Uints(JumpClusters<uint>),
+    Sints(JumpClusters<sint>),
+    Chars(JumpClusters<u32>),
+    Strings(TextJumpTable),
 }
 
 impl JumpLookup {
     fn find(&self, val: Value) -> usize {
-        match *self {
+        match self {
             Self::Bools => val.bool().expect(STATIC_GUARANTEE).into(),
 
-            Self::AdjacentBytes(min) => usize::from(val.byte().expect(STATIC_GUARANTEE) - min),
-            Self::AdjacentUints(min) => val.uint().expect(STATIC_GUARANTEE) - min,
-            Self::AdjacentSints(min) => {
-                usize::try_from(val.sint().expect(STATIC_GUARANTEE) - min).expect(STATIC_GUARANTEE)
+            Self::Bytes(map) => {
+                let val = val.byte().expect(STATIC_GUARANTEE);
+                map.find(&val).map_or(map.default_offset, |x| {
+                    x.offset + usize::from(val - x.values.start)
+                })
             }
-            Self::AdjacentChars(min) => {
-                usize::try_from(u32::from(val.char().expect(STATIC_GUARANTEE)) - u32::from(min))
-                    .expect(STATIC_GUARANTEE)
+            Self::Uints(map) => {
+                let val = val.uint().expect(STATIC_GUARANTEE);
+                map.find(&val).map_or(map.default_offset, |x| {
+                    x.offset + usize::from(val - x.values.start)
+                })
+            }
+            Self::Sints(map) => {
+                let val = val.sint().expect(STATIC_GUARANTEE);
+                map.find(&val).map_or(map.default_offset, |x| {
+                    x.offset + usize::try_from(val - x.values.start).expect(STATIC_GUARANTEE)
+                })
+            }
+            Self::Chars(map) => {
+                let val = val.char().expect(STATIC_GUARANTEE).to_u32();
+                map.find(&val).map_or(map.default_offset, |x| {
+                    x.offset + usize::try_from(val - x.values.start).expect(STATIC_GUARANTEE)
+                })
             }
 
-            Self::SparseBytes(_) => todo!(),
-            Self::SparseUints(_) => todo!(),
-            Self::SparseSints(_) => todo!(),
-            Self::SparseChars(_) => todo!(),
-
-            Self::Strings(ref map) => map
-                .get(&val.text().expect(STATIC_GUARANTEE))
-                .copied()
-                .expect("all cases should be covered"),
+            Self::Strings(map) => map.find(val.text().expect(STATIC_GUARANTEE).as_bytes()),
         }
     }
 }

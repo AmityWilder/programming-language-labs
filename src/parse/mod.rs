@@ -906,13 +906,22 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         .inspect_always(|x| pop_parse_call!(self, "pick_arm", x))
     }
 
-    /// `pick_pattern -> literal | bind_pattern`
+    /// `pick_pattern -> literal | ( "or" )? bind_pattern`
     pub fn pick_pattern(&mut self) -> Result<ast::PickPattern> {
         push_parse_call!(self, "pick_pattern");
         self.literal()
             .map(ast::PickPattern::Literal)
             .map(Ok)
-            .or_else(|| self.variable().map_inner(ast::PickPattern::Constant))
+            .or_else(|| {
+                self.pull_if_eq(Keyword::Or)
+                    .map(|kw| {
+                        Ok(ast::PickPattern::Default(ast::PickPatternDefault {
+                            kw,
+                            name: self.try_pull_eq(TokenKind::Ident)?,
+                        }))
+                    })
+                    .or_else(|| self.non_me_variable().map_inner(ast::PickPattern::Constant))
+            })
             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
             .inspect_always(|x| pop_parse_call!(self, "pick_pattern", x))
     }
@@ -1581,7 +1590,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "bind_pattern", x))
     }
 
-    /// `variable -> ( IDENT "::" )* IDENT`
+    /// `variable -> "me" | non_me_variable`
     fn variable(&mut self) -> Option<Result<ast::Variable>> {
         push_parse_call!(self, "variable");
         self.pull_if_eq(Keyword::Me)
@@ -1591,20 +1600,26 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     ident: kw,
                 })
             })
-            .or_else(|| {
-                self.pull_if_eq(TokenKind::Ident).map(|mut ident| {
-                    let mut path = Vec::new();
-                    while let Some(sep) = self.pull_if_eq(Punctuation::PathSep) {
-                        path.push(ast::ModPathPart { ident, sep });
-                        ident = self.try_pull_eq(TokenKind::Ident)?;
-                    }
-                    Ok(ast::Variable {
-                        path: Some(path),
-                        ident,
-                    })
+            .or_else(|| self.non_me_variable())
+            .inspect_always(|x| pop_parse_call!(self, "variable", x))
+    }
+
+    /// `non_me_variable -> ( IDENT "::" )* IDENT`
+    fn non_me_variable(&mut self) -> Option<Result<ast::Variable>> {
+        push_parse_call!(self, "non_me_variable");
+        self.pull_if_eq(TokenKind::Ident)
+            .map(|mut ident| {
+                let mut path = Vec::new();
+                while let Some(sep) = self.pull_if_eq(Punctuation::PathSep) {
+                    path.push(ast::ModPathPart { ident, sep });
+                    ident = self.try_pull_eq(TokenKind::Ident)?;
+                }
+                Ok(ast::Variable {
+                    path: Some(path),
+                    ident,
                 })
             })
-            .inspect_always(|x| pop_parse_call!(self, "variable", x))
+            .inspect_always(|x| pop_parse_call!(self, "non_me_variable", x))
     }
 
     /// `literal -> "true" | "fals" | "none" | BYTE | UINT | SINT | FLPT | CHAR | TEXT | MACRO`

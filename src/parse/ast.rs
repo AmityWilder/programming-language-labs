@@ -1579,10 +1579,36 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickPatternDefault {
+    /// `or`
+    pub kw: RelSpan,
+    /// Ident
+    pub name: RelSpan,
+}
+
+impl AstNode for PickPatternDefault {
+    fn span_start(&self) -> uspan {
+        self.kw.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.name.span_end()
+    }
+}
+
+impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
+    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+        visit(self.kw, Syntax::Keyword);
+        visit(self.name, Syntax::Variable);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
 pub enum PickPattern {
     Constant(Variable),
     Literal(Literal),
+    Default(PickPatternDefault),
 }
 
 #[derive(Debug, Clone, PartialEq)]

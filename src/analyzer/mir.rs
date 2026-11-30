@@ -13,7 +13,10 @@ use crate::{
     types::{byte, sint, uint},
     util::OrAllErrsExt as _,
 };
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    range::RangeInclusive,
+};
 
 // TODO: this skips a lot of passes
 
@@ -833,9 +836,10 @@ impl hir::PickExpr<hir::FinalPass> {
         arms.sort_by(|(a, _), (b, _)| match (a, b) {
             (hir::PickPattern::Literal(a), hir::PickPattern::Literal(b)) => {
                 match (&a.val, &b.val) {
-                    (LitVal::None, LitVal::None) => std::cmp::Ordering::Equal,
-                    (LitVal::None, _) => std::cmp::Ordering::Less,
-                    (_, LitVal::None) => std::cmp::Ordering::Greater,
+                    (a @ LitVal::None, b) | (a, b @ LitVal::None) => {
+                        // reverse order because `none` is more similar to `0` than `infinity`
+                        matches!(b, LitVal::None).cmp(&matches!(a, LitVal::None))
+                    }
 
                     (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
                     (LitVal::Byte(a), LitVal::Byte(b)) => a.cmp(b),
@@ -852,14 +856,21 @@ impl hir::PickExpr<hir::FinalPass> {
                 }
             }
 
+            (a @ hir::PickPattern::Default(_), b) | (a, b @ hir::PickPattern::Default(_)) => {
+                let ord = matches!(a, hir::PickPattern::Default(_))
+                    .cmp(&matches!(b, hir::PickPattern::Default(_)));
+                // TODO: warn that default case will get reordered
+                ord
+            }
+
             _ => todo!("non-literal jump table"),
         });
         arms.dedup_by(|&mut (ref a, _), &mut (ref b, _)| {
-            // note: `b` comes before `a`
-            let is_eq = match (a, b) {
+            // note: `b` comes before `a`. they are being swapped here so the order is more obvious in the patterns
+            let is_eq = match (b, a) {
                 (hir::PickPattern::Literal(a), hir::PickPattern::Literal(b)) => {
                     match (&a.val, &b.val) {
-                        (LitVal::None, LitVal::None) => true,
+                        (LitVal::None, other) | (other, LitVal::None) => matches!(other, LitVal::None),
 
                         (LitVal::Bool(a), LitVal::Bool(b)) => a == b,
                         (LitVal::Byte(a), LitVal::Byte(b)) => a == b,
@@ -876,12 +887,15 @@ impl hir::PickExpr<hir::FinalPass> {
                     }
                 }
 
+                (other, hir::PickPattern::Default(_)) => matches!(other, hir::PickPattern::Default(_)),
+                (hir::PickPattern::Default(_), _) => unreachable!("should be sorted so the default case comes last"),
+
                 _ => todo!("non-literal jump table"),
             };
             if is_eq {
                 let span = match a {
-                    hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
                     hir::PickPattern::Literal(x) => x.span.within_file(file),
+                    _ => todo!("non-literal jump table"),
                 };
                 diagnostics.push(Diagnostic::new(
                     span,
@@ -900,128 +914,223 @@ impl hir::PickExpr<hir::FinalPass> {
         // CURRENT IMPLEMENTATION: all arms must be literals of the same type.
         // patterns are sorted and unique.
 
+        #[expect(clippy::items_after_statements, reason = "big fn + only relevant here")]
+        trait StepSize: Sized {
+            const ONE: Self;
+        }
+        macro_rules! impl_unstep {
+            ($($Type:ty),* $(,)?) => {$(
+                impl StepSize for $Type {
+                    const ONE: Self = 1;
+                }
+            )*};
+        }
+        impl_unstep!(
+            u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize,
+        );
+        fn is_adjacent<T>(a: &T, b: &T) -> bool
+        where
+            T: Copy
+                + StepSize
+                + std::ops::Sub<Output: PartialEq<T>>
+                // #[cfg(debug_assertions)]
+                + std::fmt::Display
+                + PartialOrd,
+        {
+            debug_assert!(
+                a < b,
+                "`pats` should be sorted and deduped, which implies no element should be >= the element that follows it\
+                \n  left: {a}\
+                \n right: {b}"
+            );
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "for integers `a` and `b`: `a < b` implies `a <= b - 1`, so since `a` exists, `b - 1` exists."
+            )]
+            (*b - T::ONE == *a)
+        }
+
         let num_pats = pats.len();
-        let mut iter = pats.into_iter();
-        let transformer = match iter.next().expect("should be caught by parser") {
-            hir::PickPattern::Literal(x) => match x.val {
+        let transformer = match pats.first().expect("should be caught by parser") {
+            hir::PickPattern::Literal(x) => match &x.val {
                 LitVal::None => todo!("jump with `none`"),
 
-                // TODO: default case?
-                LitVal::Bool(true) => todo!("error: not all cases covered: missing `fals`"),
-                LitVal::Bool(false) => 'case: {
-                    if let Some(x) = iter.next() {
-                        match x {
-                            hir::PickPattern::Literal(x) => {
-                                if let hir::LinkedLiteralValue::Bool(b) = x.val {
-                                    debug_assert_eq!(b, true, "should not contain duplicates");
-                                    break 'case tree::JumpLookup::Bools;
-                                } else {
-                                    todo!("multi-type jump table")
+                LitVal::Bool(_) => todo!("pick bools"),
+
+                LitVal::Byte(_) => tree::JumpLookup::Bytes(tree::JumpClusters::<byte>::new(
+                    pats.into_iter()
+                        .filter_map(|x| {
+                            Some(match x {
+                                hir::PickPattern::Literal(x) => {
+                                    if let LitVal::Byte(x) = x.val {
+                                        x
+                                    } else {
+                                        todo!("multi-type jump table")
+                                    }
                                 }
+                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                                hir::PickPattern::Default(_) => return None, // TODO
+                            })
+                        })
+                        .collect::<Vec<byte>>()
+                        .as_slice(),
+                    is_adjacent,
+                    |range| {
+                        debug_assert!(range.last >= range.start, "ranges should be ordered");
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "`a >= b` guarantees `a - b` will not underflow"
+                        )]
+                        let n = usize::from(range.last - range.start);
+                        n + 1 // came from an integer smaller than usize, so the successor guaranteed to fit
+                    },
+                )),
+
+                LitVal::Uint(_) => tree::JumpLookup::Uints(tree::JumpClusters::<uint>::new(
+                    pats.into_iter()
+                        .filter_map(|x| {
+                            Some(match x {
+                                hir::PickPattern::Literal(x) => {
+                                    if let LitVal::Uint(x) = x.val {
+                                        x
+                                    } else {
+                                        todo!("multi-type jump table")
+                                    }
+                                }
+                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                                hir::PickPattern::Default(_) => return None, // TODO
+                            })
+                        })
+                        .collect::<Vec<uint>>()
+                        .as_slice(),
+                    is_adjacent,
+                    |range| {
+                        debug_assert!(range.last >= range.start, "ranges should be ordered");
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "`a >= b` guarantees `a - b` will not underflow"
+                        )]
+                        let n = range.last - range.start;
+                        n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
+                    },
+                )),
+
+                LitVal::Sint(_) => tree::JumpLookup::Sints(tree::JumpClusters::<sint>::new(
+                    pats.into_iter()
+                        .filter_map(|x| {
+                            Some(match x {
+                                hir::PickPattern::Literal(x) => {
+                                    if let LitVal::Sint(x) = x.val {
+                                        x
+                                    } else {
+                                        todo!("multi-type jump table")
+                                    }
+                                }
+                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                                hir::PickPattern::Default(_) => return None, // TODO
+                            })
+                        })
+                        .collect::<Vec<sint>>()
+                        .as_slice(),
+                    is_adjacent,
+                    |range| {
+                        debug_assert!(range.last >= range.start, "ranges should be ordered");
+                        // TODO: make this a diagnostic or convert it to a tautology or something
+                        assert_ne!(
+                            range,
+                            RangeInclusive {
+                                start: sint::MIN,
+                                last: sint::MAX
+                            },
+                            "range covers every integer"
+                        );
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "`a >= b` guarantees `a - b` will not underflow"
+                        )]
+                        let n = usize::try_from(range.last - range.start).expect("");
+                        n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
+                    },
+                )),
+
+                LitVal::Char(_) => tree::JumpLookup::Chars(tree::JumpClusters::<u32>::new(
+                    pats.into_iter()
+                        .filter_map(|x| {
+                            Some(match x {
+                                hir::PickPattern::Literal(x) => {
+                                    if let LitVal::Char(x) = x.val {
+                                        x.to_u32()
+                                    } else {
+                                        todo!("multi-type jump table")
+                                    }
+                                }
+                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                                hir::PickPattern::Default(_) => return None, // TODO
+                            })
+                        })
+                        .collect::<Vec<u32>>()
+                        .as_slice(),
+                    is_adjacent,
+                    // if you can't tell what this is doing: it's `range.len()` (`RangeInclusive` doesn't have a `len` method)
+                    |range| {
+                        debug_assert!(range.last >= range.start, "ranges should be ordered");
+                        #[expect(
+                            clippy::arithmetic_side_effects,
+                            reason = "`a >= b` guarantees `a - b` will not underflow"
+                        )]
+                        let diff = range.last - range.start;
+                        cfg_select! {
+                            target_pointer_width = "16" => usize::try_from(diff)
+                                .expect("too bad")
+                                .checked_add(1)
+                                .expect("darn"),
+
+                            target_pointer_width = "32" => {
+                                const {
+                                    assert!(
+                                        usize::BITS >= u32::BITS,
+                                        "should have covered every case in which u32 is larger than usize",
+                                    );
+                                    assert!(
+                                        usize::try_from(u32::MAX).is_ok(),
+                                        "u32 -:> usize should be infallible for >=32-bit usize",
+                                    );
+                                }
+                                #[expect(
+                                    clippy::as_conversions,
+                                    reason = "u32 can convert to usize without truncation if usize is at least 32 bits"
+                                )]
+                                let n = (diff as usize);
+                                n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
                             }
-                            _ => todo!("non-literal jump table"),
+
+                            _ => {
+                                const {
+                                    assert!(
+                                        usize::BITS > u32::BITS,
+                                        "should have covered every case in which u32 is larger than usize",
+                                    );
+                                    assert!(
+                                        usize::try_from(u32::MAX).is_ok(),
+                                        "u32 -:> usize should be infallible for >=32-bit usize",
+                                    );
+                                }
+                                #[expect(
+                                    clippy::as_conversions,
+                                    reason = "u32 can convert to usize without truncation if usize is at least 32 bits"
+                                )]
+                                let n = diff as usize;
+                                n + 1 // came from an integer smaller than usize, so the successor guaranteed to fit
+                            }
                         }
-                    }
-                    todo!("error: not all cases covered: missing `true`")
-                }
+                    },
+                )),
 
-                LitVal::Byte(min) => {
-                    if let Some((max, (pat, x))) = iter
-                        .enumerate()
-                        .map(|(i, x)| {
-                            (
-                                min + byte::try_from(i)
-                                    .expect("should not have more branches than integers"),
-                                match x {
-                                    hir::PickPattern::Literal(x) => {
-                                        if let hir::LinkedLiteralValue::Byte(val) = x.val {
-                                            (x, val)
-                                        } else {
-                                            todo!("multi-type jump table")
-                                        }
-                                    }
-                                    _ => todo!("non-literal jump table"),
-                                },
-                            )
-                        })
-                        .find(|(prev, (pat, x))| *x != prev + 1)
-                    {
-                        tree::JumpLookup::SparseBytes(todo!(
-                            "sparse lookup: found {x}, expected {}",
-                            max + 1,
-                        ))
-                    } else {
-                        tree::JumpLookup::AdjacentBytes(min)
-                    }
-                }
-
-                LitVal::Uint(min) => {
-                    if let Some((max, (pat, x))) = iter
-                        .enumerate()
-                        .map(|(i, x)| {
-                            (
-                                min + uint::try_from(i)
-                                    .expect("should not have more branches than integers"),
-                                match x {
-                                    hir::PickPattern::Literal(x) => {
-                                        if let hir::LinkedLiteralValue::Uint(val) = x.val {
-                                            (x, val)
-                                        } else {
-                                            todo!("multi-type jump table")
-                                        }
-                                    }
-                                    _ => todo!("non-literal jump table"),
-                                },
-                            )
-                        })
-                        .find(|(prev, (pat, x))| *x != prev + 1)
-                    {
-                        tree::JumpLookup::SparseUints(todo!(
-                            "sparse lookup: found {x}, expected {}",
-                            max + 1,
-                        ))
-                    } else {
-                        tree::JumpLookup::AdjacentUints(min)
-                    }
-                }
-
-                LitVal::Sint(min) => {
-                    if let Some((max, (pat, x))) = iter
-                        .enumerate()
-                        .map(|(i, x)| {
-                            (
-                                min + sint::try_from(i)
-                                    .expect("should not have more branches than integers"),
-                                match x {
-                                    hir::PickPattern::Literal(x) => {
-                                        if let hir::LinkedLiteralValue::Sint(val) = x.val {
-                                            (x, val)
-                                        } else {
-                                            todo!("multi-type jump table")
-                                        }
-                                    }
-                                    _ => todo!("non-literal jump table"),
-                                },
-                            )
-                        })
-                        .find(|(max, (pat, x))| *x != max + 1)
-                    {
-                        tree::JumpLookup::SparseSints(todo!(
-                            "sparse lookup: found {x}, expected {}",
-                            max + 1,
-                        ))
-                    } else {
-                        tree::JumpLookup::AdjacentSints(min)
-                    }
-                }
-
-                LitVal::Char(min) => todo!("pick char"),
-
-                LitVal::Text(x) => {
-                    let mut map = HashMap::with_capacity(num_pats);
-                    map.extend(
-                        std::iter::once(x)
-                            .chain(iter.map(|x| match x {
+                LitVal::Text(_) => tree::JumpLookup::Strings(tree::TextJumpTable::new(
+                    &pats
+                        .into_iter()
+                        .filter_map(|x| {
+                            Some(match x {
                                 hir::PickPattern::Literal(x) => {
                                     if let LitVal::Text(x) = x.val {
                                         x
@@ -1029,13 +1138,12 @@ impl hir::PickExpr<hir::FinalPass> {
                                         todo!("multi-type jump table")
                                     }
                                 }
-                                _ => todo!("non-literal jump table"),
-                            }))
-                            .enumerate()
-                            .map(|(i, x)| (x, i)),
-                    );
-                    tree::JumpLookup::Strings(map)
-                }
+                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                                hir::PickPattern::Default(_) => return None, // TODO??
+                            })
+                        })
+                        .collect::<BTreeSet<_>>(),
+                )),
 
                 LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
             },

@@ -1475,6 +1475,7 @@ impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
         match self {
             hir::PickPattern::Constant(inner) => inner.fmt(source, file, env, f),
             hir::PickPattern::Literal(inner) => inner.fmt(source, file, env, f),
+            hir::PickPattern::Default(inner) => inner.fmt(source, file, env, f),
         }
     }
 }

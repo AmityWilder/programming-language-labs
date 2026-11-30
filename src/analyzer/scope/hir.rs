@@ -1049,6 +1049,7 @@ where
 pub enum PickPattern<S: HirPass> {
     Constant(S::ItemRef),
     Literal(S::Literal),
+    Default(S::VarDcl),
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for PickPattern<S>
@@ -1060,6 +1061,7 @@ where
         match self {
             Self::Constant(x) => visitor.visit_item_ref(x).map(PickPattern::Constant),
             Self::Literal(x) => visitor.visit_literal(x).map(PickPattern::Literal),
+            Self::Default(x) => visitor.visit_var_dcl(x).map(PickPattern::Default),
         }
     }
 }
@@ -1069,6 +1071,16 @@ impl From<ast::PickPattern> for PickPattern<UnlinkedPass> {
         match value {
             ast::PickPattern::Constant(x) => Self::Constant(x.into()),
             ast::PickPattern::Literal(x) => Self::Literal(x.into()),
+            ast::PickPattern::Default(x) => Self::Default(x.into()),
+        }
+    }
+}
+
+impl From<ast::PickPatternDefault> for UnlinkedDecl {
+    fn from(ast::PickPatternDefault { kw: _, name }: ast::PickPatternDefault) -> Self {
+        Self {
+            kind: ItemKind::PickDefault,
+            ident: name,
         }
     }
 }

@@ -33,6 +33,8 @@
     option_into_flat_iter,
     sync_nonpoison,
     nonpoison_rwlock,
+    iter_map_windows,
+    char_to_u32,
 )]
 #![forbid(
     clippy::missing_safety_doc,
@@ -1033,7 +1035,7 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
             println!(
                 "{}warning\x1b[0m: generated {warnings} warning{}",
                 Style::new()
-                    .foreground(Color::BrightGreen)
+                    .foreground(Color::BrightYellow)
                     .bold(true)
                     .begin(),
                 if warnings == 1 { "" } else { "s" },
@@ -1060,13 +1062,12 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
         }
     } else {
         debug_assert_ne!(errors, 0, "should have an error if compilation failed");
+        println!();
         println!(
-            "{}error\x1b[0m: could not compile due to {errors} previous error{}",
-            Style::new()
-                .foreground(Color::BrightGreen)
-                .bold(true)
-                .begin(),
+            "{}error\x1b[0m: could not compile due to {errors} previous error{}; emitted {warnings} warning{}",
+            Style::new().foreground(Color::BrightRed).bold(true).begin(),
             if errors == 1 { "" } else { "s" },
+            if warnings == 1 { "" } else { "s" },
         );
     }
 }

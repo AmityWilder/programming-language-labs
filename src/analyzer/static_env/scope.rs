@@ -32,6 +32,8 @@ pub enum ItemKind {
     Uni,
     /// Declared with `let` or a `for` loop
     Var,
+    /// Declared with an `or` case in a `pick` statement
+    PickDefault,
     /// A `me` parameter
     Me,
     /// A `fun` parameter (but not `me`)
@@ -67,7 +69,8 @@ impl std::fmt::Debug for ItemKind {
         let decl = match self {
             Self::Pvt => "pvt",
             Self::Uni => "uni",
-            Self::Var => "var",
+            Self::Var => "let",
+            Self::PickDefault => "or",
             Self::TypeParam => "generic",
             Self::BoundParam => "bound",
             Self::Rec | Self::Field => "rec",
@@ -94,6 +97,7 @@ impl std::fmt::Debug for ItemKind {
         let kind = match self {
             Self::Uni
             | Self::Var
+            | Self::PickDefault
             | Self::Me
             | Self::Param
             | Self::BoundParam
@@ -131,7 +135,7 @@ impl crate::highlight::syntax::GetSyntax for ItemKind {
         use crate::highlight::syntax::Syntax;
         match self {
             Self::Pvt => Syntax::Constant,
-            Self::Uni | Self::Var => Syntax::Variable,
+            Self::Uni | Self::Var | Self::PickDefault => Syntax::Variable,
             Self::Me => Syntax::LanguageVariable,
             Self::Param | Self::DferParam | Self::BoundParam => Syntax::Param,
             Self::Field => Syntax::Field,

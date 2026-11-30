@@ -477,13 +477,22 @@ impl LispDisplay for ast::PickPattern {
         match self {
             Self::Constant(inner) => inner.fmt(source, f),
             Self::Literal(inner) => inner.fmt(source, f),
+            Self::Default(inner) => inner.fmt(source, f),
         }
+    }
+}
+
+impl LispDisplay for ast::PickPatternDefault {
+    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { kw, name } = self;
+        todo!("format `pick` default")
     }
 }
 
 impl LispDisplay for ast::ScopeLabel {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.label.fmt(source, f)
+        let Self { label, colon: _ } = self;
+        label.fmt(source, f)
     }
 }
 
