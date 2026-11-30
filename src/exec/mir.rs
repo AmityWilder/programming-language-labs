@@ -653,10 +653,13 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
         write!(f, "({}(", SYNTAX_STYLE_ANSI.read().keyword.style("magic!!"))?;
         expr.fmt(f)?;
         let comment_style = SYNTAX_STYLE_ANSI.read().comment;
+        write!(f, ") {}/* magic: ", comment_style.begin())?;
+        f.debug_set()
+            .entry_with(|f| std::fmt::Display::fmt(&map.root.magic(), f))
+            .finish()?;
         write!(
             f,
-            ") {}/* magic: {map:#?} */{}) {} {}",
-            comment_style.begin(),
+            " */{}) {} {}",
             comment_style.end(),
             SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
             SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
@@ -694,48 +697,61 @@ impl std::fmt::Debug for TextJumpNode {
 impl TextJumpNode {
     fn build(options: &[&[u8]]) -> Vec<Self> {
         options.chunk_by(|a, b| a.first() == b.first()).map(|chunk| {
-            let longest_shared = chunk
-                .iter()
-                .copied()
-                .reduce(|acc, x| {
-                    let len = std::iter::zip(acc, x).take_while(|(a, b)| a == b).count();
-                    #[expect(
-                        clippy::indexing_slicing,
-                        reason = "`len` is at most the *shorter* item length, thus *either* slice can be indexed with it",
-                    )]
-                    &acc[..len]
-                })
-                .expect("chunk_by should not output empty chunks");
+            // this is Rust's equivalent to a Batscript `cord`
+            let shared = 'leaf: {
+                if let &[shared] = chunk {
+                    break 'leaf shared;
+                }
 
-            let children;
-            let endpoint_count;
-            if longest_shared.is_empty() {
-                // leaf shortcut
-                children = Vec::new();
-                endpoint_count = 1; // the node itself is an endpoint
-            } else {
-                let shared_len = longest_shared.len();
-                children = TextJumpNode::build(&chunk.iter()
+                // find the longest segment shared by every item in the chunk
+                let shared = chunk
+                    .iter()
+                    .copied()
+                    .reduce(|acc, x| {
+                        let len = std::iter::zip(acc, x).take_while(|(a, b)| a == b).count();
+                        #[expect(
+                            clippy::indexing_slicing,
+                            reason = "`len` is at most the *shorter* item length, thus *either* slice can be indexed with it",
+                        )]
+                        &acc[..len]
+                    })
+                    .expect("chunk_by should not output empty chunks");
+
+                debug_assert_ne!(shared, b"", "at least the first character should be shared due to chunk_by");
+
+                let shared_len = shared.len();
+                let children = TextJumpNode::build(&chunk.iter()
                     .copied()
                     .map(
                         #[expect(clippy::indexing_slicing, reason = "shared_len is in every item")]
                         |x| &x[shared_len..]
                     )
                     .collect::<Vec<_>>());
-                debug_assert!(children.iter().filter(|s| s.shared.is_empty()).count() <= 1, "should have at most 1 child with an empty `shared`");
+                debug_assert!(children.iter().filter(|x| x.shared.is_empty()).count() <= 1, "should have at most 1 child with an empty `shared`");
+                debug_assert_ne!(children.len(), 1, "should have either 0 children (leaf) or multiple children (branch)\n children: {children:?}");
+                if let [only] = &children && only.shared.is_empty() {
+                    debug_assert_eq!(only.children, [], "node with empty distinguisher should not have children");
+                    // children.clear();
+                }
 
                 if children.is_empty() {
                     // leaf
-                    endpoint_count = 1; // the node itself is an endpoint
-                } else {
-                    endpoint_count = children.iter().map(|x| x.endpoint_count).sum::<usize>();
+                    break 'leaf shared;
                 }
-            }
 
+                let endpoint_count = children.iter().map(|x| x.endpoint_count).sum::<usize>();
+
+
+                return Self {
+                    shared: Box::from(shared),
+                    endpoint_count,
+                    children,
+                };
+            };
             Self {
-                shared: Box::from(longest_shared),
-                endpoint_count,
-                children,
+                shared: Box::from(shared),
+                endpoint_count: 1, // the node itself is an endpoint
+                children: Vec::new(),
             }
         }).collect()
     }
@@ -801,6 +817,44 @@ impl TextJumpNode {
                 #[cfg(all(debug_assertions, false))]
                 println!("{}:{} did not match", file!(), line!());
             })
+    }
+
+    const fn magic(&self) -> DisplayMagic<'_> {
+        DisplayMagic(self)
+    }
+}
+
+struct DisplayMagic<'a>(&'a TextJumpNode);
+
+impl std::fmt::Display for DisplayMagic<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self(TextJumpNode {
+            shared,
+            endpoint_count,
+            children,
+        }) = self;
+        match str::from_utf8(shared) {
+            Ok(s) => write!(f, "{s:?}")?,
+            Err(bytes) => write!(f, "{bytes:X?}")?,
+        }
+        write!(
+            f,
+            " ({}: {endpoint_count} endpoint{}): ",
+            match endpoint_count.cmp(&1) {
+                std::cmp::Ordering::Less => unreachable!("should not have a zero-endpoint node"),
+                std::cmp::Ordering::Equal => "leaf",
+                std::cmp::Ordering::Greater => "branch",
+            },
+            if *endpoint_count == 1 { "" } else { "s" }
+        )?;
+        {
+            let mut f = f.debug_set();
+            for child in children {
+                f.entry_with(|f| child.magic().fmt(f));
+            }
+            f.finish()?;
+        }
+        Ok(())
     }
 }
 

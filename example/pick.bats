@@ -25,9 +25,11 @@ fun text_pick(x: text) -> sint {
         "heya"  => { give 1s; }
         "hey"   => { give 2s; }
         "hello" => { give 3s; }
+        "hello there" => { give 3s; }
         "hi"    => { give 4s; }
         "hi"    => { fail "duplicate arms should be visited in the order they are declared"; }
         or _    => { give 5s; }
+        ""      => { give 7s; } // unlike Rust, `or` is not order-dependent
     }
 }
 
@@ -38,6 +40,7 @@ fun text_pick(x: text) -> sint {
 \assert_eq{text_pick("hi")}    {4s}{"text_pick \"hi\" => 4"}
 \assert_eq{text_pick("apple")} {5s}{"text_pick \"apple\" => default"}
 \assert_eq{text_pick("orange")}{5s}{"text_pick \"orange\" => default"}
+\assert_eq{text_pick("")}      {7s}{"text_pick \"\" => 7"}
 
 // adjacent
 fun adjacent_pick(x: sint) -> text {
