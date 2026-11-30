@@ -457,14 +457,12 @@ impl JumpTable {
         // TODO: assign the default case variable
         let val = expr.eval(funs, env)?;
         let idx = transformer.find(env.get_read(val).expect("invalid ID"));
-        debug_assert!(
+        assert!(
             idx < thens.len(),
             "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
         );
-        thens
-            .get(idx)
-            .expect("transformer malformed")
-            .eval(funs, env)
+        #[expect(clippy::indexing_slicing, reason = "asserted")]
+        thens[idx].eval(funs, env)
     }
 }
 
