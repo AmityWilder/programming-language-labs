@@ -262,6 +262,7 @@ impl Callable {
         match self {
             Callable::Builtin(op) => op.eval(funs, env, args),
             // TODO: what about global variables?
+            // ADDENDUM: what about them??
             Callable::UserDefined(id) => funs[*id].eval(funs, env, args),
         }
     }
@@ -291,12 +292,10 @@ impl Func {
         }
         let res = match body.eval(funs, env) {
             res @ (ControlFlow::Ok(_) | ControlFlow::Err(_)) => res,
-            ControlFlow::Return { value } => ControlFlow::Ok(value),
+            ControlFlow::Return(x) => ControlFlow::Ok(x),
 
-            ControlFlow::Skip { .. } => todo!("error: tried to `skip` out of a function"),
-            ControlFlow::Break { .. } => {
-                todo!("error: tried to `done` out of a function")
-            }
+            ControlFlow::Skip { .. } => todo!("error: tried to `skip` outside a loop"),
+            ControlFlow::Break { .. } => todo!("error: tried to `done` outside a loop"),
         };
         // TODO: copy from stack
         let res = match res {
@@ -349,7 +348,7 @@ impl Loop {
                 }
 
                 ControlFlow::Skip { label: target } if target.is_none() || target == *label => {
-                    // TODO: jump to the iterator if this is a for loop
+                    // continue the loop; it has already broken out of the remaining lines
                 }
 
                 ControlFlow::Break {
@@ -378,31 +377,27 @@ impl Dfer {
         println!("{}:{} Dfer::eval({self:?})", file!(), line!());
         let res = self.do_first.eval(funs, env);
         if let Some(id) = self.ret_param {
-            match res {
-                ControlFlow::Ok(value) => {
-                    env.insert(id, value);
-                    self.on_pop.eval(funs, env)
-                }
-                ControlFlow::Err(e) => {
-                    env.insert(id, Value::Fail(e));
-                    self.on_pop.eval(funs, env)
-                }
-                ControlFlow::Skip { label } => {
-                    env.insert(id, Value::None);
-                    let res = self.on_pop.eval(funs, env)?; // TODO: dfer should not
-                    debug_assert_eq!(res, Value::None, "non-none dfer result in skip");
-                    ControlFlow::Skip { label }
-                }
+            let (label, value) = match res {
+                ControlFlow::Ok(x) => (ControlFlow::Ok(()), x),
+                ControlFlow::Err(e) => (ControlFlow::Err(()), Value::Fail(e)),
+                ControlFlow::Skip { label } => (ControlFlow::Skip { label }, Value::None),
                 ControlFlow::Break { label, value } => {
-                    env.insert(id, value);
-                    let value = self.on_pop.eval(funs, env)?; // TODO: dfer should not
-                    ControlFlow::Break { label, value }
+                    (ControlFlow::Break { label, value: () }, value)
                 }
-                ControlFlow::Return { value } => {
-                    env.insert(id, value);
-                    let value = self.on_pop.eval(funs, env)?; // TODO: dfer should not
-                    ControlFlow::Return { value }
-                }
+                ControlFlow::Return(x) => (ControlFlow::Return(()), x),
+            };
+            env.insert(id, value);
+            let value = self.on_pop.eval(funs, env)?;
+            if matches!(label, ControlFlow::Skip { .. }) {
+                debug_assert_eq!(value, Value::None, "non-none dfer result in skip");
+            }
+            match label {
+                // failure has been absolved
+                ControlFlow::Ok(()) => ControlFlow::Ok(value),
+                ControlFlow::Err(()) => unreachable!(),
+                ControlFlow::Skip { label } => ControlFlow::Skip { label },
+                ControlFlow::Break { label, value: () } => ControlFlow::Break { label, value },
+                ControlFlow::Return(()) => ControlFlow::Return(value),
             }
         } else {
             let on_pop_res = self.on_pop.eval(funs, env)?;
@@ -882,7 +877,7 @@ impl Give {
         println!("{}:{} Give::eval({self:?})", file!(), line!());
         let Self { value } = self;
         match value.eval(funs, env) {
-            ControlFlow::Ok(value) => ControlFlow::Return { value },
+            ControlFlow::Ok(x) => ControlFlow::Return(x),
             ControlFlow::Err(e) => ControlFlow::Err(e),
             _ => todo!(),
         }

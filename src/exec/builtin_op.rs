@@ -10,6 +10,7 @@ mod inner {
     use crate::{
         exec::{ControlFlow, EnvId, funcs::FuncTable},
         lex::token::keyword::Keyword,
+        spec_ops::{BitRotate as _, BitShift as _},
     };
     use std::ops::FromResidual as _;
 
@@ -358,6 +359,7 @@ mod inner {
                                     match arg {
                                         // TBD: should `none` output "none" or an empty string?
                                         Value::None => _ = write!(buf, "{}", Keyword::None),
+                                        Value::Fail(e) => _ = write!(buf, "{e}"),
                                         Value::Bool(x) => {
                                             _ = write!(
                                                 buf,
@@ -591,9 +593,15 @@ mod inner {
                         Self::Div => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
-                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a / b),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a / b),
-                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a / b),
+                                (Value::Byte(a), Value::Byte(b)) => {
+                                    Value::Byte(a.checked_div(b).ok_or(Failure::DivByZero)?)
+                                }
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    Value::Uint(a.checked_div(b).ok_or(Failure::DivByZero)?)
+                                }
+                                (Value::Sint(a), Value::Sint(b)) => {
+                                    Value::Sint(a.checked_div(b).ok_or(Failure::DivByZero)?)
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a / b),
 
                                 (a, b) => todo!("error: incompatible: {a:?} / {b:?}"),
@@ -602,18 +610,93 @@ mod inner {
                         Self::Rem => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
-                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a % b),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a % b),
-                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a % b),
+                                (Value::Byte(a), Value::Byte(b)) => {
+                                    Value::Byte(a.checked_rem(b).ok_or(Failure::DivByZero)?)
+                                }
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    Value::Uint(a.checked_rem(b).ok_or(Failure::DivByZero)?)
+                                }
+                                (Value::Sint(a), Value::Sint(b)) => {
+                                    Value::Sint(a.checked_rem(b).ok_or(Failure::DivByZero)?)
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a % b),
 
                                 (a, b) => todo!("error: incompatible: {a:?} % {b:?}"),
                             }
                         }
-                        Self::Shl => todo!("exec Shl"),
-                        Self::Shr => todo!("exec Shr"),
-                        Self::Rotl => todo!("exec Rotl"),
-                        Self::Rotr => todo!("exec Rotr"),
+
+                        Self::Shl => {
+                            let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
+                            match (a, b) {
+                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.bshl(b)),
+                                (Value::Byte(a), Value::Uint(b)) => Value::Byte(a.bshl(b)),
+                                (Value::Byte(a), Value::Sint(b)) => Value::Byte(a.bshl(b)),
+
+                                (Value::Uint(a), Value::Byte(b)) => Value::Uint(a.bshl(b)),
+                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a.bshl(b)),
+                                (Value::Uint(a), Value::Sint(b)) => Value::Uint(a.bshl(b)),
+
+                                (Value::Sint(a), Value::Byte(b)) => Value::Sint(a.bshl(b)),
+                                (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.bshl(b)),
+                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.bshl(b)),
+
+                                (a, b) => todo!("error: incompatible: {a:?} << {b:?}"),
+                            }
+                        }
+                        Self::Shr => {
+                            let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
+                            match (a, b) {
+                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.bshr(b)),
+                                (Value::Byte(a), Value::Uint(b)) => Value::Byte(a.bshr(b)),
+                                (Value::Byte(a), Value::Sint(b)) => Value::Byte(a.bshr(b)),
+
+                                (Value::Uint(a), Value::Byte(b)) => Value::Uint(a.bshr(b)),
+                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a.bshr(b)),
+                                (Value::Uint(a), Value::Sint(b)) => Value::Uint(a.bshr(b)),
+
+                                (Value::Sint(a), Value::Byte(b)) => Value::Sint(a.bshr(b)),
+                                (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.bshr(b)),
+                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.bshr(b)),
+
+                                (a, b) => todo!("error: incompatible: {a:?} >> {b:?}"),
+                            }
+                        }
+                        Self::Rotl => {
+                            let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
+                            match (a, b) {
+                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.rotl(b)),
+                                (Value::Byte(a), Value::Uint(b)) => Value::Byte(a.rotl(b)),
+                                (Value::Byte(a), Value::Sint(b)) => Value::Byte(a.rotl(b)),
+
+                                (Value::Uint(a), Value::Byte(b)) => Value::Uint(a.rotl(b)),
+                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a.rotl(b)),
+                                (Value::Uint(a), Value::Sint(b)) => Value::Uint(a.rotl(b)),
+
+                                (Value::Sint(a), Value::Byte(b)) => Value::Sint(a.rotl(b)),
+                                (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.rotl(b)),
+                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.rotl(b)),
+
+                                (a, b) => todo!("error: incompatible: {a:?} [<<] {b:?}"),
+                            }
+                        }
+                        Self::Rotr => {
+                            let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
+                            match (a, b) {
+                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.rotr(b)),
+                                (Value::Byte(a), Value::Uint(b)) => Value::Byte(a.rotr(b)),
+                                (Value::Byte(a), Value::Sint(b)) => Value::Byte(a.rotr(b)),
+
+                                (Value::Uint(a), Value::Byte(b)) => Value::Uint(a.rotr(b)),
+                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a.rotr(b)),
+                                (Value::Uint(a), Value::Sint(b)) => Value::Uint(a.rotr(b)),
+
+                                (Value::Sint(a), Value::Byte(b)) => Value::Sint(a.rotr(b)),
+                                (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.rotr(b)),
+                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.rotr(b)),
+
+                                (a, b) => todo!("error: incompatible: {a:?} [>>] {b:?}"),
+                            }
+                        }
 
                         Self::Eq => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");

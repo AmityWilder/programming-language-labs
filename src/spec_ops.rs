@@ -13,22 +13,26 @@ pub trait BitShift<By> {
     fn bshr(self, bits: By) -> Self;
 }
 
-impl BitShift<usize> for usize {
-    #[inline]
-    fn bshl(self, bits: usize) -> Self {
-        self.unbounded_shl(bits as u32)
-    }
+macro_rules! define_shift_as {
+    ($($Type:ty: $By:ty => $As:ty),* $(,)?) => {$(
+        impl BitShift<$By> for $Type {
+            #[inline]
+            fn bshl(self, bits: $By) -> Self {
+                self.bshl(bits as $As)
+            }
 
-    #[inline]
-    fn bshr(self, bits: usize) -> Self {
-        self.unbounded_shr(bits as u32)
-    }
+            #[inline]
+            fn bshr(self, bits: $By) -> Self {
+                self.bshr(bits as $As)
+            }
+        }
+    )*};
 }
 
-impl BitShift<isize> for usize {
+impl<T: BitShift<u32>> BitShift<i32> for T {
     #[inline]
-    fn bshl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
+    fn bshl(self, bits: i32) -> Self {
+        if let Ok(bits) = u32::try_from(bits) {
             self.bshl(bits)
         } else {
             self.bshr(bits.unsigned_abs())
@@ -36,8 +40,8 @@ impl BitShift<isize> for usize {
     }
 
     #[inline]
-    fn bshr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
+    fn bshr(self, bits: i32) -> Self {
+        if let Ok(bits) = u32::try_from(bits) {
             self.bshr(bits)
         } else {
             self.bshl(bits.unsigned_abs())
@@ -45,68 +49,78 @@ impl BitShift<isize> for usize {
     }
 }
 
-impl BitShift<usize> for isize {
+impl BitShift<u32> for u8 {
     #[inline]
-    fn bshl(self, bits: usize) -> Self {
-        self.unbounded_shl(bits as u32)
+    fn bshl(self, bits: u32) -> Self {
+        self.unbounded_shl(bits)
     }
 
     #[inline]
-    fn bshr(self, bits: usize) -> Self {
-        self.unbounded_shr(bits as u32)
+    fn bshr(self, bits: u32) -> Self {
+        self.unbounded_shr(bits)
     }
 }
 
-impl BitShift<isize> for isize {
+impl BitShift<u32> for usize {
     #[inline]
-    fn bshl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.bshl(bits)
-        } else {
-            self.bshr(bits.unsigned_abs())
-        }
+    fn bshl(self, bits: u32) -> Self {
+        self.unbounded_shl(bits)
     }
 
     #[inline]
-    fn bshr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.bshr(bits)
-        } else {
-            self.bshl(bits.unsigned_abs())
-        }
+    fn bshr(self, bits: u32) -> Self {
+        self.unbounded_shr(bits)
     }
 }
 
-impl BitShift<usize> for u8 {
+impl BitShift<u32> for isize {
     #[inline]
-    fn bshl(self, bits: usize) -> Self {
-        self.unbounded_shl(bits as u32)
+    fn bshl(self, bits: u32) -> Self {
+        self.unbounded_shl(bits)
     }
 
     #[inline]
-    fn bshr(self, bits: usize) -> Self {
-        self.unbounded_shr(bits as u32)
+    fn bshr(self, bits: u32) -> Self {
+        self.unbounded_shr(bits)
     }
 }
 
-impl BitShift<isize> for u8 {
-    #[inline]
-    fn bshl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.bshl(bits)
-        } else {
-            self.bshr(bits.unsigned_abs())
-        }
-    }
+define_shift_as! {
+    u8: u8    => u32,
+    u8: u16   => u32,
+    u8: u64   => u32,
+    u8: u128  => u32,
+    u8: usize => u32,
 
-    #[inline]
-    fn bshr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.bshr(bits)
-        } else {
-            self.bshl(bits.unsigned_abs())
-        }
-    }
+    u8: i8    => i32,
+    u8: i16   => i32,
+    u8: i64   => i32,
+    u8: i128  => i32,
+    u8: isize => i32,
+
+    usize: u8    => u32,
+    usize: u16   => u32,
+    usize: u64   => u32,
+    usize: u128  => u32,
+    usize: usize => u32,
+
+    usize: i8    => i32,
+    usize: i16   => i32,
+    usize: i64   => i32,
+    usize: i128  => i32,
+    usize: isize => i32,
+
+    isize: u8    => u32,
+    isize: u16   => u32,
+    isize: u64   => u32,
+    isize: u128  => u32,
+    isize: usize => u32,
+
+    isize: i8    => i32,
+    isize: i16   => i32,
+    isize: i64   => i32,
+    isize: i128  => i32,
+    isize: isize => i32,
 }
 
 /// Lemma 1: `2^n` is a multiple of `2^h` for every integer `h` where `0<=h<=n`
@@ -124,127 +138,116 @@ impl BitShift<isize> for u8 {
 /// Proof:
 ///
 pub trait BitRotate<By> {
-    fn rotr(self, bits: By) -> Self;
     fn rotl(self, bits: By) -> Self;
+    fn rotr(self, bits: By) -> Self;
 }
 
-impl BitRotate<usize> for usize {
-    #[inline]
-    fn rotr(self, bits: usize) -> Self {
-        self.rotate_right(bits as u32)
-    }
+macro_rules! define_rotate_as {
+    ($($Type:ty: $By:ty => $As:ty),* $(,)?) => {$(
+        impl BitRotate<$By> for $Type {
+            #[inline]
+            fn rotl(self, bits: $By) -> Self {
+                self.rotl(bits as $As)
+            }
 
-    #[inline]
-    fn rotl(self, bits: usize) -> Self {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "the truncation is desired"
-        )]
-        self.rotate_left(bits as u32)
-    }
-}
-
-impl BitRotate<isize> for usize {
-    #[inline]
-    fn rotr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.rotr(bits)
-        } else {
-            self.rotl(bits.unsigned_abs())
+            #[inline]
+            fn rotr(self, bits: $By) -> Self {
+                self.rotr(bits as $As)
+            }
         }
-    }
+    )*};
+}
 
+impl<T: BitRotate<u32>> BitRotate<i32> for T {
     #[inline]
-    fn rotl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
+    fn rotl(self, bits: i32) -> Self {
+        if let Ok(bits) = u32::try_from(bits) {
             self.rotl(bits)
         } else {
             self.rotr(bits.unsigned_abs())
         }
     }
-}
-
-impl BitRotate<usize> for isize {
-    #[inline]
-    fn rotr(self, bits: usize) -> Self {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "the truncation is desired"
-        )]
-        self.rotate_right(bits as u32)
-    }
 
     #[inline]
-    fn rotl(self, bits: usize) -> Self {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "the truncation is desired"
-        )]
-        self.rotate_left(bits as u32)
-    }
-}
-
-impl BitRotate<isize> for isize {
-    #[inline]
-    fn rotr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
+    fn rotr(self, bits: i32) -> Self {
+        if let Ok(bits) = u32::try_from(bits) {
             self.rotr(bits)
         } else {
             self.rotl(bits.unsigned_abs())
         }
     }
+}
+
+impl BitRotate<u32> for u8 {
+    #[inline]
+    fn rotl(self, bits: u32) -> Self {
+        self.rotate_left(bits)
+    }
 
     #[inline]
-    fn rotl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.rotl(bits)
-        } else {
-            self.rotr(bits.unsigned_abs())
-        }
+    fn rotr(self, bits: u32) -> Self {
+        self.rotate_right(bits)
     }
 }
 
-impl BitRotate<usize> for u8 {
+impl BitRotate<u32> for usize {
     #[inline]
-    fn rotr(self, bits: usize) -> Self {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "the truncation is desired"
-        )]
-        self.rotate_right(bits as u32)
+    fn rotl(self, bits: u32) -> Self {
+        self.rotate_left(bits)
     }
 
     #[inline]
-    fn rotl(self, bits: usize) -> Self {
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            reason = "the truncation is desired"
-        )]
-        self.rotate_left(bits as u32)
+    fn rotr(self, bits: u32) -> Self {
+        self.rotate_right(bits)
     }
 }
 
-impl BitRotate<isize> for u8 {
+impl BitRotate<u32> for isize {
     #[inline]
-    fn rotr(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.rotr(bits)
-        } else {
-            self.rotl(bits.unsigned_abs())
-        }
+    fn rotl(self, bits: u32) -> Self {
+        self.rotate_left(bits)
     }
 
     #[inline]
-    fn rotl(self, bits: isize) -> Self {
-        if let Ok(bits) = usize::try_from(bits) {
-            self.rotl(bits)
-        } else {
-            self.rotr(bits.unsigned_abs())
-        }
+    fn rotr(self, bits: u32) -> Self {
+        self.rotate_right(bits)
     }
+}
+
+define_rotate_as! {
+    u8: u8    => u32,
+    u8: u16   => u32,
+    u8: u64   => u32,
+    u8: u128  => u32,
+    u8: usize => u32,
+
+    u8: i8    => i32,
+    u8: i16   => i32,
+    u8: i64   => i32,
+    u8: i128  => i32,
+    u8: isize => i32,
+
+    usize: u8    => u32,
+    usize: u16   => u32,
+    usize: u64   => u32,
+    usize: u128  => u32,
+    usize: usize => u32,
+
+    usize: i8    => i32,
+    usize: i16   => i32,
+    usize: i64   => i32,
+    usize: i128  => i32,
+    usize: isize => i32,
+
+    isize: u8    => u32,
+    isize: u16   => u32,
+    isize: u64   => u32,
+    isize: u128  => u32,
+    isize: usize => u32,
+
+    isize: i8    => i32,
+    isize: i16   => i32,
+    isize: i64   => i32,
+    isize: i128  => i32,
+    isize: isize => i32,
 }
