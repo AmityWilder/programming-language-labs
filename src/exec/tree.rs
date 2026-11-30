@@ -610,7 +610,11 @@ impl TextJumpTable {
             [..] => Self {
                 root: TextJumpNode {
                     shared: Box::default(),
-                    subcase_count: children.iter().map(|x| x.subcase_count).sum(),
+                    endpoint_count: if children.is_empty() {
+                        todo!("error: empty table")
+                    } else {
+                        children.iter().map(|x| x.endpoint_count).sum()
+                    },
                     children,
                 },
             },
@@ -618,7 +622,7 @@ impl TextJumpTable {
     }
 
     fn find(&self, seek: &[u8]) -> usize {
-        self.root.find(seek).unwrap_or(self.root.subcase_count)
+        self.root.find(seek).unwrap_or(self.root.endpoint_count)
     }
 }
 
@@ -644,8 +648,8 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
 #[derive(Clone, PartialEq, Eq)]
 struct TextJumpNode {
     shared: Box<[u8]>,
-    /// Total number of descendents of this node
-    subcase_count: usize,
+    /// Total endpoints reachable through this node
+    endpoint_count: usize,
     children: Vec<TextJumpNode>,
 }
 
@@ -654,9 +658,14 @@ impl std::fmt::Debug for TextJumpNode {
         f.debug_struct("TextJumpNode")
             .field(
                 "shared",
-                &str::from_utf8(&self.shared).expect("should be strings in example"),
+                cfg_select! {
+                    debug_assertions => {
+                        &str::from_utf8(&self.shared).expect("should be strings in example")
+                    }
+                    _ => &self.shared,
+                },
             )
-            .field("subcase_count", &self.subcase_count)
+            .field("endpoint_count", &self.endpoint_count)
             .field("children", &self.children)
             .finish()
     }
@@ -665,49 +674,75 @@ impl std::fmt::Debug for TextJumpNode {
 impl TextJumpNode {
     fn build(options: &[&[u8]]) -> Vec<Self> {
         options.chunk_by(|a, b| a.first() == b.first()).map(|chunk| {
-            let longest_shared = chunk.iter().copied().reduce(|acc, x| {
-                let len = std::iter::zip(acc, x).take_while(|(a, b)| a == b).count();
-                #[expect(clippy::indexing_slicing, reason = "`len` is at most the *shorter* item length, thus *either* slice can be indexed with it")]
-                &acc[..len]
-            }).expect("chunk_by should not output empty chunks");
-            let shared_len = longest_shared.len();
+            let longest_shared = chunk
+                .iter()
+                .copied()
+                .reduce(|acc, x| {
+                    let len = std::iter::zip(acc, x).take_while(|(a, b)| a == b).count();
+                    #[expect(
+                        clippy::indexing_slicing,
+                        reason = "`len` is at most the *shorter* item length, thus *either* slice can be indexed with it",
+                    )]
+                    &acc[..len]
+                })
+                .expect("chunk_by should not output empty chunks");
+
             let children;
-            let subcase_count;
-            if shared_len == 0 {
-                // leaf
+            let endpoint_count;
+            if longest_shared.is_empty() {
+                // leaf shortcut
                 children = Vec::new();
-                subcase_count = 0;
+                endpoint_count = 1; // the node itself is an endpoint
             } else {
+                let shared_len = longest_shared.len();
                 children = TextJumpNode::build(&chunk.iter()
                     .copied()
                     .map(
                         #[expect(clippy::indexing_slicing, reason = "shared_len is in every item")]
                         |x| &x[shared_len..]
                     )
-                    .filter(|x| !x.is_empty())
                     .collect::<Vec<_>>());
-                // TODO: this seems wrong...
-                subcase_count = children.iter().map(|x| x.subcase_count).sum::<usize>() + children.len();
+                debug_assert!(children.iter().filter(|s| s.shared.is_empty()).count() <= 1, "should have at most 1 child with an empty `shared`");
+
+                if children.is_empty() {
+                    // leaf
+                    endpoint_count = 1; // the node itself is an endpoint
+                } else {
+                    endpoint_count = children.iter().map(|x| x.endpoint_count).sum::<usize>();
+                }
             }
+
             Self {
                 shared: Box::from(longest_shared),
-                subcase_count,
+                endpoint_count,
                 children,
             }
         }).collect()
     }
 
     fn find(&self, seek: &[u8]) -> Option<usize> {
-        #[cfg(all(debug_assertions, true))]
-        println!("matching {seek:?} against {:?}", self.shared);
+        #[cfg(all(debug_assertions, false))]
+        println!(
+            "matching {:?} against {:?}",
+            str::from_utf8(seek).expect("should not split UTF-8 in examples"),
+            str::from_utf8(&self.shared).expect("should not split UTF-8 in examples")
+        );
         let rest = seek.strip_prefix(&*self.shared)?;
         let prefix = rest.first();
+        #[cfg(all(debug_assertions, false))]
+        println!("looking for {prefix:?}");
         if self.children.is_empty() {
             // leaf; if the rest is non-empty then it hasnt matched
-            return if prefix.is_none() { Some(0) } else { None };
+            return if prefix.is_none() {
+                #[cfg(all(debug_assertions, false))]
+                println!("reached a leaf");
+                Some(0)
+            } else {
+                #[cfg(all(debug_assertions, false))]
+                println!("no children to search within, but search has some bytes leftover");
+                None
+            };
         }
-        #[cfg(all(debug_assertions, true))]
-        println!("looking for {prefix:?}");
         // children are grouped by at least 1 shared byte
         // separate children have a different shared byte, and are sorted
         let i = self
@@ -721,21 +756,21 @@ impl TextJumpNode {
         let [previous @ .., child] = &self.children[..=i] else {
             unreachable!()
         };
-        #[cfg(all(debug_assertions, true))]
-        println!("candidate child: {child:?}");
+        #[cfg(all(debug_assertions, false))]
+        println!("candidate child: {child:#?}");
         child
             .find(rest)
             .map(|n| {
-                let subcases = previous
+                let skipped = previous
                     .iter()
-                    .map(|child| child.subcase_count)
+                    .map(|child| child.endpoint_count)
                     .sum::<usize>();
-                #[cfg(all(debug_assertions, true))]
-                println!("matched: following branch {subcases}:{n}");
-                subcases + n
+                #[cfg(all(debug_assertions, false))]
+                println!("matched: skipping {skipped}, following branch {n}");
+                skipped + n
             })
             .inspect_none(|| {
-                #[cfg(all(debug_assertions, true))]
+                #[cfg(all(debug_assertions, false))]
                 println!("did not match");
             })
     }

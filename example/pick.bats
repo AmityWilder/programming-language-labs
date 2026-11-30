@@ -1,3 +1,16 @@
+def \assert_eq($a $b $msg) {{
+    let a = $a;
+    let b = $b;
+    if a != b {
+        fail "assertion failed: " + $msg
+            + "\n  left: " + a
+            + "\n right: " + b;
+    } or {
+        // debug
+        prnt(a, " == ", b, "; passed\n");
+    }
+}}
+
 // bools
 //pick true {
 //    true => { prnt("apple\n"); }
@@ -5,17 +18,27 @@
 //}
 
 // strings
-let x;
-pick "hey" {
-    "heyo" => { x ="0"; }
-    "heya" => { x = "1"; }
-    "hey" => { x = "2"; }
-    "hello" => { x = "3"; }
-    "hi" => { x = "4"; }
-    "hi" => { fail "duplicate arms should be visited in the order they are declared"; }
-    or _ => { x = "default"; }
+fun text_pick(x: text) -> sint {
+    let y;
+    pick x + "" {
+        "heyo" => { y = 0s; }
+        "heya" => { y = 1s; }
+        "hey" => { y = 2s; }
+        "hello" => { y = 3s; }
+        "hi" => { y = 4s; }
+        "hi" => { fail "duplicate arms should be visited in the order they are declared"; }
+        or _ => { y = 5s; }
+    }
+    give y;
 }
-prnt("expect \"2\": \"", x, "\"\n");
+// unit tests
+\assert_eq{text_pick("heyo")}{0s}{""}
+\assert_eq{text_pick("heya")}{1s}{""}
+\assert_eq{text_pick("hey")}{2s}{""}
+\assert_eq{text_pick("hello")}{3s}{""}
+\assert_eq{text_pick("hi")}{4s}{""}
+\assert_eq{text_pick("apple")}{5s}{""}
+\assert_eq{text_pick("orange")}{5s}{""}
 
 // adjacent
 pick 1s {
