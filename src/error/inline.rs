@@ -291,7 +291,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 }
                 if let Some(last_linebreak) = self.curr_file[sep].rfind('\n') {
                     // truncate to start of line
-                    sep.0.start = usize_to_uspan(
+                    sep.0.start += usize_to_uspan(
                         #[expect(
                             clippy::arithmetic_side_effects,
                             reason = "by finding the position of a character, it is guaranteed that position + the character's lenth will fit in usize"

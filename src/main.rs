@@ -1042,6 +1042,7 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
     }
     diagnostics.clear();
 
+    println!();
     if let Ok(prgm) = res {
         if warnings > 0 {
             println!(
@@ -1074,7 +1075,6 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
         }
     } else {
         debug_assert_ne!(errors, 0, "should have an error if compilation failed");
-        println!();
         println!(
             "{}error\x1b[0m: could not compile due to {errors} previous error{}; emitted {warnings} warning{}",
             Style::new().foreground(Color::BrightRed).bold(true).begin(),

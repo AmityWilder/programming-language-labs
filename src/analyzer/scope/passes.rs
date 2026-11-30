@@ -5,6 +5,7 @@ use crate::{
     },
     error::{
         CheckDiagnostics, Diagnostic, DiagnosticCategory::StaticAnalysis, DiagnosticKind, Severity,
+        inline::CodeRef,
     },
     lex::{
         symbols::SIGNED_SUFFIX,
@@ -101,6 +102,22 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
                         severity: Severity::Error,
                         category: StaticAnalysis,
                         msg: format!("failed to declare submodule: {e:?}"),
+                        inline: None,
+                        refs: match e {
+                            CreateSubmoduleError::DuplicateChild(e) => [
+                                CodeRef::new(
+                                    Severity::Info,
+                                    self
+                                        .env
+                                        .get_module(e.og)
+                                        .expect("should not error if the previous module does not exist")
+                                        .decl
+                                        .expect("should only error if the other module is a submodule of this current module")
+                                        .name.within_file(self.file),
+                                    "first instance defined here",
+                                ),
+                            ].to_vec(),
+                        },
                         help: Some(match e {
                             CreateSubmoduleError::DuplicateChild(_) => "try renaming the submodule of this declaration, or delete the declaration if it is a duplicate".to_owned(),
                         }),
@@ -212,14 +229,13 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
                     DiagnosticKind::Other {
                         severity: Severity::Error,
                         category: StaticAnalysis,
-                        msg: format!(
-                            "duplicate item: first declaration at {}",
-                            self.env
+                        msg: "duplicate item".to_owned()
+                        ,
+                        inline: None,
+                        refs: [CodeRef::new(Severity::Info, self.env
                                 .get_decl(e.og)
                                 .expect("duplicate item error og should exist")
-                                .decl
-                                .display_loc(self.source)
-                        ),
+                                .decl, "first declaration")].to_vec(),
                         help: Some("try renaming the item in this declaration, or remove it if it is a mistake".to_owned()),
                     },
                 ));
@@ -320,6 +336,8 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                         severity: Severity::Error,
                         category: StaticAnalysis,
                         msg: "no library with this name exists in the project".to_owned(),
+                        inline: Some("not a library in the project"),
+                        refs: Vec::new(),
                         // TODO: this obviously shouldn't be the case forever
                         help: Some("relative module paths are not a feature currently, all module paths must start with a library.\n\
                             the \"main\" program in a Batscript project is considered a library, so paths relative to your project must start with your project name.\n\n\
@@ -344,6 +362,8 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
                                 severity: Severity::Error,
                                 category: StaticAnalysis,
                                 msg: format!("no submodule with this name exists in {prev_name}"),
+                                inline: Some("not a submodule"),
+                                refs: Vec::new(),
                                 help: Some("check if you made a typo, or if the project structure may have changed".to_owned()),
                             },
                         ));
@@ -552,14 +572,18 @@ impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
                 DiagnosticKind::Other {
                     severity: Severity::Warning,
                     category: StaticAnalysis,
-                    msg: format!(
-                        "label `{name}` shares a name with an ancestor at {}",
-                        self.env
-                            .get_decl(e.og)
-                            .expect("should exist if duplicate")
-                            .decl
-                            .display_loc(self.source)
-                    ),
+                    msg: format!("label `{name}` shares a name with an ancestor"),
+                    inline: None,
+                    refs: [
+                        CodeRef::new(
+                            Severity::Info,
+                            self.env
+                                .get_decl(e.og)
+                                .expect("should exist if duplicate")
+                                .decl,
+                            "ancestor with the same name",
+                        ),
+                    ].to_vec(),
                     help: Some("consider renaming one of the labels to ensure clarity regarding where jumps are intended to go".to_owned()),
                 },
             ));
@@ -653,9 +677,10 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
                                         DiagnosticKind::Other {
                                             severity: Severity::Info,
                                             category: StaticAnalysis,
-                                            msg: format!("integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`. \
-                                                in other words, `{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`"),
-                                            help: None,
+                                            msg: "integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`".to_owned(),
+                                            inline: Some("potentially unclear signedness"),
+                                            refs: Vec::new(),
+                                            help: Some(format!("`{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`")),
                                         },
                                     ));
                                 }

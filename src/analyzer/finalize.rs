@@ -3,7 +3,7 @@ use crate::{
         scope::hir,
         static_env::{LabelId, VarId, scope::ScopeEnvironment},
     },
-    error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
+    error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity, inline::CodeRef},
     exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
     src_code::{
@@ -84,6 +84,8 @@ pub fn finalize(
                                     "`{}` does not overload the `call` operator",
                                     &source[span]
                                 ),
+                                inline: Some("not callable"),
+                                refs: Vec::new(),
                                 help: None,
                             },
                         ));
@@ -413,6 +415,8 @@ impl hir::Expr<hir::FinalPass> {
                                 hir::DirectiveKind::Wrte => Keyword::Wrte,
                             },
                         ),
+                        inline: Some("possibly unclear evaluation"),
+                        refs: Vec::new(),
                         help: None,
                     },
                 ));
@@ -917,8 +921,16 @@ impl hir::PickExpr<hir::FinalPass> {
                     hir::PickPattern::Default(x) => env
                         .get_decl(x.0)
                         .expect("passes should not provide an invalid decl ID")
-                        .decl
-                        .within_file(file),
+                        .decl,
+                    hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                };
+                let prev_span = match b {
+                    hir::PickPattern::Literal(x) => x.span.within_file(file),
+                    // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
+                    hir::PickPattern::Default(x) => env
+                        .get_decl(x.0)
+                        .expect("passes should not provide an invalid decl ID")
+                        .decl,
                     hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
                 };
                 diagnostics.push(Diagnostic::new(
@@ -927,6 +939,8 @@ impl hir::PickExpr<hir::FinalPass> {
                         severity: Severity::Warning,
                         category: crate::error::DiagnosticCategory::StaticAnalysis,
                         msg: "unreachable pattern".to_owned(),
+                        inline: Some("no value can reach this"),
+                        refs: [CodeRef::new(Severity::Info, prev_span, "already covered by this pattern")].to_vec(),
                         help: Some("consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm".to_owned()),
                     },
                 ));

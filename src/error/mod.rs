@@ -263,13 +263,15 @@ fn trim_article(s: &str) -> &str {
     s
 }
 
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DiagnosticKind {
-    /// TODO: remove this before release!!
+    /// TODO: convert these to specialized errors before release!!
     Other {
         severity: Severity,
         category: DiagnosticCategory,
         msg: String,
+        inline: Option<&'static str>,
+        refs: Vec<CodeRef<&'static str>>,
         help: Option<String>,
     },
 
@@ -672,7 +674,7 @@ impl DiagnosticKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
     pub span: Span,
     pub kind: Box<DiagnosticKind>,
@@ -870,7 +872,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
 
     fn inline(&self) -> impl fmt::Display {
         match &self.error.kind {
-            DiagnosticKind::Other { .. } => "here",
+            DiagnosticKind::Other { inline, .. } => inline.unwrap_or("here"),
             DiagnosticKind::UnknownToken => "what is this?",
             DiagnosticKind::EndlessBlockComment
             | DiagnosticKind::EndlessCharLiteral
@@ -1290,111 +1292,88 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
         }
     }
 
-    // TODO
-    // fn info(&self) -> Vec<CodeRef<_, _>> {
-    //     match &self.error.kind {
-    //         ErrorKind::MacroParamUndefined { head, .. } => {
-    //             for (range, msg) in (head.iter().map(|&range| (range, "macro defined here"))) {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::RecursiveMacro { head, .. } => {
-    //             for (range, msg) in [(*head, "macro defined here")] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::IncorrectCloseBracket { open_range, .. } => {
-    //             for (range, msg) in [(*open_range, "bracket type introduced here")] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::MissingCloseBracket { open_range, .. } => {
-    //             for (range, msg) in [(*open_range, "missing a partner")] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::DivByZero { zero, .. } => {
-    //             for (range, msg) in [(*zero, "this expression evaluates to 0")] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::Incompatible {
-    //             l_ty,
-    //             l_range,
-    //             r_ty,
-    //             r_range,
-    //             ..
-    //         } => {
-    //             for (range, msg) in [
-    //                 (
-    //                     *l_range,
-    //                     TypeResolutionMsg {
-    //                         side: OpSide::Postfix,
-    //                         ty: l_ty.clone(),
-    //                     },
-    //                 ),
-    //                 (
-    //                     *r_range,
-    //                     TypeResolutionMsg {
-    //                         side: OpSide::Prefix,
-    //                         ty: r_ty.clone(),
-    //                     },
-    //                 ),
-    //             ] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         ErrorKind::Unsupported {
-    //             ty, range, side, ..
-    //         } => {
-    //             for (range, msg) in [(
-    //                 *range,
-    //                 TypeResolutionMsg {
-    //                     side: *side,
-    //                     ty: ty.clone(),
-    //                 },
-    //             )] {
-    //                 visit(LineRef::new(
-    //                     self.source,
-    //                     RefStyleKind::Info,
-    //                     range,
-    //                     msg.into(),
-    //                 ));
-    //             }
-    //         }
-    //         _ => {}
-    //     }
-    // }
+    fn info<F, T>(&self, mut visit: F)
+    where
+        F: FnMut(CodeRef<T>),
+        for<'a> &'a str: Into<T>,
+    {
+        match &self.error.kind {
+            DiagnosticKind::Other { refs, .. } => {
+                for CodeRef { kind, span, msg } in refs {
+                    visit(CodeRef::new(*kind, *span, (*msg).into()));
+                }
+            }
+
+            DiagnosticKind::MacroParamUndefined { head, .. } => {
+                for (range, msg) in head.iter().map(|&range| (range, "macro defined here")) {
+                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                }
+            }
+            DiagnosticKind::RecursiveMacro { head, .. } => {
+                for (range, msg) in [(*head, "macro defined here")] {
+                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                }
+            }
+            DiagnosticKind::IncorrectCloseBracket { open_range, .. } => {
+                for (range, msg) in [(*open_range, "bracket type introduced here")] {
+                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                }
+            }
+            DiagnosticKind::MissingCloseBracket { open_range, .. } => {
+                for (range, msg) in [(*open_range, "missing a partner")] {
+                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                }
+            }
+            DiagnosticKind::DivByZero { zero, .. } => {
+                for (range, msg) in [(*zero, "this expression evaluates to 0")] {
+                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                }
+            }
+            // TODO
+            DiagnosticKind::Incompatible {
+                l_ty,
+                l_range,
+                r_ty,
+                r_range,
+                ..
+            } => {
+
+                // for (range, msg) in [
+                //     (
+                //         *l_range,
+                //         TypeResolutionMsg {
+                //             side: OpSide::Postfix,
+                //             ty: l_ty.clone(),
+                //         },
+                //     ),
+                //     (
+                //         *r_range,
+                //         TypeResolutionMsg {
+                //             side: OpSide::Prefix,
+                //             ty: r_ty.clone(),
+                //         },
+                //     ),
+                // ] {
+                //     visit(CodeRef::new(Severity::Info, range, msg.into()));
+                // }
+            }
+            // TODO
+            DiagnosticKind::Unsupported {
+                ty, range, side, ..
+            } => {
+                // for (range, msg) in [(
+                //     *range,
+                //     TypeResolutionMsg {
+                //         side: *side,
+                //         ty: ty.clone(),
+                //     },
+                // )] {
+                //     visit(CodeRef::new(Severity::Info, range, msg.into()));
+                // }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Display for ContextDiagnostic<'_, '_> {
@@ -1507,9 +1486,9 @@ impl Display for ContextDiagnostic<'_, '_> {
             //     refs.push(CodeRef::new(MessageKind::Info, self.error.span, todo!()));
             // }
 
-            // self.0.info_line(|item| {
-            //     refs.push(item);
-            // });
+            self.info(|item: CodeRef<String>| {
+                refs.push(Box::new(item));
+            });
 
             render_code_refs(self.source, refs, f)?;
         }
