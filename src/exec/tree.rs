@@ -640,12 +640,26 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+// I'm quite proud of this :>
+#[derive(Clone, PartialEq, Eq)]
 struct TextJumpNode {
     shared: Box<[u8]>,
-    children: Vec<TextJumpNode>,
     /// Total number of descendents of this node
     subcase_count: usize,
+    children: Vec<TextJumpNode>,
+}
+
+impl std::fmt::Debug for TextJumpNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextJumpNode")
+            .field(
+                "shared",
+                &str::from_utf8(&self.shared).expect("should be strings in example"),
+            )
+            .field("subcase_count", &self.subcase_count)
+            .field("children", &self.children)
+            .finish()
+    }
 }
 
 impl TextJumpNode {
@@ -672,7 +686,8 @@ impl TextJumpNode {
                     )
                     .filter(|x| !x.is_empty())
                     .collect::<Vec<_>>());
-                subcase_count = children.iter().map(|x| x.subcase_count.max(1)).sum::<usize>();
+                // TODO: this seems wrong...
+                subcase_count = children.iter().map(|x| x.subcase_count).sum::<usize>() + children.len();
             }
             Self {
                 shared: Box::from(longest_shared),
@@ -683,16 +698,46 @@ impl TextJumpNode {
     }
 
     fn find(&self, seek: &[u8]) -> Option<usize> {
+        #[cfg(all(debug_assertions, true))]
+        println!("matching {seek:?} against {:?}", self.shared);
         let rest = seek.strip_prefix(&*self.shared)?;
-        self.children.iter().find_map({
-            let mut skipped = 0;
-            move |child| {
-                child
-                    .find(rest)
-                    .map(|i| skipped + i)
-                    .inspect_none(|| skipped += child.subcase_count)
-            }
-        })
+        let prefix = rest.first();
+        if self.children.is_empty() {
+            // leaf; if the rest is non-empty then it hasnt matched
+            return if prefix.is_none() { Some(0) } else { None };
+        }
+        #[cfg(all(debug_assertions, true))]
+        println!("looking for {prefix:?}");
+        // children are grouped by at least 1 shared byte
+        // separate children have a different shared byte, and are sorted
+        let i = self
+            .children
+            .binary_search_by_key(&rest.first(), |probe| probe.shared.first())
+            .ok()?;
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "binary_search_by should return a valid index (so the item should exist) on Ok"
+        )]
+        let [previous @ .., child] = &self.children[..=i] else {
+            unreachable!()
+        };
+        #[cfg(all(debug_assertions, true))]
+        println!("candidate child: {child:?}");
+        child
+            .find(rest)
+            .map(|n| {
+                let subcases = previous
+                    .iter()
+                    .map(|child| child.subcase_count)
+                    .sum::<usize>();
+                #[cfg(all(debug_assertions, true))]
+                println!("matched: following branch {subcases}:{n}");
+                subcases + n
+            })
+            .inspect_none(|| {
+                #[cfg(all(debug_assertions, true))]
+                println!("did not match");
+            })
     }
 }
 

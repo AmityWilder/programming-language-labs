@@ -5,12 +5,17 @@
 //}
 
 // strings
-pick "eee" {
-    "hello" => { prnt("hi!\n"); }
-    "hi" => { prnt("hello!\n"); }
+let x;
+pick "hey" {
+    "heyo" => { x ="0"; }
+    "heya" => { x = "1"; }
+    "hey" => { x = "2"; }
+    "hello" => { x = "3"; }
+    "hi" => { x = "4"; }
     "hi" => { fail "duplicate arms should be visited in the order they are declared"; }
-    or _ => { prnt("default\n"); }
+    or _ => { x = "default"; }
 }
+prnt("expect \"2\": \"", x, "\"\n");
 
 // adjacent
 pick 1s {
