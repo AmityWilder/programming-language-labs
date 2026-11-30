@@ -4,7 +4,7 @@ pub mod builtin_op;
 pub mod env;
 pub mod fmt;
 pub mod funcs;
-pub mod tree;
+pub mod mir;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct EnvId(pub usize);

@@ -7,7 +7,7 @@
 )]
 #![deny(unused_must_use, reason = "don't miss formatter errors")]
 
-use super::{EnvId, Value, tree};
+use super::{EnvId, Value, mir};
 use crate::{
     SYNTAX_STYLE_ANSI,
     exec::{FunId, LblId},
@@ -149,7 +149,7 @@ impl<T: ?Sized + MirDisplay> MirDisplay for &T {
 
 #[derive(Clone, Copy)]
 pub struct DisplayMir<'mir> {
-    pub mir: &'mir tree::Program,
+    pub mir: &'mir mir::Program,
 }
 
 impl fmt::Display for DisplayMir<'_> {
@@ -158,7 +158,7 @@ impl fmt::Display for DisplayMir<'_> {
     }
 }
 
-impl MirDisplay for tree::Program {
+impl MirDisplay for mir::Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut has_prev = false;
         let Self { funs, stmts } = self;
@@ -170,7 +170,7 @@ impl MirDisplay for tree::Program {
             }
             stmt.fmt(f)?;
         }
-        for (id, tree::Func { params, body }) in funs {
+        for (id, mir::Func { params, body }) in funs {
             if has_prev {
                 writeln!(f)?;
             } else {
@@ -206,7 +206,7 @@ impl MirDisplay for tree::Program {
     }
 }
 
-impl MirDisplay for tree::Stmt {
+impl MirDisplay for mir::Stmt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Expr(x) => {
@@ -224,7 +224,7 @@ impl MirDisplay for tree::Stmt {
     }
 }
 
-impl MirDisplay for tree::Expr {
+impl MirDisplay for mir::Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Literal(x) => x.fmt(f),
@@ -359,11 +359,11 @@ impl MirDisplay for FunId {
     }
 }
 
-impl MirDisplay for tree::Operation {
+impl MirDisplay for mir::Operation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { what, args } = self;
         match what {
-            tree::Callable::Builtin(op) => {
+            mir::Callable::Builtin(op) => {
                 enum Nary {
                     Nullary,
                     UnaryPre,
@@ -373,111 +373,111 @@ impl MirDisplay for tree::Operation {
                     Call,
                 }
                 let nary = match op {
-                    tree::BuiltinOp::Inpt => Nary::Nullary,
+                    mir::BuiltinOp::Inpt => Nary::Nullary,
 
-                    tree::BuiltinOp::Exists
-                    | tree::BuiltinOp::Not
-                    | tree::BuiltinOp::Neg
-                    | tree::BuiltinOp::Szof => Nary::UnaryPre,
+                    mir::BuiltinOp::Exists
+                    | mir::BuiltinOp::Not
+                    | mir::BuiltinOp::Neg
+                    | mir::BuiltinOp::Szof => Nary::UnaryPre,
 
-                    tree::BuiltinOp::Incr | tree::BuiltinOp::Decr => Nary::UnaryPost,
+                    mir::BuiltinOp::Incr | mir::BuiltinOp::Decr => Nary::UnaryPost,
 
-                    tree::BuiltinOp::Assign
-                    | tree::BuiltinOp::AndAssign
-                    | tree::BuiltinOp::OrAssign
-                    | tree::BuiltinOp::XorAssign
-                    | tree::BuiltinOp::NandAssign
-                    | tree::BuiltinOp::NorAssign
-                    | tree::BuiltinOp::XnorAssign
-                    | tree::BuiltinOp::AddAssign
-                    | tree::BuiltinOp::SubAssign
-                    | tree::BuiltinOp::MulAssign
-                    | tree::BuiltinOp::PowAssign
-                    | tree::BuiltinOp::DivAssign
-                    | tree::BuiltinOp::RemAssign
-                    | tree::BuiltinOp::ShlAssign
-                    | tree::BuiltinOp::ShrAssign
-                    | tree::BuiltinOp::RotlAssign
-                    | tree::BuiltinOp::RotrAssign
-                    | tree::BuiltinOp::And
-                    | tree::BuiltinOp::Or
-                    | tree::BuiltinOp::Xor
-                    | tree::BuiltinOp::Nand
-                    | tree::BuiltinOp::Nor
-                    | tree::BuiltinOp::Xnor
-                    | tree::BuiltinOp::Eq
-                    | tree::BuiltinOp::Ne
-                    | tree::BuiltinOp::Lt
-                    | tree::BuiltinOp::Gt
-                    | tree::BuiltinOp::Le
-                    | tree::BuiltinOp::Ge
-                    | tree::BuiltinOp::Add
-                    | tree::BuiltinOp::Sub
-                    | tree::BuiltinOp::Mul
-                    | tree::BuiltinOp::Div
-                    | tree::BuiltinOp::Rem
-                    | tree::BuiltinOp::Pow
-                    | tree::BuiltinOp::Shl
-                    | tree::BuiltinOp::Shr
-                    | tree::BuiltinOp::Rotl
-                    | tree::BuiltinOp::Rotr => Nary::Binary,
+                    mir::BuiltinOp::Assign
+                    | mir::BuiltinOp::AndAssign
+                    | mir::BuiltinOp::OrAssign
+                    | mir::BuiltinOp::XorAssign
+                    | mir::BuiltinOp::NandAssign
+                    | mir::BuiltinOp::NorAssign
+                    | mir::BuiltinOp::XnorAssign
+                    | mir::BuiltinOp::AddAssign
+                    | mir::BuiltinOp::SubAssign
+                    | mir::BuiltinOp::MulAssign
+                    | mir::BuiltinOp::PowAssign
+                    | mir::BuiltinOp::DivAssign
+                    | mir::BuiltinOp::RemAssign
+                    | mir::BuiltinOp::ShlAssign
+                    | mir::BuiltinOp::ShrAssign
+                    | mir::BuiltinOp::RotlAssign
+                    | mir::BuiltinOp::RotrAssign
+                    | mir::BuiltinOp::And
+                    | mir::BuiltinOp::Or
+                    | mir::BuiltinOp::Xor
+                    | mir::BuiltinOp::Nand
+                    | mir::BuiltinOp::Nor
+                    | mir::BuiltinOp::Xnor
+                    | mir::BuiltinOp::Eq
+                    | mir::BuiltinOp::Ne
+                    | mir::BuiltinOp::Lt
+                    | mir::BuiltinOp::Gt
+                    | mir::BuiltinOp::Le
+                    | mir::BuiltinOp::Ge
+                    | mir::BuiltinOp::Add
+                    | mir::BuiltinOp::Sub
+                    | mir::BuiltinOp::Mul
+                    | mir::BuiltinOp::Div
+                    | mir::BuiltinOp::Rem
+                    | mir::BuiltinOp::Pow
+                    | mir::BuiltinOp::Shl
+                    | mir::BuiltinOp::Shr
+                    | mir::BuiltinOp::Rotl
+                    | mir::BuiltinOp::Rotr => Nary::Binary,
 
-                    tree::BuiltinOp::Index | tree::BuiltinOp::Slice => Nary::Subscript,
+                    mir::BuiltinOp::Index | mir::BuiltinOp::Slice => Nary::Subscript,
 
-                    tree::BuiltinOp::Prnt | tree::BuiltinOp::Read | tree::BuiltinOp::Wrte => {
+                    mir::BuiltinOp::Prnt | mir::BuiltinOp::Read | mir::BuiltinOp::Wrte => {
                         Nary::Call
                     }
                 };
                 let sym = match op {
-                    tree::BuiltinOp::Assign => Punctuation::Assign.as_str(),
-                    tree::BuiltinOp::AndAssign => Punctuation::AndAssign.as_str(),
-                    tree::BuiltinOp::OrAssign => Punctuation::OrAssign.as_str(),
-                    tree::BuiltinOp::XorAssign => Punctuation::XorAssign.as_str(),
-                    tree::BuiltinOp::NandAssign => Punctuation::NandAssign.as_str(),
-                    tree::BuiltinOp::NorAssign => Punctuation::NorAssign.as_str(),
-                    tree::BuiltinOp::XnorAssign => Punctuation::XnorAssign.as_str(),
-                    tree::BuiltinOp::AddAssign => Punctuation::AddAssign.as_str(),
-                    tree::BuiltinOp::SubAssign => Punctuation::SubAssign.as_str(),
-                    tree::BuiltinOp::MulAssign => Punctuation::MulAssign.as_str(),
-                    tree::BuiltinOp::PowAssign => Punctuation::PowAssign.as_str(),
-                    tree::BuiltinOp::DivAssign => Punctuation::DivAssign.as_str(),
-                    tree::BuiltinOp::RemAssign => Punctuation::RemAssign.as_str(),
-                    tree::BuiltinOp::ShlAssign => Punctuation::ShlAssign.as_str(),
-                    tree::BuiltinOp::ShrAssign => Punctuation::ShrAssign.as_str(),
-                    tree::BuiltinOp::RotlAssign => Punctuation::RotlAssign.as_str(),
-                    tree::BuiltinOp::RotrAssign => Punctuation::RotrAssign.as_str(),
-                    tree::BuiltinOp::Inpt => Keyword::Inpt.as_str(),
-                    tree::BuiltinOp::Prnt => Keyword::Prnt.as_str(),
-                    tree::BuiltinOp::Read => Keyword::Read.as_str(),
-                    tree::BuiltinOp::Wrte => Keyword::Wrte.as_str(),
-                    tree::BuiltinOp::Exists => Punctuation::Exists.as_str(),
-                    tree::BuiltinOp::Szof => Keyword::Szof.as_str(),
-                    tree::BuiltinOp::Index | tree::BuiltinOp::Slice => "",
-                    tree::BuiltinOp::Incr => Punctuation::Incr.as_str(),
-                    tree::BuiltinOp::Decr => Punctuation::Decr.as_str(),
-                    tree::BuiltinOp::Not => Punctuation::Not.as_str(),
-                    tree::BuiltinOp::And => Punctuation::And.as_str(),
-                    tree::BuiltinOp::Or => Punctuation::Or.as_str(),
-                    tree::BuiltinOp::Xor => Punctuation::Xor.as_str(),
-                    tree::BuiltinOp::Nand => Punctuation::Nand.as_str(),
-                    tree::BuiltinOp::Nor => Punctuation::Nor.as_str(),
-                    tree::BuiltinOp::Xnor => Punctuation::Xnor.as_str(),
-                    tree::BuiltinOp::Eq => Punctuation::Eq.as_str(),
-                    tree::BuiltinOp::Ne => Punctuation::Ne.as_str(),
-                    tree::BuiltinOp::Lt => Punctuation::Lt.as_str(),
-                    tree::BuiltinOp::Gt => Punctuation::Gt.as_str(),
-                    tree::BuiltinOp::Le => Punctuation::Le.as_str(),
-                    tree::BuiltinOp::Ge => Punctuation::Ge.as_str(),
-                    tree::BuiltinOp::Add => Punctuation::Add.as_str(),
-                    tree::BuiltinOp::Neg | tree::BuiltinOp::Sub => Punctuation::SubNeg.as_str(),
-                    tree::BuiltinOp::Mul => Punctuation::Mul.as_str(),
-                    tree::BuiltinOp::Div => Punctuation::Div.as_str(),
-                    tree::BuiltinOp::Rem => Punctuation::Rem.as_str(),
-                    tree::BuiltinOp::Pow => Punctuation::Pow.as_str(),
-                    tree::BuiltinOp::Shl => Punctuation::Shl.as_str(),
-                    tree::BuiltinOp::Shr => Punctuation::Shr.as_str(),
-                    tree::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
-                    tree::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
+                    mir::BuiltinOp::Assign => Punctuation::Assign.as_str(),
+                    mir::BuiltinOp::AndAssign => Punctuation::AndAssign.as_str(),
+                    mir::BuiltinOp::OrAssign => Punctuation::OrAssign.as_str(),
+                    mir::BuiltinOp::XorAssign => Punctuation::XorAssign.as_str(),
+                    mir::BuiltinOp::NandAssign => Punctuation::NandAssign.as_str(),
+                    mir::BuiltinOp::NorAssign => Punctuation::NorAssign.as_str(),
+                    mir::BuiltinOp::XnorAssign => Punctuation::XnorAssign.as_str(),
+                    mir::BuiltinOp::AddAssign => Punctuation::AddAssign.as_str(),
+                    mir::BuiltinOp::SubAssign => Punctuation::SubAssign.as_str(),
+                    mir::BuiltinOp::MulAssign => Punctuation::MulAssign.as_str(),
+                    mir::BuiltinOp::PowAssign => Punctuation::PowAssign.as_str(),
+                    mir::BuiltinOp::DivAssign => Punctuation::DivAssign.as_str(),
+                    mir::BuiltinOp::RemAssign => Punctuation::RemAssign.as_str(),
+                    mir::BuiltinOp::ShlAssign => Punctuation::ShlAssign.as_str(),
+                    mir::BuiltinOp::ShrAssign => Punctuation::ShrAssign.as_str(),
+                    mir::BuiltinOp::RotlAssign => Punctuation::RotlAssign.as_str(),
+                    mir::BuiltinOp::RotrAssign => Punctuation::RotrAssign.as_str(),
+                    mir::BuiltinOp::Inpt => Keyword::Inpt.as_str(),
+                    mir::BuiltinOp::Prnt => Keyword::Prnt.as_str(),
+                    mir::BuiltinOp::Read => Keyword::Read.as_str(),
+                    mir::BuiltinOp::Wrte => Keyword::Wrte.as_str(),
+                    mir::BuiltinOp::Exists => Punctuation::Exists.as_str(),
+                    mir::BuiltinOp::Szof => Keyword::Szof.as_str(),
+                    mir::BuiltinOp::Index | mir::BuiltinOp::Slice => "",
+                    mir::BuiltinOp::Incr => Punctuation::Incr.as_str(),
+                    mir::BuiltinOp::Decr => Punctuation::Decr.as_str(),
+                    mir::BuiltinOp::Not => Punctuation::Not.as_str(),
+                    mir::BuiltinOp::And => Punctuation::And.as_str(),
+                    mir::BuiltinOp::Or => Punctuation::Or.as_str(),
+                    mir::BuiltinOp::Xor => Punctuation::Xor.as_str(),
+                    mir::BuiltinOp::Nand => Punctuation::Nand.as_str(),
+                    mir::BuiltinOp::Nor => Punctuation::Nor.as_str(),
+                    mir::BuiltinOp::Xnor => Punctuation::Xnor.as_str(),
+                    mir::BuiltinOp::Eq => Punctuation::Eq.as_str(),
+                    mir::BuiltinOp::Ne => Punctuation::Ne.as_str(),
+                    mir::BuiltinOp::Lt => Punctuation::Lt.as_str(),
+                    mir::BuiltinOp::Gt => Punctuation::Gt.as_str(),
+                    mir::BuiltinOp::Le => Punctuation::Le.as_str(),
+                    mir::BuiltinOp::Ge => Punctuation::Ge.as_str(),
+                    mir::BuiltinOp::Add => Punctuation::Add.as_str(),
+                    mir::BuiltinOp::Neg | mir::BuiltinOp::Sub => Punctuation::SubNeg.as_str(),
+                    mir::BuiltinOp::Mul => Punctuation::Mul.as_str(),
+                    mir::BuiltinOp::Div => Punctuation::Div.as_str(),
+                    mir::BuiltinOp::Rem => Punctuation::Rem.as_str(),
+                    mir::BuiltinOp::Pow => Punctuation::Pow.as_str(),
+                    mir::BuiltinOp::Shl => Punctuation::Shl.as_str(),
+                    mir::BuiltinOp::Shr => Punctuation::Shr.as_str(),
+                    mir::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
+                    mir::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
                 };
                 match nary {
                     Nary::Nullary => {
@@ -532,7 +532,7 @@ impl MirDisplay for tree::Operation {
                 }
             }
 
-            tree::Callable::UserDefined(x) => {
+            mir::Callable::UserDefined(x) => {
                 x.fmt(f)?;
                 f.write_char('(')?;
                 let mut has_prev = false;
@@ -550,7 +550,7 @@ impl MirDisplay for tree::Operation {
     }
 }
 
-impl MirDisplay for tree::BlockExpr {
+impl MirDisplay for mir::BlockExpr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Loop(x) => x.fmt(f),
@@ -560,7 +560,7 @@ impl MirDisplay for tree::BlockExpr {
     }
 }
 
-impl MirDisplay for tree::Loop {
+impl MirDisplay for mir::Loop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label, block } = self;
         if let Some(label) = label {
@@ -583,14 +583,14 @@ impl MirDisplay for LblId {
     }
 }
 
-impl MirDisplay for tree::Block {
+impl MirDisplay for mir::Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { stmts } = self;
         MirBlock::new(f).entries(stmts).finish()
     }
 }
 
-impl MirDisplay for tree::Dfer {
+impl MirDisplay for mir::Dfer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
             do_first,
@@ -609,7 +609,7 @@ impl MirDisplay for tree::Dfer {
         }
         f.write_char(' ')?;
         on_pop.fmt(f)?;
-        let tree::Block { stmts } = do_first;
+        let mir::Block { stmts } = do_first;
         for stmt in stmts {
             f.write_char('\n')?;
             stmt.fmt(f)?;
@@ -618,7 +618,7 @@ impl MirDisplay for tree::Dfer {
     }
 }
 
-impl MirDisplay for tree::Branch {
+impl MirDisplay for mir::Branch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Cases(x) => x.fmt(f),
@@ -627,7 +627,7 @@ impl MirDisplay for tree::Branch {
     }
 }
 
-impl MirDisplay for tree::Cases {
+impl MirDisplay for mir::Cases {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { cases } = self;
         let mut has_prev = false;
@@ -647,7 +647,7 @@ impl MirDisplay for tree::Cases {
     }
 }
 
-impl MirDisplay for tree::Case {
+impl MirDisplay for mir::Case {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { pred, then } = self;
         write!(
@@ -661,7 +661,7 @@ impl MirDisplay for tree::Case {
     }
 }
 
-impl MirDisplay for tree::JumpTable {
+impl MirDisplay for mir::JumpTable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
             expr,
@@ -674,7 +674,7 @@ impl MirDisplay for tree::JumpTable {
             SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
         )?;
         match transformer {
-            tree::JumpLookup::Bools => {
+            mir::JumpLookup::Bools => {
                 f.write_str("(")?;
                 expr.fmt(f)?;
                 write!(
@@ -685,12 +685,12 @@ impl MirDisplay for tree::JumpTable {
                 )?;
             }
 
-            tree::JumpLookup::Bytes(x) => (x, expr).fmt(f)?,
-            tree::JumpLookup::Uints(x) => (x, expr).fmt(f)?,
-            tree::JumpLookup::Sints(x) => (x, expr).fmt(f)?,
-            tree::JumpLookup::Chars(x) => (x, expr).fmt(f)?,
+            mir::JumpLookup::Bytes(x) => (x, expr).fmt(f)?,
+            mir::JumpLookup::Uints(x) => (x, expr).fmt(f)?,
+            mir::JumpLookup::Sints(x) => (x, expr).fmt(f)?,
+            mir::JumpLookup::Chars(x) => (x, expr).fmt(f)?,
 
-            tree::JumpLookup::Strings(x) => (x, expr).fmt(f)?,
+            mir::JumpLookup::Strings(x) => (x, expr).fmt(f)?,
         }
         f.write_str(" ")?;
         let mut f = MirBlock::new(f);
@@ -708,7 +708,7 @@ impl MirDisplay for tree::JumpTable {
     }
 }
 
-impl MirDisplay for tree::Give {
+impl MirDisplay for mir::Give {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { value } = self;
         write!(
@@ -721,7 +721,7 @@ impl MirDisplay for tree::Give {
     }
 }
 
-impl MirDisplay for tree::Fail {
+impl MirDisplay for mir::Fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { value } = self;
         write!(
@@ -734,7 +734,7 @@ impl MirDisplay for tree::Fail {
     }
 }
 
-impl MirDisplay for tree::Skip {
+impl MirDisplay for mir::Skip {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label } = self;
         write!(
@@ -750,7 +750,7 @@ impl MirDisplay for tree::Skip {
     }
 }
 
-impl MirDisplay for tree::Done {
+impl MirDisplay for mir::Done {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label, value } = self;
         write!(

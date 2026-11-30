@@ -4,7 +4,7 @@ use crate::{
         static_env::{LabelId, VarId, scope::ScopeEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
-    exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, tree},
+    exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
     src_code::{
         map::SourceMap,
@@ -39,7 +39,7 @@ impl ScopeEnvironment {
 #[derive(Debug, Clone)]
 enum FuncIntent {
     Expecting(HashSet<Span>),
-    Defined(tree::Func),
+    Defined(mir::Func),
 }
 
 impl Default for FuncIntent {
@@ -53,7 +53,7 @@ pub fn finalize(
     source: &SourceMap,
     env: &mut ScopeEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<tree::Program, CheckDiagnostics> {
+) -> Result<mir::Program, CheckDiagnostics> {
     let units = hir.into_iter();
     let (lo, hi) = units.size_hint();
     let mut stmts = Vec::with_capacity(hi.unwrap_or(lo));
@@ -69,7 +69,7 @@ pub fn finalize(
         )?);
     }
     // TODO: compress IDs (would require rearranging them in all instances in the code :c)
-    Ok(tree::Program {
+    Ok(mir::Program {
         funs: funcs
             .into_iter()
             .map(|(id, def)| match def {
@@ -108,7 +108,7 @@ fn finalize_decls<I, A>(
 ) -> Result<A, CheckDiagnostics>
 where
     I: IntoIterator<Item = hir::Decl<hir::FinalPass>>,
-    A: Default + Extend<tree::Stmt>,
+    A: Default + Extend<mir::Stmt>,
 {
     let mut stmts = A::default();
     let mut decls = decls.into_iter();
@@ -117,12 +117,12 @@ where
     while let Some(decl) = decls.next() {
         match decl {
             hir::Decl::Dfer(hir::DeclDfer { param, on_pop }) => {
-                stmts.extend_one(tree::Stmt::Dfer(tree::Dfer {
+                stmts.extend_one(mir::Stmt::Dfer(mir::Dfer {
                     ret_param: param.map(|x| env.get_env_id(x.var.0)),
 
                     on_pop: on_pop.finalize(funcs, source, file, env, diagnostics)?,
 
-                    do_first: tree::Block {
+                    do_first: mir::Block {
                         stmts: finalize_decls::<_, Vec<_>>(
                             decls,
                             funcs,
@@ -151,7 +151,7 @@ impl hir::Decl<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<tree::Stmt>, CheckDiagnostics> {
+    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
         match self {
             hir::Decl::Mod(_) | hir::Decl::Rec(_) => Ok(Vec::new()),
 
@@ -161,13 +161,13 @@ impl hir::Decl<hir::FinalPass> {
 
             hir::Decl::Uni(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(|x| Vec::from_iter(x.map(tree::Stmt::Expr))),
+                .map(|x| Vec::from_iter(x.map(mir::Stmt::Expr))),
             hir::Decl::Let(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(|x| Vec::from_iter(x.map(tree::Stmt::Expr))),
+                .map(|x| Vec::from_iter(x.map(mir::Stmt::Expr))),
             hir::Decl::Pvt(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(|x| Vec::from_iter(x.map(tree::Stmt::Expr))),
+                .map(|x| Vec::from_iter(x.map(mir::Stmt::Expr))),
 
             hir::Decl::Dfer(_) => unimplemented!("should be handled by caller"),
 
@@ -190,7 +190,7 @@ impl hir::DeclOn<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<tree::Stmt>, CheckDiagnostics> {
+    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
         todo!()
     }
 }
@@ -203,7 +203,7 @@ impl hir::DeclFun<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<tree::Stmt>, CheckDiagnostics> {
+    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
         // TODO: everything else
         let Self {
             id: hir::LinkedDecl(id),
@@ -219,7 +219,7 @@ impl hir::DeclFun<hir::FinalPass> {
             let body = body.finalize(funcs, source, file, env, diagnostics)?;
             funcs.insert(
                 id,
-                FuncIntent::Defined(tree::Func {
+                FuncIntent::Defined(mir::Func {
                     params: self_param
                         .map(|x| x.id)
                         .into_iter()
@@ -245,7 +245,7 @@ impl hir::DeclCat<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<tree::Stmt>, CheckDiagnostics> {
+    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
         // TODO: evaluate discriminants(?)
         todo!()
     }
@@ -259,11 +259,11 @@ impl hir::DeclUni<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<tree::Expr>, CheckDiagnostics> {
+    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
         self.init
             .map(|x| {
-                Ok(tree::Expr::Operation(tree::Operation {
-                    what: tree::Callable::Builtin(tree::BuiltinOp::Assign),
+                Ok(mir::Expr::Operation(mir::Operation {
+                    what: mir::Callable::Builtin(mir::BuiltinOp::Assign),
                     args: Box::from([
                         self.id.finalize(funcs, source, file, env, diagnostics)?,
                         x.finalize(funcs, source, file, env, diagnostics)?,
@@ -282,11 +282,11 @@ impl hir::DeclLet<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<tree::Expr>, CheckDiagnostics> {
+    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
         self.init
             .map(|x| {
-                Ok(tree::Expr::Operation(tree::Operation {
-                    what: tree::Callable::Builtin(tree::BuiltinOp::Assign),
+                Ok(mir::Expr::Operation(mir::Operation {
+                    what: mir::Callable::Builtin(mir::BuiltinOp::Assign),
                     args: Box::from([
                         self.id.finalize(funcs, source, file, env, diagnostics)?,
                         x.finalize(funcs, source, file, env, diagnostics)?,
@@ -305,7 +305,7 @@ impl hir::DeclPvt<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<tree::Expr>, CheckDiagnostics> {
+    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
         // when are constants initialized?
         Ok(None)
     }
@@ -319,44 +319,44 @@ impl hir::Stmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Stmt, CheckDiagnostics> {
+    ) -> Result<mir::Stmt, CheckDiagnostics> {
         match self {
             Self::Expr(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Expr),
+                .map(mir::Stmt::Expr),
 
             Self::If(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Branch),
+                .map(mir::Stmt::Branch),
             Self::Pick(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Branch),
+                .map(mir::Stmt::Branch),
 
             Self::Loop(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Loop),
+                .map(mir::Stmt::Loop),
             Self::Cord(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Loop),
+                .map(mir::Stmt::Loop),
             Self::Rep(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Loop),
+                .map(mir::Stmt::Loop),
             Self::For(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Loop),
+                .map(mir::Stmt::Loop),
 
             Self::Give(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Give),
+                .map(mir::Stmt::Give),
             Self::Fail(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Fail),
+                .map(mir::Stmt::Fail),
             Self::Done(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Done),
+                .map(mir::Stmt::Done),
             Self::Skip(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Stmt::Skip),
+                .map(mir::Stmt::Skip),
 
             Self::Block(_) => unimplemented!("should be handled by caller"),
         }
@@ -371,7 +371,7 @@ impl hir::ExprStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         self.0.finalize(funcs, source, file, env, diagnostics)
     }
 }
@@ -384,11 +384,11 @@ impl hir::Expr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         match self {
             hir::Expr::Block(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(|x| tree::Expr::Block(Box::new(x))),
+                .map(|x| mir::Expr::Block(Box::new(x))),
 
             hir::Expr::Binary(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Unary(x) => x.finalize(funcs, source, file, env, diagnostics),
@@ -416,8 +416,8 @@ impl hir::Expr<hir::FinalPass> {
                         help: None,
                     },
                 ));
-                Ok(tree::Expr::Operation(tree::Operation {
-                    what: tree::Callable::Builtin(x.finalize(
+                Ok(mir::Expr::Operation(mir::Operation {
+                    what: mir::Callable::Builtin(x.finalize(
                         funcs,
                         source,
                         file,
@@ -439,25 +439,25 @@ impl hir::BlockExpr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::BlockExpr, CheckDiagnostics> {
+    ) -> Result<mir::BlockExpr, CheckDiagnostics> {
         match self {
             Self::If(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::BlockExpr::Branch),
+                .map(mir::BlockExpr::Branch),
             Self::Pick(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::BlockExpr::Branch),
+                .map(mir::BlockExpr::Branch),
 
             Self::Loop(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::BlockExpr::Loop),
+                .map(mir::BlockExpr::Loop),
             Self::Cord(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::BlockExpr::Loop),
+                .map(mir::BlockExpr::Loop),
 
             Self::Block(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::BlockExpr::Block),
+                .map(mir::BlockExpr::Block),
         }
     }
 }
@@ -470,52 +470,52 @@ impl hir::Binary<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         use crate::lex::token::Operator;
         let Self { op, lhs, rhs } = self;
 
-        let what = tree::Callable::Builtin(match op {
-            Operator::Assign => tree::BuiltinOp::Assign,
+        let what = mir::Callable::Builtin(match op {
+            Operator::Assign => mir::BuiltinOp::Assign,
 
-            Operator::AndAssign => tree::BuiltinOp::AndAssign,
-            Operator::OrAssign => tree::BuiltinOp::OrAssign,
-            Operator::XorAssign => tree::BuiltinOp::XorAssign,
-            Operator::NandAssign => tree::BuiltinOp::NandAssign,
-            Operator::NorAssign => tree::BuiltinOp::NorAssign,
-            Operator::XnorAssign => tree::BuiltinOp::XnorAssign,
-            Operator::AddAssign => tree::BuiltinOp::AddAssign,
-            Operator::SubAssign => tree::BuiltinOp::SubAssign,
-            Operator::MulAssign => tree::BuiltinOp::MulAssign,
-            Operator::PowAssign => tree::BuiltinOp::PowAssign,
-            Operator::DivAssign => tree::BuiltinOp::DivAssign,
-            Operator::RemAssign => tree::BuiltinOp::RemAssign,
-            Operator::ShlAssign => tree::BuiltinOp::ShlAssign,
-            Operator::ShrAssign => tree::BuiltinOp::ShrAssign,
-            Operator::RotlAssign => tree::BuiltinOp::RotlAssign,
-            Operator::RotrAssign => tree::BuiltinOp::RotrAssign,
+            Operator::AndAssign => mir::BuiltinOp::AndAssign,
+            Operator::OrAssign => mir::BuiltinOp::OrAssign,
+            Operator::XorAssign => mir::BuiltinOp::XorAssign,
+            Operator::NandAssign => mir::BuiltinOp::NandAssign,
+            Operator::NorAssign => mir::BuiltinOp::NorAssign,
+            Operator::XnorAssign => mir::BuiltinOp::XnorAssign,
+            Operator::AddAssign => mir::BuiltinOp::AddAssign,
+            Operator::SubAssign => mir::BuiltinOp::SubAssign,
+            Operator::MulAssign => mir::BuiltinOp::MulAssign,
+            Operator::PowAssign => mir::BuiltinOp::PowAssign,
+            Operator::DivAssign => mir::BuiltinOp::DivAssign,
+            Operator::RemAssign => mir::BuiltinOp::RemAssign,
+            Operator::ShlAssign => mir::BuiltinOp::ShlAssign,
+            Operator::ShrAssign => mir::BuiltinOp::ShrAssign,
+            Operator::RotlAssign => mir::BuiltinOp::RotlAssign,
+            Operator::RotrAssign => mir::BuiltinOp::RotrAssign,
 
-            Operator::And => tree::BuiltinOp::And,
-            Operator::Or => tree::BuiltinOp::Or,
-            Operator::Nand => tree::BuiltinOp::Nand,
-            Operator::Nor => tree::BuiltinOp::Nor,
-            Operator::Xor => tree::BuiltinOp::Xor,
-            Operator::Xnor => tree::BuiltinOp::Xnor,
-            Operator::Add => tree::BuiltinOp::Add,
-            Operator::Sub => tree::BuiltinOp::Sub,
-            Operator::Mul => tree::BuiltinOp::Mul,
-            Operator::Pow => tree::BuiltinOp::Pow,
-            Operator::Div => tree::BuiltinOp::Div,
-            Operator::Rem => tree::BuiltinOp::Rem,
-            Operator::Shl => tree::BuiltinOp::Shl,
-            Operator::Shr => tree::BuiltinOp::Shr,
-            Operator::Rotl => tree::BuiltinOp::Rotl,
-            Operator::Rotr => tree::BuiltinOp::Rotr,
-            Operator::Lt => tree::BuiltinOp::Lt,
-            Operator::Gt => tree::BuiltinOp::Gt,
-            Operator::Ne => tree::BuiltinOp::Ne,
-            Operator::Le => tree::BuiltinOp::Le,
-            Operator::Eq => tree::BuiltinOp::Eq,
-            Operator::Ge => tree::BuiltinOp::Ge,
+            Operator::And => mir::BuiltinOp::And,
+            Operator::Or => mir::BuiltinOp::Or,
+            Operator::Nand => mir::BuiltinOp::Nand,
+            Operator::Nor => mir::BuiltinOp::Nor,
+            Operator::Xor => mir::BuiltinOp::Xor,
+            Operator::Xnor => mir::BuiltinOp::Xnor,
+            Operator::Add => mir::BuiltinOp::Add,
+            Operator::Sub => mir::BuiltinOp::Sub,
+            Operator::Mul => mir::BuiltinOp::Mul,
+            Operator::Pow => mir::BuiltinOp::Pow,
+            Operator::Div => mir::BuiltinOp::Div,
+            Operator::Rem => mir::BuiltinOp::Rem,
+            Operator::Shl => mir::BuiltinOp::Shl,
+            Operator::Shr => mir::BuiltinOp::Shr,
+            Operator::Rotl => mir::BuiltinOp::Rotl,
+            Operator::Rotr => mir::BuiltinOp::Rotr,
+            Operator::Lt => mir::BuiltinOp::Lt,
+            Operator::Gt => mir::BuiltinOp::Gt,
+            Operator::Ne => mir::BuiltinOp::Ne,
+            Operator::Le => mir::BuiltinOp::Le,
+            Operator::Eq => mir::BuiltinOp::Eq,
+            Operator::Ge => mir::BuiltinOp::Ge,
             Operator::Convert => todo!("mir Convert operator"),
             Operator::Transmute => todo!("mir Transmute operator"),
 
@@ -526,7 +526,7 @@ impl hir::Binary<hir::FinalPass> {
         let rhs = rhs.finalize(funcs, source, file, env, diagnostics)?;
         let args = Box::from([lhs, rhs]);
 
-        Ok(tree::Expr::Operation(tree::Operation { what, args }))
+        Ok(mir::Expr::Operation(mir::Operation { what, args }))
     }
 }
 
@@ -538,7 +538,7 @@ impl hir::Unary<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         use crate::lex::token::Operator;
         let Self {
             op,
@@ -548,21 +548,21 @@ impl hir::Unary<hir::FinalPass> {
         let operand = operand.finalize(funcs, source, file, env, diagnostics)?;
         let args = Box::from([operand]);
 
-        let what = tree::Callable::Builtin(match op {
-            Operator::Not => tree::BuiltinOp::Not,
-            Operator::Exists => tree::BuiltinOp::Exists,
-            Operator::Incr => tree::BuiltinOp::Incr,
-            Operator::Neg => tree::BuiltinOp::Neg,
-            Operator::Decr => tree::BuiltinOp::Decr,
+        let what = mir::Callable::Builtin(match op {
+            Operator::Not => mir::BuiltinOp::Not,
+            Operator::Exists => mir::BuiltinOp::Exists,
+            Operator::Incr => mir::BuiltinOp::Incr,
+            Operator::Neg => mir::BuiltinOp::Neg,
+            Operator::Decr => mir::BuiltinOp::Decr,
             Operator::Coalesce => todo!("mir Coalesce operator"),
             Operator::Ref => todo!("mir Ref operator"),
             Operator::Dot => todo!("mir Dot operator"),
-            Operator::Szof => tree::BuiltinOp::Szof,
+            Operator::Szof => mir::BuiltinOp::Szof,
 
             _ => todo!("not a unary operator"),
         });
 
-        Ok(tree::Expr::Operation(tree::Operation { what, args }))
+        Ok(mir::Expr::Operation(mir::Operation { what, args }))
     }
 }
 
@@ -574,10 +574,10 @@ impl hir::Subscript<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self { arr, idx } = self;
-        Ok(tree::Expr::Operation(tree::Operation {
-            what: tree::Callable::Builtin(tree::BuiltinOp::Index),
+        Ok(mir::Expr::Operation(mir::Operation {
+            what: mir::Callable::Builtin(mir::BuiltinOp::Index),
             args: Box::from([
                 arr.finalize(funcs, source, file, env, diagnostics)?,
                 idx.finalize(funcs, source, file, env, diagnostics)?,
@@ -594,7 +594,7 @@ impl hir::FnCall<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self { fun, args } = self;
         let what = match fun {
             hir::Expr::Block(_)
@@ -605,7 +605,7 @@ impl hir::FnCall<hir::FinalPass> {
 
             hir::Expr::Directive(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(tree::Callable::Builtin)?,
+                .map(mir::Callable::Builtin)?,
 
             hir::Expr::Variable(hir::LinkedVar { span, id }) => {
                 let id = env.get_fun_id(id);
@@ -614,13 +614,13 @@ impl hir::FnCall<hir::FinalPass> {
                 if let FuncIntent::Expecting(uses) = funcs.entry(id).or_default() {
                     uses.insert(span.within_file(file));
                 }
-                tree::Callable::UserDefined(id)
+                mir::Callable::UserDefined(id)
             }
 
             hir::Expr::Literal(_) => todo!("error: can't call literal"),
             hir::Expr::Sequence(_) => todo!("error: can't call array"),
         };
-        Ok(tree::Expr::Operation(tree::Operation {
+        Ok(mir::Expr::Operation(mir::Operation {
             what,
             args: args
                 .into_iter()
@@ -638,13 +638,13 @@ impl hir::Directive {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::BuiltinOp, CheckDiagnostics> {
+    ) -> Result<mir::BuiltinOp, CheckDiagnostics> {
         let Self { span: _, kind } = self;
         Ok(match kind {
-            hir::DirectiveKind::Inpt => tree::BuiltinOp::Inpt,
-            hir::DirectiveKind::Prnt => tree::BuiltinOp::Prnt,
-            hir::DirectiveKind::Read => tree::BuiltinOp::Read,
-            hir::DirectiveKind::Wrte => tree::BuiltinOp::Wrte,
+            hir::DirectiveKind::Inpt => mir::BuiltinOp::Inpt,
+            hir::DirectiveKind::Prnt => mir::BuiltinOp::Prnt,
+            hir::DirectiveKind::Read => mir::BuiltinOp::Read,
+            hir::DirectiveKind::Wrte => mir::BuiltinOp::Wrte,
         })
     }
 }
@@ -657,8 +657,8 @@ impl hir::LinkedLiteralValue {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
-        Ok(tree::Expr::Literal(match self {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
+        Ok(mir::Expr::Literal(match self {
             Self::None => Value::None,
             Self::Bool(x) => Value::Bool(x),
             Self::Byte(x) => Value::Byte(x),
@@ -679,7 +679,7 @@ impl hir::LinkedLiteral {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         self.val.finalize(funcs, source, file, env, diagnostics)
     }
 }
@@ -692,7 +692,7 @@ impl hir::Sequence<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self { items } = self;
         todo!("mir sequence")
     }
@@ -706,9 +706,9 @@ impl hir::LinkedDecl {
         _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self(id) = self;
-        Ok(tree::Expr::Access(env.get_env_id(id)))
+        Ok(mir::Expr::Access(env.get_env_id(id)))
     }
 }
 
@@ -720,9 +720,9 @@ impl hir::LinkedVar {
         _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Expr, CheckDiagnostics> {
+    ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self { span: _, id } = self;
-        Ok(tree::Expr::Access(env.get_env_id(id)))
+        Ok(mir::Expr::Access(env.get_env_id(id)))
     }
 }
 
@@ -789,23 +789,23 @@ impl hir::IfStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Branch, CheckDiagnostics> {
+    ) -> Result<mir::Branch, CheckDiagnostics> {
         let mut cases = Vec::new();
         let mut iter = IfStmtIntoIter::new(self);
         for (pred, then) in iter.by_ref() {
-            let case = tree::Case {
+            let case = mir::Case {
                 pred: pred.finalize(funcs, source, file, env, diagnostics)?,
                 then: then.finalize(funcs, source, file, env, diagnostics)?,
             };
             cases.push(case);
         }
         if let Some(default) = iter.default_case() {
-            cases.push(tree::Case {
-                pred: tree::Expr::Literal(Value::Bool(true)),
+            cases.push(mir::Case {
+                pred: mir::Expr::Literal(Value::Bool(true)),
                 then: default.finalize(funcs, source, file, env, diagnostics)?,
             });
         }
-        Ok(tree::Branch::Cases(tree::Cases {
+        Ok(mir::Branch::Cases(mir::Cases {
             cases: cases.into_boxed_slice(),
         }))
     }
@@ -819,7 +819,7 @@ impl hir::PickExpr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Branch, CheckDiagnostics> {
+    ) -> Result<mir::Branch, CheckDiagnostics> {
         use hir::LinkedLiteralValue as LitVal;
         let Self { expr, arms } = self;
         let expr = expr.finalize(funcs, source, file, env, diagnostics)?;
@@ -982,7 +982,7 @@ impl hir::PickExpr<hir::FinalPass> {
 
                 LitVal::Bool(_) => todo!("pick bools"),
 
-                LitVal::Byte(_) => tree::JumpLookup::Bytes(tree::JumpClusters::<byte>::new(
+                LitVal::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
                     pats.into_iter()
                         .filter_map(|x| {
                             Some(match x {
@@ -1011,7 +1011,7 @@ impl hir::PickExpr<hir::FinalPass> {
                     },
                 )),
 
-                LitVal::Uint(_) => tree::JumpLookup::Uints(tree::JumpClusters::<uint>::new(
+                LitVal::Uint(_) => mir::JumpLookup::Uints(mir::JumpClusters::<uint>::new(
                     pats.into_iter()
                         .filter_map(|x| {
                             Some(match x {
@@ -1040,7 +1040,7 @@ impl hir::PickExpr<hir::FinalPass> {
                     },
                 )),
 
-                LitVal::Sint(_) => tree::JumpLookup::Sints(tree::JumpClusters::<sint>::new(
+                LitVal::Sint(_) => mir::JumpLookup::Sints(mir::JumpClusters::<sint>::new(
                     pats.into_iter()
                         .filter_map(|x| {
                             Some(match x {
@@ -1078,7 +1078,7 @@ impl hir::PickExpr<hir::FinalPass> {
                     },
                 )),
 
-                LitVal::Char(_) => tree::JumpLookup::Chars(tree::JumpClusters::<u32>::new(
+                LitVal::Char(_) => mir::JumpLookup::Chars(mir::JumpClusters::<u32>::new(
                     pats.into_iter()
                         .filter_map(|x| {
                             Some(match x {
@@ -1151,7 +1151,7 @@ impl hir::PickExpr<hir::FinalPass> {
                     },
                 )),
 
-                LitVal::Text(_) => tree::JumpLookup::Strings(tree::TextJumpTable::new(
+                LitVal::Text(_) => mir::JumpLookup::Strings(mir::TextJumpTable::new(
                     &pats
                         .into_iter()
                         .filter_map(|x| {
@@ -1177,7 +1177,7 @@ impl hir::PickExpr<hir::FinalPass> {
             hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
         };
 
-        Ok(tree::Branch::Table(tree::JumpTable {
+        Ok(mir::Branch::Table(mir::JumpTable {
             expr,
             transformer, // TODO
             thens: thens.into_boxed_slice(),
@@ -1193,11 +1193,11 @@ impl hir::LoopStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Loop, CheckDiagnostics> {
+    ) -> Result<mir::Loop, CheckDiagnostics> {
         let Self { label, body } = self;
         let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
         body.finalize(funcs, source, file, env, diagnostics)
-            .map(|block| tree::Loop { label, block })
+            .map(|block| mir::Loop { label, block })
     }
 }
 
@@ -1209,7 +1209,7 @@ impl hir::CordStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Loop, CheckDiagnostics> {
+    ) -> Result<mir::Loop, CheckDiagnostics> {
         let Self { label, mut body } = self;
         body.decls
             .push_back(hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
@@ -1230,7 +1230,7 @@ impl hir::RepStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Loop, CheckDiagnostics> {
+    ) -> Result<mir::Loop, CheckDiagnostics> {
         let Self {
             label,
             pred,
@@ -1264,7 +1264,7 @@ impl hir::ForStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Loop, CheckDiagnostics> {
+    ) -> Result<mir::Loop, CheckDiagnostics> {
         let Self {
             label,
             var: hir::BindingPattern { var },
@@ -1323,8 +1323,8 @@ impl hir::GiveStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Give, CheckDiagnostics> {
-        Ok(tree::Give {
+    ) -> Result<mir::Give, CheckDiagnostics> {
+        Ok(mir::Give {
             value: self
                 .expr
                 .map(|x| x.finalize(funcs, source, file, env, diagnostics))
@@ -1342,8 +1342,8 @@ impl hir::FailStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Fail, CheckDiagnostics> {
-        Ok(tree::Fail {
+    ) -> Result<mir::Fail, CheckDiagnostics> {
+        Ok(mir::Fail {
             value: self
                 .expr
                 .map(|x| x.finalize(funcs, source, file, env, diagnostics))
@@ -1361,9 +1361,9 @@ impl hir::SkipStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Skip, CheckDiagnostics> {
+    ) -> Result<mir::Skip, CheckDiagnostics> {
         let Self { label } = self;
-        Ok(tree::Skip {
+        Ok(mir::Skip {
             label: label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id)),
         })
     }
@@ -1377,9 +1377,9 @@ impl hir::DoneStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Done, CheckDiagnostics> {
+    ) -> Result<mir::Done, CheckDiagnostics> {
         let Self { label, expr } = self;
-        Ok(tree::Done {
+        Ok(mir::Done {
             label: label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id)),
             value: expr
                 .map(|x| x.finalize(funcs, source, file, env, diagnostics))
@@ -1397,9 +1397,9 @@ impl hir::BlockStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<tree::Block, CheckDiagnostics> {
+    ) -> Result<mir::Block, CheckDiagnostics> {
         finalize_decls(self.decls, funcs, source, file, env, diagnostics).map(|x: Vec<_>| {
-            tree::Block {
+            mir::Block {
                 stmts: x.into_boxed_slice(),
             }
         })

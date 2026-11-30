@@ -128,7 +128,7 @@
 
 use crate::{
     analyzer::{
-        mir,
+        finalize,
         scope::{
             fmt::DisplayHir,
             hir::{self, TreeWalk as _},
@@ -151,7 +151,7 @@ use crate::{
     },
     util::OrAllErrsExt as _,
 };
-use exec::{env::Environment, tree::Program};
+use exec::{env::Environment, mir::Program};
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
@@ -979,7 +979,7 @@ fn compile(
     // link errors
     diagnostics.ok_or_err()?;
 
-    let prgm = mir::finalize(units, source, scope_env, diagnostics).inspect_err(|_| {
+    let prgm = finalize::finalize(units, source, scope_env, diagnostics).inspect_err(|_| {
         debug_assert!(
             diagnostics.contains_err(),
             "should have an error if output fails"

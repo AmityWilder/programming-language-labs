@@ -1,4 +1,4 @@
-use crate::exec::{FunId, tree::Func};
+use crate::exec::{FunId, mir::Func};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Default)]
