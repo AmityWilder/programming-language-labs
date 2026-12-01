@@ -173,7 +173,12 @@ macro_rules! pop_parse_call {
         {
             let fn_name: &'static str = $fn_name;
             if cfg!(false) {
-                println!("  finished with {fn_name}, found: {:?}", $val);
+                print!("  finished with {fn_name}");
+                if cfg!(false) {
+                    println!(", found: {:?}", $val);
+                } else {
+                    println!();
+                }
             }
             let popped = $parser.call_stack.pop();
             debug_assert_eq!(
@@ -896,14 +901,17 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `pick_arm -> pick_pattern "=>" block_statement`
     pub fn pick_arm(&mut self) -> Result<ast::PickArm> {
         push_parse_call!(self, "pick_arm");
-        Ok(ast::PickArm {
-            pattern: self.pick_pattern()?,
-            arrow: self.try_pull_eq(Punctuation::FatArrow)?,
-            then: self
-                .block_statement()
-                .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockStmt))?,
-        })
-        .inspect_always(|x| pop_parse_call!(self, "pick_arm", x))
+        self.pick_pattern()
+            .and_then(|pattern| {
+                Ok(ast::PickArm {
+                    pattern,
+                    arrow: self.try_pull_eq(Punctuation::FatArrow)?,
+                    then: self
+                        .block_statement()
+                        .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockStmt))?,
+                })
+            })
+            .inspect_always(|x| pop_parse_call!(self, "pick_arm", x))
     }
 
     /// `pick_pattern -> literal | ( "or" )? bind_pattern`

@@ -74,7 +74,7 @@ fun tokenize(code: text) {
             // invalid always takes only one character
         }
         let kind_name;
-        // TODO: replace this with a `pick` statement
+        // TODO: replace this with a `pick` statement once comparison with constants is supported
         if kind == mango::INVALID { kind_name = "\x1b[91mInvalid\x1b[0m";       } or // red
         if kind == mango::WSPACE  { kind_name = "\x1b[90mWhitespace\x1b[0m";    } or // gray
         if kind == mango::COMMENT { kind_name = "\x1b[90mComment\x1b[0m";       } or // gray

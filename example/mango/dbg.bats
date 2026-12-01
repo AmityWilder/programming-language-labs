@@ -16,16 +16,14 @@ fun escape_text(s: text, color: byte | none, escape_color: byte | none) -> text 
             if !!escape_color {
                 res += "\x1b[" + escape_color + 'm';
             }
-            // TODO: replace this with a `pick` statement once they can handle `char`s
-            if ch == '\n' {
-                res += "\\n";
-            } or if ch == '\t' {
-                res += "\\t";
-            } or if ch == '\r' {
-                res += "\\r";
-            } or if ch == '"' {
-                res += "\\\"";
-            }
+            // TODO: semicolons yeilding an output is confusing
+            res += pick ch {
+                '\n' => { "\\n"; }
+                '\t' => { "\\t"; }
+                '\r' => { "\\r"; }
+                '\"' => { "\\\""; }
+                '\\' => { "\\\\"; }
+            };
             if !!escape_color {
                 let x: byte;
                 if !!color { x = color; } or { x = 0b; }
