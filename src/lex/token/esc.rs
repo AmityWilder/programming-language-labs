@@ -17,6 +17,10 @@ impl<'src> Escapes<'src> {
             source: original,
         }
     }
+
+    pub const fn ansi(self) -> AnsiEscapes<'src> {
+        AnsiEscapes::new(self)
+    }
 }
 
 impl<'src> Iterator for Escapes<'src> {
@@ -43,6 +47,54 @@ impl<'src> Iterator for Escapes<'src> {
                     .expect("next_esc should start at the position of an escape character");
             }
             item
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct AnsiError;
+
+impl std::fmt::Display for AnsiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unterminated ANSI sequence")
+    }
+}
+
+impl std::error::Error for AnsiError {}
+
+/// Iterates over all escapes, but also **includes** ANSI escape data
+#[derive(Debug, Clone)]
+pub struct AnsiEscapes<'src> {
+    escapes: Escapes<'src>,
+}
+
+impl<'src> AnsiEscapes<'src> {
+    const fn new(escapes: Escapes<'src>) -> Self {
+        Self { escapes }
+    }
+}
+
+impl<'src> Iterator for AnsiEscapes<'src> {
+    type Item = Result<(Range<usize>, char, Option<Result<usize, AnsiError>>), &'src str>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        const ANSI_ESCAPE: char = '\x1b';
+        const END: char = 'm';
+        self.escapes.next().map(|res| {
+            res.map(|(range, ch)| {
+                let ansi_data =
+                    (ch == ANSI_ESCAPE && self.escapes.source.starts_with('[')).then(|| {
+                        self.escapes
+                            .source
+                            .find(END)
+                            .map(
+                                #[expect(clippy::arithmetic_side_effects, reason = "`pos` is the index of an `END` in memory, so adding `END`'s len is at most `source.len()`")]
+                                |pos| pos + END.len_utf8(),
+                            )
+                            .ok_or(AnsiError)
+                    });
+                (range, ch, ansi_data)
+            })
         })
     }
 }

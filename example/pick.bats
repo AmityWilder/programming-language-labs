@@ -3,12 +3,9 @@ def \assert_eq($a $b $msg) {{
     let a = $a;
     let b = $b;
     if a != b {
-        prnt( "\x1b[91massertion `left == right` failed: " + $msg
+        fail "assertion `left == right` failed: " + $msg
             + "\n  left: " + a
-            + "\n right: " + b + "\x1b[0m\n");
-    } or {
-        // debug
-        prnt("\x1b[92m", a, " == ", b, "; \"", $msg, "\" passed\x1b[0m\n");
+            + "\n right: " + b;
     }
 }}
 
@@ -25,7 +22,6 @@ fun text_pick(x: text) -> sint {
         "heya"  => { give 1s; }
         "hey"   => { give 2s; }
         "hello" => { give 3s; }
-        "hello there" => { give 3s; }
         "hi"    => { give 4s; }
         "hi"    => { fail "duplicate arms should be visited in the order they are declared"; }
         or _    => { give 5s; }

@@ -23,6 +23,8 @@ pub enum Syntax {
     TextLiteral,
     /// The escape sequence of either a character or string literal
     EscapeSeq,
+    /// An ANSI escape sequence in a string literal
+    AnsiEscape,
     /// A language-defined constant like `true`/`fals`
     LanguageDefined,
     /// A language-defined variable like `me`
@@ -81,6 +83,8 @@ pub struct SyntaxStyle<T, A> {
     pub text_literal: T,
     /// Style for [`Syntax::EscapeSeq`]
     pub escape_seq: T,
+    /// Style for [`Syntax::AnsiEscape`]
+    pub ansi_escape: T,
     /// Style for [`Syntax::LanguageDefined`]
     pub language_defined: T,
     /// Style for [`Syntax::LanguageVariable`]
@@ -137,6 +141,7 @@ where
             Syntax::CharLiteral => &self.char_literal,
             Syntax::TextLiteral => &self.text_literal,
             Syntax::EscapeSeq => &self.escape_seq,
+            Syntax::AnsiEscape => &self.ansi_escape,
             Syntax::LanguageDefined => &self.language_defined,
             Syntax::LanguageVariable => &self.language_variable,
             Syntax::Label => &self.label,
@@ -180,6 +185,7 @@ impl<const N: usize> SyntaxStyle<Style, [Style; N]> {
             char_literal: Style::new(),
             text_literal: Style::new(),
             escape_seq: Style::new(),
+            ansi_escape: Style::new(),
             language_defined: Style::new(),
             language_variable: Style::new(),
             label: Style::new(),
@@ -214,6 +220,7 @@ impl SyntaxStyle<Style, &[Style]> {
             char_literal: Style::new(),
             text_literal: Style::new(),
             escape_seq: Style::new(),
+            ansi_escape: Style::new(),
             language_defined: Style::new(),
             language_variable: Style::new(),
             label: Style::new(),

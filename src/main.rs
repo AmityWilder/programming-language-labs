@@ -198,6 +198,9 @@ pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::n
     escape_seq: {
         foreground: Rgb(0xd7, 0xba, 0x7d)
     },
+    ansi_escape: {
+        foreground: Rgb(0xc5, 0x86, 0xc0)
+    },
     language_defined: {
         foreground: Rgb(0x56, 0x9c, 0xd6)
     },

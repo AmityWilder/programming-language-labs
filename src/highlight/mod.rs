@@ -25,15 +25,6 @@ pub mod syntax;
 #[cfg(test)]
 pub mod tests;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub enum SubTokenable {
-    #[default]
-    Normal,
-    EscapedChar,
-    EscapedText,
-    CodeComment,
-}
-
 /// Remaps input ranges to be offset by the length of a delimiter ([`CHAR_DELIM`]/[`TEXT_DELIM`])
 const fn remap_subtoken_range(Range { start, end }: Range<usize>) -> Range<usize> {
     const ASCII_DELIM_LEN: usize = 1;
@@ -153,42 +144,30 @@ where
     }
 }
 
-const fn escaped_ranges_closure(range: Range<usize>) -> (Range<usize>, Syntax) {
-    (remap_subtoken_range(range), Syntax::EscapeSeq)
-}
-
-/// Offsets [`Range`]s by the length of a char/string delimiter and tuples them with [`Syntax::EscapeSeq`]
-pub type EscapedRanges<I> = std::iter::Map<I, fn(Range<usize>) -> (Range<usize>, Syntax)>;
-
-#[expect(clippy::needless_pass_by_value, reason = "need to fit closure shape")]
-fn escape_ranges_closure<E>(item: Result<(Range<usize>, char), E>) -> Option<Range<usize>> {
-    match item {
-        Ok((r, _)) => Some(r),
-        Err(_) => None,
-    }
-}
-
-type EscapeRangesClosure<E> = fn(Result<(Range<usize>, char), E>) -> Option<Range<usize>>;
-
-/// Not related to [`EscapedRanges`], actually. Just adapts an [`Escapes`] iterator into its non-error ranges.
-pub type EscapeRanges<'src> = std::iter::FilterMap<Escapes<'src>, EscapeRangesClosure<&'src str>>;
-
 /// Returns a syntax iterator over subtokens of a text literal
-fn escaped_text_literal<'src>(
-    lex: &'src str,
+fn escaped_text_literal(
+    lex: &str,
     syn: Syntax,
-) -> SubTokenSyntax<'src, EscapedRanges<EscapeRanges<'src>>> {
-    let closure: EscapeRangesClosure<&'src str> = escape_ranges_closure;
-    SubTokenSyntax::new(
-        lex,
-        syn,
-        Escapes::new(
-            lex.strip_circumfix(TEXT_DELIM, TEXT_DELIM)
-                .expect("lexeme should include delimiters"),
-        )
-        .filter_map(closure)
-        .map(escaped_ranges_closure),
-    )
+) -> SubTokenSyntax<'_, impl Iterator<Item = (Range<usize>, Syntax)>> {
+    let stripped = lex
+        .strip_circumfix(TEXT_DELIM, TEXT_DELIM)
+        .expect("lexeme should include delimiters");
+    let iter = Escapes::new(stripped).ansi().flat_map(|res| {
+        res.ok()
+            .map(|(r, _, data)| {
+                let r = remap_subtoken_range(r);
+                let ansi = data.and_then(|res| {
+                    res.ok(/* TODO: do something with this? */).map(|len| {
+                        let start = r.end;
+                        let end = start + len;
+                        (Range { start, end }, Syntax::AnsiEscape)
+                    })
+                });
+                std::iter::once((r, Syntax::EscapeSeq)).chain(ansi)
+            })
+            .into_flat_iter()
+    });
+    SubTokenSyntax::new(lex, syn, iter)
 }
 
 #[derive(Debug, Clone)]
@@ -251,7 +230,8 @@ mod comment_code_segments_tests {
         const SOURCE: &str = "// apple";
         let iter = CommentCodeSegments::new(SOURCE);
         let list = iter.collect::<Vec<_>>();
-        assert_eq!(list, [] as [&str; 0]);
+        let expected: [&str; 0] = [];
+        assert_eq!(list, expected);
     }
 
     #[test]
@@ -307,7 +287,8 @@ mod comment_code_segments_tests {
         const SOURCE: &str = "/* apple*/";
         let iter = CommentCodeSegments::new(SOURCE);
         let list = iter.collect::<Vec<_>>();
-        assert_eq!(list, [] as [&str; 0]);
+        let expected: [&str; 0] = [];
+        assert_eq!(list, expected);
     }
 
     #[test]
@@ -463,7 +444,7 @@ pub struct CommentCodeLex<'src> {
 }
 
 impl<'src> CommentCodeLex<'src> {
-    fn new(comment: &'src str, code: &'src str) -> Self {
+    const fn new(comment: &'src str, code: &'src str) -> Self {
         Self {
             comment,
             code,
@@ -472,7 +453,7 @@ impl<'src> CommentCodeLex<'src> {
     }
 }
 
-impl<'src> Iterator for CommentCodeLex<'src> {
+impl Iterator for CommentCodeLex<'_> {
     type Item = (Range<usize>, Syntax);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -516,21 +497,26 @@ impl<'src> Iterator for CommentCode<'src> {
 
 /// An iterator over the subtokens of any valid token, since each has its own method of iterating
 #[derive(Debug, Clone)]
-pub enum HighlightToken<'src> {
+pub enum HighlightToken<'src, I, J, K> {
     /// Character literal containing escapes - the open delimiter, the escape sequence, then the close delimiter
-    CharLiteral(std::array::IntoIter<(&'src str, Syntax), 3>),
+    CharLiteral(I),
 
     /// String literal containing escapes - interleaves the escape sequences between un-escaped chunks
-    TextLiteral(SubTokenSyntax<'src, EscapedRanges<EscapeRanges<'src>>>),
+    TextLiteral(J),
 
     /// String literal containing escapes - interleaves the escape sequences between un-escaped chunks
-    Comment(SubTokenSyntax<'src, std::iter::Flatten<CommentCode<'src>>>),
+    Comment(K),
 
     /// Any token that doesn't have subtokens
     Simple(std::iter::Once<(&'src str, Syntax)>),
 }
 
-impl<'src> Iterator for HighlightToken<'src> {
+impl<'src, I, J, K> Iterator for HighlightToken<'src, I, J, K>
+where
+    I: Iterator<Item = (&'src str, Syntax)>,
+    J: Iterator<Item = (&'src str, Syntax)>,
+    K: Iterator<Item = (&'src str, Syntax)>,
+{
     type Item = (&'src str, Syntax);
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -570,7 +556,7 @@ impl<'src> Iterator for HighlightToken<'src> {
     }
 }
 
-fn highlight_iter_closure<'src, T>(item: T) -> HighlightToken<'src>
+fn highlight_iter_closure<'src, T>(item: T) -> impl Iterator<Item = (&'src str, Syntax)>
 where
     T: TokenHighlight<'src>,
 {
@@ -598,10 +584,6 @@ where
     }
 }
 
-/// An iterator over tokens, outputting their lexeme and [Syntax]
-pub type HighlightIter<'src, I> =
-    std::iter::FlatMap<I, HighlightToken<'src>, fn(<I as Iterator>::Item) -> HighlightToken<'src>>;
-
 pub trait TokenHighlight<'src> {
     fn get_syntax(&self) -> (&'src str, Syntax);
 }
@@ -627,15 +609,6 @@ impl<'src> TokenHighlight<'src> for (&'src str, TokenKind) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct GenericError<'a>(pub &'a str);
-
-impl<'src> TokenHighlight<'src> for GenericError<'src> {
-    fn get_syntax(&self) -> (&'src str, Syntax) {
-        (self.0, Syntax::Invalid)
-    }
-}
-
 impl<'src, T, E> TokenHighlight<'src> for Result<T, E>
 where
     T: TokenHighlight<'src>,
@@ -650,12 +623,11 @@ where
 }
 
 /// An iterator over each lexeme and [`Syntax`] in the list
-pub fn highlight<'src, I>(tokens: I) -> HighlightIter<'src, I::IntoIter>
+pub fn highlight<'src, I>(tokens: I) -> impl Iterator<Item = (&'src str, Syntax)>
 where
     I: IntoIterator<Item: TokenHighlight<'src>>,
 {
-    let closure: fn(I::Item) -> HighlightToken<'src> = highlight_iter_closure;
-    tokens.into_iter().flat_map(closure)
+    tokens.into_iter().flat_map(highlight_iter_closure)
 }
 
 pub fn write_highlight<'src, I, T, A>(
