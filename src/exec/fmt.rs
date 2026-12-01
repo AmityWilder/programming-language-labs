@@ -584,7 +584,7 @@ impl MirDisplay for mir::Loop {
 
 impl MirDisplay for LblId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", SYNTAX_STYLE_ANSI.read().label.style_dbg(self))
+        write!(f, "{}", SYNTAX_STYLE_ANSI.read().label.style_dbg(self))
     }
 }
 
@@ -679,6 +679,7 @@ impl MirDisplay for mir::JumpTable {
         let Self {
             expr,
             transformer,
+            default_var,
             thens,
         } = self;
         write!(
@@ -707,13 +708,22 @@ impl MirDisplay for mir::JumpTable {
         }
         f.write_str(" ")?;
         let mut f = MirBlock::new(f);
+        let last_idx = thens.len().saturating_sub(1);
         for (i, x) in thens.iter().enumerate() {
             f.entry_with(|f| {
-                write!(
-                    f,
-                    "{} => ",
-                    SYNTAX_STYLE_ANSI.read().number_literal.style(i)
-                )?;
+                if let Some(default_var) = default_var
+                    && i == last_idx
+                {
+                    write!(
+                        f,
+                        "{} ",
+                        SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Or)
+                    )?;
+                    default_var.fmt(f)?;
+                } else {
+                    write!(f, "{}", SYNTAX_STYLE_ANSI.read().number_literal.style(i))?;
+                }
+                write!(f, " {} ", Punctuation::FatArrow)?;
                 x.fmt(f)
             });
         }

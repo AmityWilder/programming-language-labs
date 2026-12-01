@@ -1032,7 +1032,7 @@ impl hir::PickExpr<hir::FinalPass> {
             }
             is_eq
         });
-        let (pats, thens) = arms.into_iter().collect::<(Vec<_>, Vec<_>)>();
+        let (mut pats, thens) = arms.into_iter().collect::<(Vec<_>, Vec<_>)>();
 
         // CURRENT IMPLEMENTATION: all arms must be literals of the same type.
         // patterns are sorted and unique.
@@ -1075,6 +1075,20 @@ impl hir::PickExpr<hir::FinalPass> {
 
         #[cfg(all(debug_assertions, false))]
         println!("patterns: {pats:#?}");
+        let default_param = pats
+            .pop_if(|x| matches!(x, hir::PickPattern::Default(_)))
+            .map(|x| match x {
+                hir::PickPattern::Default(x) => x,
+                _ => unreachable!("guarded by pop_if condition"),
+            });
+        debug_assert_eq!(
+            pats.iter().find_map(|x| match x {
+                hir::PickPattern::Default(x) => Some(x),
+                _ => None,
+            }),
+            None,
+            "should have at most 1 default case"
+        );
         let transformer = match pats.first().expect("should be caught by parser") {
             hir::PickPattern::Literal(x) => match &x.val {
                 LitVal::None => todo!("jump with `none`"),
@@ -1083,18 +1097,18 @@ impl hir::PickExpr<hir::FinalPass> {
 
                 LitVal::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
                     pats.into_iter()
-                        .filter_map(|x| {
-                            Some(match x {
-                                hir::PickPattern::Literal(x) => {
-                                    if let LitVal::Byte(x) = x.val {
-                                        x
-                                    } else {
-                                        todo!("multi-type jump table")
-                                    }
+                        .map(|x| match x {
+                            hir::PickPattern::Literal(x) => {
+                                if let LitVal::Byte(x) = x.val {
+                                    x
+                                } else {
+                                    todo!("multi-type jump table")
                                 }
-                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
-                                hir::PickPattern::Default(_) => return None, // TODO
-                            })
+                            }
+                            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                            hir::PickPattern::Default(_) => {
+                                unreachable!("only default case should have been popped")
+                            }
                         })
                         .collect::<Vec<byte>>()
                         .as_slice(),
@@ -1112,18 +1126,18 @@ impl hir::PickExpr<hir::FinalPass> {
 
                 LitVal::Uint(_) => mir::JumpLookup::Uints(mir::JumpClusters::<uint>::new(
                     pats.into_iter()
-                        .filter_map(|x| {
-                            Some(match x {
-                                hir::PickPattern::Literal(x) => {
-                                    if let LitVal::Uint(x) = x.val {
-                                        x
-                                    } else {
-                                        todo!("multi-type jump table")
-                                    }
+                        .map(|x| match x {
+                            hir::PickPattern::Literal(x) => {
+                                if let LitVal::Uint(x) = x.val {
+                                    x
+                                } else {
+                                    todo!("multi-type jump table")
                                 }
-                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
-                                hir::PickPattern::Default(_) => return None, // TODO
-                            })
+                            }
+                            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                            hir::PickPattern::Default(_) => {
+                                unreachable!("only default case should have been popped")
+                            }
                         })
                         .collect::<Vec<uint>>()
                         .as_slice(),
@@ -1141,18 +1155,18 @@ impl hir::PickExpr<hir::FinalPass> {
 
                 LitVal::Sint(_) => mir::JumpLookup::Sints(mir::JumpClusters::<sint>::new(
                     pats.into_iter()
-                        .filter_map(|x| {
-                            Some(match x {
-                                hir::PickPattern::Literal(x) => {
-                                    if let LitVal::Sint(x) = x.val {
-                                        x
-                                    } else {
-                                        todo!("multi-type jump table")
-                                    }
+                        .map(|x| match x {
+                            hir::PickPattern::Literal(x) => {
+                                if let LitVal::Sint(x) = x.val {
+                                    x
+                                } else {
+                                    todo!("multi-type jump table")
                                 }
-                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
-                                hir::PickPattern::Default(_) => return None, // TODO
-                            })
+                            }
+                            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                            hir::PickPattern::Default(_) => {
+                                unreachable!("only default case should have been popped")
+                            }
                         })
                         .collect::<Vec<sint>>()
                         .as_slice(),
@@ -1179,18 +1193,18 @@ impl hir::PickExpr<hir::FinalPass> {
 
                 LitVal::Char(_) => mir::JumpLookup::Chars(mir::JumpClusters::<u32>::new(
                     pats.into_iter()
-                        .filter_map(|x| {
-                            Some(match x {
-                                hir::PickPattern::Literal(x) => {
-                                    if let LitVal::Char(x) = x.val {
-                                        x.to_u32()
-                                    } else {
-                                        todo!("multi-type jump table")
-                                    }
+                        .map(|x| match x {
+                            hir::PickPattern::Literal(x) => {
+                                if let LitVal::Char(x) = x.val {
+                                    x.to_u32()
+                                } else {
+                                    todo!("multi-type jump table")
                                 }
-                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
-                                hir::PickPattern::Default(_) => return None, // TODO
-                            })
+                            }
+                            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                            hir::PickPattern::Default(_) => {
+                                unreachable!("only default case should have been popped")
+                            }
                         })
                         .collect::<Vec<u32>>()
                         .as_slice(),
@@ -1253,18 +1267,18 @@ impl hir::PickExpr<hir::FinalPass> {
                 LitVal::Text(_) => mir::JumpLookup::Strings(mir::TextJumpTable::new(
                     &pats
                         .into_iter()
-                        .filter_map(|x| {
-                            Some(match x {
-                                hir::PickPattern::Literal(x) => {
-                                    if let LitVal::Text(x) = x.val {
-                                        x
-                                    } else {
-                                        todo!("multi-type jump table")
-                                    }
+                        .map(|x| match x {
+                            hir::PickPattern::Literal(x) => {
+                                if let LitVal::Text(x) = x.val {
+                                    x
+                                } else {
+                                    todo!("multi-type jump table")
                                 }
-                                hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
-                                hir::PickPattern::Default(_) => return None, // TODO??
-                            })
+                            }
+                            hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
+                            hir::PickPattern::Default(_) => {
+                                unreachable!("only default case should have been popped")
+                            }
                         })
                         .collect::<BTreeSet<_>>(),
                 )),
@@ -1272,13 +1286,16 @@ impl hir::PickExpr<hir::FinalPass> {
                 LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
             },
 
-            hir::PickPattern::Default(_) => todo!("pick has only a default case"),
+            hir::PickPattern::Default(_) => {
+                unreachable!("only default case should have been popped")
+            }
             hir::PickPattern::Constant(_) => todo!("non-literal jump table"),
         };
 
         Ok(mir::Branch::Table(mir::JumpTable {
             expr,
-            transformer, // TODO
+            transformer,
+            default_var: default_param.map(|x| env.get_env_id(x.0)),
             thens: thens.into_boxed_slice(),
         }))
     }

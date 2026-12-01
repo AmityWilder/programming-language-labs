@@ -1,17 +1,18 @@
-fun is_prime_number(x: uint) -> bool {
+// Returns `none` if prime, or the lowest factor if composite
+fun is_prime_number(x: uint) -> uint | none {
     give pick x {
-        0u => { fals }
+        0u => { 0u }
         1u => { fail "is 1 prime?"; }
-        2u => { true }
-        or _ => {
-            if (x & 1u) == 0u { give fals; }
+        2u => { none }
+        or n => {
+            if (n & 1u) == 0u { give 2u; }
             let i = 3u;
-            rep i**2u <= x {
-                let n = i;
+            rep i**2u <= n {
+                let k = i;
                 i += 2u; // every even number is prime, so skip to the next odd number
-                if x % i == 0u { give fals; }
+                if n % k == 0u { give k; }
             }
-            true
+            none
         }
     };
 }
@@ -25,7 +26,14 @@ fun is_prime_number(x: uint) -> bool {
         let y = x -:> uint | none;
         // TODO: what if it's 0?
         if !!y {
-            prnt(y, " is ", if is_prime_number(y) { "" } or { "not " }, "prime\n");
+            let factor = is_prime_number(y);
+            prnt(y, " is ", "prime\n");
+            if !!factor {
+                prnt("composite; it is divisible by ", factor);
+            } or {
+                prnt("prime");
+            }
+            prnt('\n');
         } or {
             prnt("failed to convert \"", x, "\" to unsigned integer\n");
             skip .inner;

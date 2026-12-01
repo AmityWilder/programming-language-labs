@@ -459,6 +459,8 @@ pub struct Case {
 pub struct JumpTable {
     pub expr: Expr,
     pub transformer: JumpLookup,
+    /// If this is [`Some`], the last `then` is assumed to be the default case
+    pub default_var: Option<EnvId>,
     pub thens: Box<[Block]>,
 }
 
@@ -469,15 +471,22 @@ impl JumpTable {
         let Self {
             expr,
             transformer,
+            default_var,
             thens,
         } = self;
         // TODO: assign the default case variable
         let val = expr.eval(funs, env)?;
-        let idx = transformer.find(env.get_read(val).expect("invalid ID"));
+        let val = env.get_read(val).expect("invalid ID");
+        let idx = transformer.find(&val);
         assert!(
             idx < thens.len(),
             "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
         );
+        if let Some(var) = default_var
+            && thens.len().checked_sub(1) == Some(idx)
+        {
+            env.insert(*var, val);
+        }
         #[expect(clippy::indexing_slicing, reason = "asserted")]
         thens[idx].eval(funs, env)
     }
@@ -869,36 +878,59 @@ pub enum JumpLookup {
 }
 
 impl JumpLookup {
-    fn find(&self, val: Value) -> usize {
+    fn find(&self, val: &Value) -> usize {
         match self {
-            Self::Bools => val.bool().expect(STATIC_GUARANTEE).into(),
+            Self::Bools => match val {
+                Value::Bool(x) => *x,
+                _ => panic!("{STATIC_GUARANTEE}"),
+            }
+            .into(),
 
             Self::Bytes(map) => {
-                let val = val.byte().expect(STATIC_GUARANTEE);
-                map.find(&val).map_or(map.default_offset, |x| {
+                let val = match val {
+                    Value::Byte(x) => x,
+                    _ => panic!("{STATIC_GUARANTEE}"),
+                };
+                map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::from(val - x.values.start)
                 })
             }
             Self::Uints(map) => {
-                let val = val.uint().expect(STATIC_GUARANTEE);
-                map.find(&val).map_or(map.default_offset, |x| {
+                let val = match val {
+                    Value::Uint(x) => x,
+                    _ => panic!("{STATIC_GUARANTEE}"),
+                };
+                map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::from(val - x.values.start)
                 })
             }
             Self::Sints(map) => {
-                let val = val.sint().expect(STATIC_GUARANTEE);
-                map.find(&val).map_or(map.default_offset, |x| {
+                let val = match val {
+                    Value::Sint(x) => x,
+                    _ => panic!("{STATIC_GUARANTEE}"),
+                };
+                map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::try_from(val - x.values.start).expect(STATIC_GUARANTEE)
                 })
             }
             Self::Chars(map) => {
-                let val = val.char().expect(STATIC_GUARANTEE).to_u32();
+                let val = match val {
+                    Value::Char(x) => x,
+                    _ => panic!("{STATIC_GUARANTEE}"),
+                }
+                .to_u32();
                 map.find(&val).map_or(map.default_offset, |x| {
                     x.offset + usize::try_from(val - x.values.start).expect(STATIC_GUARANTEE)
                 })
             }
 
-            Self::Strings(map) => map.find(val.text().expect(STATIC_GUARANTEE).as_bytes()),
+            Self::Strings(map) => map.find(
+                match val {
+                    Value::Text(x) => x,
+                    _ => panic!("{STATIC_GUARANTEE}"),
+                }
+                .as_bytes(),
+            ),
         }
     }
 }
