@@ -216,7 +216,7 @@ struct CodeRefsGroup<'src, 'outer, T> {
     q: &'outer mut CodeRefsQueue<T>,
     prev_span: Option<Span>,
     curr_file: &'src SourceCode,
-    lines: std::iter::Enumerate<LineContentSpans<'src>>,
+    lines: std::iter::Enumerate<std::iter::Chain<LineContentSpans<'src>, std::iter::Once<RelSpan>>>,
 }
 
 impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
@@ -226,7 +226,16 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
             Some(Self {
                 q: &mut outer.q,
                 prev_span: None,
-                lines: curr_file.line_content_spans().enumerate(),
+                lines: curr_file
+                    .line_content_spans()
+                    .chain(std::iter::once(RelSpan({
+                        let len = usize_to_uspan(curr_file.content().len());
+                        Range {
+                            start: len,
+                            end: len,
+                        }
+                    })))
+                    .enumerate(),
                 curr_file,
             })
         } else {
@@ -280,9 +289,9 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
             if self.prev_span.is_none() || skipped_lines.next().is_some() {
                 if skipped_lines.next().is_some() {
                     // multiple: skip lines with "..."
-                    for _ in self.curr_file[sep].matches('\n') {
-                        _ = self.lines.next();
-                    }
+                    self.lines
+                        .advance_by(self.curr_file[sep].matches('\n').count())
+                        .expect("should have at least as many lines as newline characters");
                     if self.prev_span.is_some() {
                         writeln!(f, "\n{}...", LINE_PRELUDE_STYLE.begin())?;
                     }
@@ -299,10 +308,14 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                         (last_linebreak + '\n'.len_utf8()),
                     );
                 }
-                let (i, line_span) = self
-                    .lines
-                    .next()
-                    .unwrap_or_else(|| todo!("error at end of document"));
+                let (i, line_span) = self.lines.next().unwrap_or_else(|| {
+                    todo!(
+                        "error exceeds document linecount\
+                        \n document: 0..{}\
+                        \n error: {sep:?}",
+                        self.curr_file.len()
+                    )
+                });
                 write!(
                     f,
                     "\n{}{:>max_linenum_width$} |{}  ",

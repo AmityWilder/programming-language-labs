@@ -585,8 +585,13 @@ impl MirDisplay for LblId {
 
 impl MirDisplay for mir::Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { stmts } = self;
-        MirBlock::new(f).entries(stmts).finish()
+        let Self { stmts, out } = self;
+        let mut f = MirBlock::new(f);
+        f.entries(stmts);
+        if let Some(out) = out.as_deref() {
+            f.entry(out);
+        }
+        f.finish()
     }
 }
 
@@ -609,10 +614,13 @@ impl MirDisplay for mir::Dfer {
         }
         f.write_char(' ')?;
         on_pop.fmt(f)?;
-        let mir::Block { stmts } = do_first;
+        let mir::Block { stmts, out } = do_first;
         for stmt in stmts {
             f.write_char('\n')?;
             stmt.fmt(f)?;
+        }
+        if let Some(out) = out.as_deref() {
+            out.fmt(f)?;
         }
         Ok(())
     }

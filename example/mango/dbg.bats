@@ -18,11 +18,11 @@ fun escape_text(s: text, color: byte | none, escape_color: byte | none) -> text 
             }
             // TODO: semicolons yeilding an output is confusing
             res += pick ch {
-                '\n' => { "\\n"; }
-                '\t' => { "\\t"; }
-                '\r' => { "\\r"; }
-                '\"' => { "\\\""; }
-                '\\' => { "\\\\"; }
+                '\n' => { "\\n" }
+                '\t' => { "\\t" }
+                '\r' => { "\\r" }
+                '\"' => { "\\\"" }
+                '\\' => { "\\\\" }
             };
             if !!escape_color {
                 let x: byte;

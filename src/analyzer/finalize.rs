@@ -134,6 +134,7 @@ where
                             diagnostics,
                         )?
                         .into_boxed_slice(),
+                        out: None,
                     },
                 }));
                 break;
@@ -1416,10 +1417,14 @@ impl hir::BlockStmt<hir::FinalPass> {
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<mir::Block, CheckDiagnostics> {
-        finalize_decls(self.decls, funcs, source, file, env, diagnostics).map(|x: Vec<_>| {
-            mir::Block {
-                stmts: x.into_boxed_slice(),
-            }
+        let Self { decls, out } = self;
+        Ok(mir::Block {
+            stmts: finalize_decls::<_, Vec<_>>(decls, funcs, source, file, env, diagnostics)?
+                .into_boxed_slice(),
+            out: out
+                .map(|x| x.finalize(funcs, source, file, env, diagnostics))
+                .transpose()?
+                .map(Box::new),
         })
     }
 }

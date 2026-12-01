@@ -35,6 +35,7 @@
     nonpoison_rwlock,
     iter_map_windows,
     char_to_u32,
+    iter_advance_by,
 )]
 #![forbid(
     clippy::missing_safety_doc,

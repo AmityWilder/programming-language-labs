@@ -1,10 +1,9 @@
 mod apples;
 
-//fun is_valid(color: text) -> bool {
-//    give color == "red" | color == "yellow" | color == "green";
-//}
+fun is_valid(color: text) -> bool {
+    give color == "red" | color == "yellow" | color == "green";
+}
 
-prnt(fruit::apples::NUMBER + "\n");
 prnt("name a fruit\n");
 cord {
     let fruit = inpt;
@@ -13,8 +12,7 @@ cord {
         let color;
         cord {
             color = inpt;
-            // TODO: replace with !is_valid(color)
-            if color == "red" !| color == "yellow" !| color == "green" {
+            if !is_valid(color) {
                 prnt("I don't know any " + color + " apples\n");
                 skip;
             }

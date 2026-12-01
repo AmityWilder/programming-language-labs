@@ -16,7 +16,7 @@ prnt(foo(), '\n'); // expect "none"
 
 let y = {
   dfer(x) { prnt(x, '\n'); } // intercepts output, so this prints 7 and assigns `y` with `none`
-  7; // TODO: this is a really unclear syntax for block expressions
+  7
 };
 prnt(y, '\n'); // expect "none"
 

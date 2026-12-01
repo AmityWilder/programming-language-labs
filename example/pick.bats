@@ -17,16 +17,16 @@ def \assert_eq($a $b $msg) {{
 
 // strings
 fun text_pick(x: text) -> sint {
-    pick x {
-        "heyo"  => { give 0s; }
-        "heya"  => { give 1s; }
-        "hey"   => { give 2s; }
-        "hello" => { give 3s; }
-        "hi"    => { give 4s; }
+    give pick x {
+        "heyo"  => { 0s }
+        "heya"  => { 1s }
+        "hey"   => { 2s }
+        "hello" => { 3s }
+        "hi"    => { 4s }
         "hi"    => { fail "duplicate arms should be visited in the order they are declared"; }
-        or _    => { give 5s; }
-        ""      => { give 7s; } // unlike Rust, `or` is not order-dependent
-    }
+        or _    => { 5s }
+        ""      => { 7s } // unlike Rust, `or` is not order-dependent
+    };
 }
 
 \assert_eq{text_pick("heyo")}  {0s}{"text_pick \"heyo\" => 0"}
@@ -40,13 +40,13 @@ fun text_pick(x: text) -> sint {
 
 // adjacent
 fun adjacent_pick(x: sint) -> text {
-    pick x {
-        0s   => { give "apple"; }
-        1s   => { give "banana"; }
-        2s   => { give "mango"; }
-        3s   => { give "pineapple"; }
-        or _ => { give "default"; }
-    }
+    give pick x {
+        0s   => { "apple" }
+        1s   => { "banana" }
+        2s   => { "mango" }
+        3s   => { "pineapple" }
+        or _ => { "default" }
+    };
 }
 
 \assert_eq{adjacent_pick(0s)}{"apple"}     {"adjacent_pick 0 => \"apple\""}
@@ -58,15 +58,15 @@ fun adjacent_pick(x: sint) -> text {
 
 // adjacent, but out of order and not starting at 0
 fun unsorted_pick(x: sint) -> text {
-    pick x {
-         12s => { give "apple"; }
-         10s => { give "banana"; }
-          8s => { give "strawberry"; }
-         11s => { give "raspberry"; }
-          9s => { give "pineapple"; }
-         13s => { give "mango"; }
-        or _ => { give "default"; }
-    }
+    give pick x {
+         12s => { "apple" }
+         10s => { "banana" }
+          8s => { "strawberry" }
+         11s => { "raspberry" }
+          9s => { "pineapple" }
+         13s => { "mango" }
+        or _ => { "default" }
+    };
 }
 
 \assert_eq{unsorted_pick( 12s)}{"apple"}      { "unsorted_pick 12 => \"apple\""}
@@ -80,13 +80,13 @@ fun unsorted_pick(x: sint) -> text {
 
 // sparse
 fun sparse_pick(x: sint) -> text {
-    pick x {
-        0s   => { give "apple"; }
-        1s   => { give "banana"; }
-        2s   => { give "mango"; }
-        4s   => { give "pineapple"; }
-        or _ => { give "default"; }
-    }
+    give pick x {
+        0s   => { "apple" }
+        1s   => { "banana" }
+        2s   => { "mango" }
+        4s   => { "pineapple" }
+        or _ => { "default" }
+    };
 }
 
 \assert_eq{sparse_pick( 0s)}{"apple"}     { "sparse_pick 0 => \"apple\""}

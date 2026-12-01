@@ -1,4 +1,4 @@
-uni NUMBER: sint = 5;
+//uni NUMBER: sint = 5;
 
 //fun foo<T>(x: T) -> : only sint + for v: v <= !0 - 5
 //<=>

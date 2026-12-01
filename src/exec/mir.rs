@@ -906,17 +906,20 @@ impl JumpLookup {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Block {
     pub stmts: Box<[Stmt]>,
+    pub out: Option<Box<Expr>>,
 }
 
 impl Block {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
+        let Self { stmts, out } = self;
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Block::eval({self:?})", file!(), line!());
-        let mut res = Value::None;
-        for stmt in &self.stmts {
-            res = stmt.eval(funs, env)?;
+        for stmt in stmts {
+            stmt.eval(funs, env)?;
         }
-        ControlFlow::Ok(res)
+        out.as_deref()
+            .map(|x| x.eval(funs, env))
+            .unwrap_or(ControlFlow::Ok(Value::None))
     }
 }
 

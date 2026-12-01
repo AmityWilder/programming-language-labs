@@ -231,7 +231,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
         self.is_next(|(_, k)| *k == kind.into())
     }
 
-    /// Returns `true` if the next token is `)`, `]`, or `}`.
+    /// Returns `false` if the next token is `)`, `]`, or `}`.
     ///
     /// See [`Self::is_next_angle_close`] if you are specifically expecting an angle bracket (`>`).
     fn is_next_not_close(&mut self) -> bool {
@@ -243,7 +243,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
         })
     }
 
-    /// Similar to [`Self::is_next_close`], but **also** returns `true` for `>`.
+    /// Similar to [`Self::is_next_close`], but **also** returns `false` for `>`.
     fn is_next_not_angle_close(&mut self) -> bool {
         self.is_next(|(_, k)| {
             !matches!(
@@ -501,7 +501,10 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
         };
         while let Some((_, kind)) = self.pull() {
             // end of current statement
-            if matches!(kind, TokenKind::Punc(Punctuation::Semi)) {
+            if matches!(
+                kind,
+                TokenKind::Punc(Punctuation::Semi | Punctuation::RBrace)
+            ) {
                 break;
             }
 
@@ -1188,9 +1191,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                 }
             }
             if any_errs {
-                Ok((body, out))
-            } else {
                 Err(CheckDiagnostics)
+            } else {
+                Ok((body, out))
             }
         })
         .map_inner(|(open, (body, out), close)| ast::BlockStmt {
