@@ -1956,6 +1956,7 @@ pub struct BlockStmt {
     /// `{`
     pub open: RelSpan,
     pub body: Vec<Decl>,
+    pub out: Option<Box<Expr>>,
     /// `}`
     pub close: RelSpan,
 }

@@ -779,14 +779,14 @@ fn comp_file(
 
     println!("searching for dependencies...");
     let og_id = source[unit.file].loc().original();
+    let arbitrary_unique = file_mod_ids.len();
     let mod_id = file_mod_ids
         .entry(og_id.unwrap_or(id))
         .or_try_insert_with(|| {
             scope_env.decl_library(
                 code.loc()
                     .name()
-                    .unwrap_or_else(|| todo!("REPL mode library name"))
-                    .to_owned(),
+                    .map_or_else(|| format!("<REPL.{arbitrary_unique}>"), str::to_owned),
             )
         })
         .copied();

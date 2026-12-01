@@ -308,7 +308,7 @@ impl hir::DeclPvt<hir::FinalPass> {
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
-        // when are constants initialized?
+        // may be converted to an immutable `uni` if large
         Ok(None)
     }
 }
@@ -374,7 +374,9 @@ impl hir::ExprStmt<hir::FinalPass> {
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<mir::Expr, CheckDiagnostics> {
-        self.0.finalize(funcs, source, file, env, diagnostics)
+        let Self(expr) = self;
+        // TODO: output none if followed by a semicolon
+        expr.finalize(funcs, source, file, env, diagnostics)
     }
 }
 
@@ -1263,6 +1265,7 @@ impl hir::RepStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
+                    out: None, // TODO: is this correct?
                 },
                 or: None,
             })));
@@ -1313,6 +1316,7 @@ impl hir::ForStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
+                    out: None, // TODO: is this correct?
                 },
                 or: None,
             })));

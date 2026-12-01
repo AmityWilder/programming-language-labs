@@ -1264,10 +1264,12 @@ impl From<ast::DeclOn> for DeclOn<UnlinkedPass> {
                 ast::BlockStmt {
                     open: _,
                     body,
+                    out,
                     close: _,
                 },
         }: ast::DeclOn,
     ) -> Self {
+        debug_assert_eq!(out, None, "should be guaranteed by parser"); // TODO
         Self {
             generics: params.map(Into::into),
             target: ty.into(),
@@ -2266,10 +2268,13 @@ where
         let Self { label, body } = self;
         // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
         let (label, body) = {
-            let BlockStmt { decls } = body;
+            let BlockStmt { decls, out } = body;
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let body = decls.walk(visitor).map(|decls| BlockStmt { decls });
+            let body = Ok(BlockStmt {
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
+            });
             visitor.pop_scope();
             (label, body)
         };
@@ -2296,10 +2301,13 @@ where
         let Self { label, body } = self;
         // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
         let (label, body) = {
-            let BlockStmt { decls } = body;
+            let BlockStmt { decls, out } = body;
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let body = decls.walk(visitor).map(|decls| BlockStmt { decls });
+            let body = Ok(BlockStmt {
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
+            });
             visitor.pop_scope();
             (label, body)
         };
@@ -2360,11 +2368,14 @@ where
         let iter = iter.walk(visitor);
         // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
         let (label, var, body) = {
-            let BlockStmt { decls } = body;
+            let BlockStmt { decls, out } = body;
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
             let var = var.walk(visitor);
-            let body = decls.walk(visitor).map(|decls| BlockStmt { decls });
+            let body = Ok(BlockStmt {
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
+            });
             visitor.pop_scope();
             (label, var, body)
         };
@@ -2489,6 +2500,7 @@ impl From<ast::SkipStmt> for SkipStmt<UnlinkedPass> {
 #[derive(Debug)]
 pub struct BlockStmt<S: HirPass> {
     pub decls: VecDeque<Decl<S>>,
+    pub out: Option<Box<Expr<S>>>,
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for BlockStmt<S>
@@ -2497,9 +2509,12 @@ where
 {
     type Output = BlockStmt<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { decls } = self;
+        let Self { decls, out } = self;
         visitor.push_scope();
-        let res = decls.walk(visitor).map(|decls| BlockStmt { decls });
+        let res = Ok(BlockStmt {
+            decls: decls.walk(visitor)?,
+            out: out.walk(visitor)?,
+        });
         visitor.pop_scope();
         res
     }
@@ -2510,11 +2525,13 @@ impl From<ast::BlockStmt> for BlockStmt<UnlinkedPass> {
         ast::BlockStmt {
             open: _,
             body,
+            out,
             close: _,
         }: ast::BlockStmt,
     ) -> Self {
         Self {
             decls: convert_iter(body),
+            out: out.map(|x| Box::new((*x).into())),
         }
     }
 }

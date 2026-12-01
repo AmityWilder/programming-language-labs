@@ -546,9 +546,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     pub fn program(&mut self) -> Result<ast::ProgramUnit> {
         push_parse_call!(self, "program");
         std::iter::from_fn(|| {
-            self.peek()
-                .is_some()
-                .then(|| self.declaration().inspect_err(|_| self.sync()))
+            self.peek().is_some().then(|| {
+                self.declaration()
+                    .unwrap_or_else(|| {
+                        self.expression_statement()
+                            .map(|x| ast::Decl::Stmt(ast::Stmt::Expr(x)))
+                    })
+                    .inspect_err(|_| self.sync())
+            })
         })
         .collect_or_acc_errs()
         .map(|decls| ast::ProgramUnit {
@@ -558,10 +563,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         .inspect_always(|x| pop_parse_call!(self, "program", x))
     }
 
-    /// `declaration -> rec_declaration | cat_declaration | mod_declaration | var_declaration | dfer_declaration | statement`
-    pub fn declaration(&mut self) -> Result<ast::Decl> {
+    /// `declaration -> rec_declaration | cat_declaration | mod_declaration | var_declaration | dfer_declaration | nonexpression_statement`
+    pub fn declaration(&mut self) -> Option<Result<ast::Decl>> {
         push_parse_call!(self, "declaration");
-
         self.rec_declaration()
             .map_inner(ast::DeclType::Rec)
             .or_else(|| self.cat_declaration().map_inner(ast::DeclType::Cat))
@@ -571,7 +575,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .or_else(|| self.var_declaration().map_inner(ast::Decl::Var))
             .or_else(|| self.fun_declaration().map_inner(ast::Decl::Fun))
             .or_else(|| self.dfer_declaration().map_inner(ast::Decl::Dfer))
-            .unwrap_or_else(|| self.statement().map(ast::Decl::Stmt))
+            .or_else(|| self.nonexpression_statement().map_inner(ast::Decl::Stmt))
             .inspect_always(|x| pop_parse_call!(self, "declaration", x))
     }
 
@@ -807,16 +811,17 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "type_annotation", x))
     }
 
-    /// `statement -> block_statement
-    ///     | print_statement
+    /// `nonexpression_statement -> block_statement
+    ///     | fail_statement
+    ///     | give_statement
+    ///     | emit_statement
     ///     | done_statement
     ///     | skip_statement
     ///     | if_statement
     ///     | pick_statement
-    ///     | loop_block
-    ///     | expression_statement`
-    pub fn statement(&mut self) -> Result<ast::Stmt> {
-        push_parse_call!(self, "statement");
+    ///     | loop_block`
+    pub fn nonexpression_statement(&mut self) -> Option<Result<ast::Stmt>> {
+        push_parse_call!(self, "nonexpression_statement");
         self.block_statement()
             .map_inner(ast::Stmt::Block)
             .or_else(|| self.fail_statement().map_inner(ast::Stmt::Fail))
@@ -827,21 +832,44 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .or_else(|| self.if_statement().map_inner(ast::Stmt::If))
             .or_else(|| self.pick_statement().map_inner(ast::Stmt::Pick))
             .or_else(|| self.loop_block().map_inner(ast::Stmt::Loop))
-            .unwrap_or_else(|| self.expression_statement().map(ast::Stmt::Expr))
-            .inspect_always(|x| pop_parse_call!(self, "statement", x))
+            .inspect_always(|x| pop_parse_call!(self, "nonexpression_statement", x))
     }
 
-    /// `expression_statement -> assign ";"`
+    /// `statement_expression -> assign`
+    pub fn statement_expression(&mut self) -> Result<ast::Expr> {
+        push_parse_call!(self, "statement_expression");
+        self.assign()
+            .inspect_always(|x| pop_parse_call!(self, "statement_expression", x))
+    }
+
+    /// `try_expression_statement -> statement_expression ";"`
+    pub fn try_expression_statement(
+        &mut self,
+        stmt_expr: ast::Expr,
+    ) -> std::result::Result<ast::ExprStmt, ast::Expr> {
+        push_parse_call!(self, "try_expression_statement");
+        if let Some(semi) = self.pull_if_eq(Punctuation::Semi) {
+            Ok(ast::ExprStmt {
+                expr: stmt_expr,
+                semi,
+            })
+        } else {
+            Err(stmt_expr)
+        }
+        .inspect_always(|x| pop_parse_call!(self, "try_expression_statement", x))
+    }
+
+    /// `expression_statement -> statement_expression ";"`
     pub fn expression_statement(&mut self) -> Result<ast::ExprStmt> {
         push_parse_call!(self, "expression_statement");
-        self.assign()
+        self.statement_expression()
             .and_then(|expr| {
                 Ok(ast::ExprStmt {
                     expr,
                     semi: self.try_pull_eq(Punctuation::Semi)?,
                 })
             })
-            .inspect_always(|x| pop_parse_call!(self, "expression_statement", x))
+            .inspect_always(|x| pop_parse_call!(self, "try_expression_statement", x))
     }
 
     /// `dfer_declaration -> "dfer" ( dfer_param )? block_statement`
@@ -1148,16 +1176,46 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     pub fn block_statement(&mut self) -> Option<Result<ast::BlockStmt>> {
         push_parse_call!(self, "block_statement");
         self.pull_if_delim(Bracket::Brace, |parser| {
-            std::iter::from_fn(|| {
-                parser
-                    .is_next_not_close()
-                    .then(|| parser.declaration().inspect_err(|_| parser.sync()))
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect::<Result<_>>()
+            let mut body = Vec::new();
+            let mut out = None;
+            let mut any_errs = false;
+            while parser.is_next_not_close() {
+                if let Some(decl) = parser.declaration() {
+                    match decl {
+                        Ok(decl) => body.push(decl),
+                        Err(_) => {
+                            parser.sync();
+                            any_errs = true;
+                        }
+                    }
+                } else {
+                    match parser.statement_expression() {
+                        Ok(stmt_expr) => match parser.try_expression_statement(stmt_expr) {
+                            Ok(stmt) => body.push(ast::Decl::Stmt(ast::Stmt::Expr(stmt))),
+                            Err(expr) => {
+                                out = Some(expr);
+                                break;
+                            }
+                        },
+                        Err(_) => {
+                            parser.sync();
+                            any_errs = true;
+                        }
+                    }
+                }
+            }
+            if any_errs {
+                Ok((body, out))
+            } else {
+                Err(CheckDiagnostics)
+            }
         })
-        .map_inner(|(open, body, close)| ast::BlockStmt { open, body, close })
+        .map_inner(|(open, (body, out), close)| ast::BlockStmt {
+            open,
+            body,
+            out: out.map(Box::new),
+            close,
+        })
         .inspect_always(|x| pop_parse_call!(self, "block_statement", x))
     }
 

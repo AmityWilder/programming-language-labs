@@ -1685,7 +1685,12 @@ impl<S: hir::HirPass> HirDisplay for hir::BlockStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { decls } = self;
-        HirBlock::new(f).entries(decls, source, file, env).finish()
+        let Self { decls, out } = self;
+        let mut f = HirBlock::new(f);
+        f.entries(decls, source, file, env);
+        if let Some(out) = out.as_deref() {
+            f.entry(out, source, file, env);
+        }
+        f.finish()
     }
 }
