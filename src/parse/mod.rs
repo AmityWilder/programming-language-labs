@@ -842,23 +842,6 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "statement_expression", x))
     }
 
-    /// `try_expression_statement -> statement_expression ";"`
-    pub fn try_expression_statement(
-        &mut self,
-        stmt_expr: ast::Expr,
-    ) -> std::result::Result<ast::ExprStmt, ast::Expr> {
-        push_parse_call!(self, "try_expression_statement");
-        if let Some(semi) = self.pull_if_eq(Punctuation::Semi) {
-            Ok(ast::ExprStmt {
-                expr: stmt_expr,
-                semi,
-            })
-        } else {
-            Err(stmt_expr)
-        }
-        .inspect_always(|x| pop_parse_call!(self, "try_expression_statement", x))
-    }
-
     /// `expression_statement -> statement_expression ";"`
     pub fn expression_statement(&mut self) -> Result<ast::ExprStmt> {
         push_parse_call!(self, "expression_statement");
@@ -869,7 +852,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     semi: self.try_pull_eq(Punctuation::Semi)?,
                 })
             })
-            .inspect_always(|x| pop_parse_call!(self, "try_expression_statement", x))
+            .inspect_always(|x| pop_parse_call!(self, "expression_statement", x))
     }
 
     /// `dfer_declaration -> "dfer" ( dfer_param )? block_statement`
@@ -1172,7 +1155,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "skip_statement", x))
     }
 
-    /// `block_statement -> "{" ( declaration )* "}"`
+    /// `block_statement -> "{" ( declaration | statement_expression ";" )* ( statement_expression )? "}"`
     pub fn block_statement(&mut self) -> Option<Result<ast::BlockStmt>> {
         push_parse_call!(self, "block_statement");
         self.pull_if_delim(Bracket::Brace, |parser| {
@@ -1181,26 +1164,26 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             let mut any_errs = false;
             while parser.is_next_not_close() {
                 if let Some(decl) = parser.declaration() {
-                    match decl {
-                        Ok(decl) => body.push(decl),
-                        Err(_) => {
-                            parser.sync();
-                            any_errs = true;
-                        }
+                    if let Ok(decl) = decl {
+                        body.push(decl);
+                    } else {
+                        parser.sync();
+                        any_errs = true;
                     }
                 } else {
-                    match parser.statement_expression() {
-                        Ok(stmt_expr) => match parser.try_expression_statement(stmt_expr) {
-                            Ok(stmt) => body.push(ast::Decl::Stmt(ast::Stmt::Expr(stmt))),
-                            Err(expr) => {
-                                out = Some(expr);
-                                break;
-                            }
-                        },
-                        Err(_) => {
-                            parser.sync();
-                            any_errs = true;
+                    if let Ok(expr) = parser.statement_expression() {
+                        if let Some(semi) = parser.pull_if_eq(Punctuation::Semi) {
+                            body.push(ast::Decl::Stmt(ast::Stmt::Expr(ast::ExprStmt {
+                                expr,
+                                semi,
+                            })));
+                        } else {
+                            out = Some(expr);
+                            break;
                         }
+                    } else {
+                        parser.sync();
+                        any_errs = true;
                     }
                 }
             }
