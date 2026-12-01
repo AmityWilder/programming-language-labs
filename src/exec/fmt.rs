@@ -569,7 +569,6 @@ impl MirDisplay for mir::Loop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { label, block } = self;
         if let Some(label) = label {
-            f.write_char('.')?;
             label.fmt(f)?;
             f.write_str(": ")?;
         }
@@ -584,7 +583,8 @@ impl MirDisplay for mir::Loop {
 
 impl MirDisplay for LblId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", SYNTAX_STYLE_ANSI.read().label.style_dbg(self))
+        let style = SYNTAX_STYLE_ANSI.read().label;
+        write!(f, ".{}label@{:X}{}", style.begin(), self.0, style.end())
     }
 }
 

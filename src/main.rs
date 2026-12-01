@@ -210,7 +210,7 @@ pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::n
         underline: true
     },
     label: {
-        foreground: Rgb(0x56, 0x9c, 0xd6)
+        foreground: Rgb(0x4e, 0xc9, 0xb0)
     },
     variable: {
         foreground: Rgb(0x9c, 0xdc, 0xfe),
