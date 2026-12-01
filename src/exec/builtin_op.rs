@@ -9,13 +9,38 @@ mod inner {
     use super::*;
     use crate::{
         exec::{ControlFlow, EnvId, funcs::FuncTable},
-        lex::token::keyword::Keyword,
+        lex::token::{keyword::Keyword, punc::Punctuation},
         spec_ops::{BitRotate as _, BitShift as _},
+        types::{flpt, sint, uint},
     };
     use std::ops::FromResidual as _;
 
-    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
+    pub enum BuiltinConversion {
+        ToBool,
+        ToByte,
+        ToUint,
+        ToSint,
+        ToFlpt,
+        ToChar,
+        ToText,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
+    pub enum ErrorHandle {
+        Empty,
+        Error,
+        Panic,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
+    pub struct TransmuteTarget; // TODO
+
+    #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
     pub enum BuiltinOp {
+        Convert(BuiltinConversion, ErrorHandle),
+        Transmute(TransmuteTarget),
+
         Assign,
 
         AndAssign,
@@ -259,10 +284,9 @@ mod inner {
                 // short circuiting
                 Self::And | Self::Or | Self::Nand | Self::Nor => {
                     let [a, b] = args else { unimplemented!() };
-                    match match a.eval(funs, env) {
-                        ControlFlow::Ok(x) => x,
-                        res => return res,
-                    } {
+                    let x = a.eval(funs, env)?;
+                    // TODO: make other arguments use get_read
+                    match env.get_read(x).expect("invalid ID") {
                         Value::Bool(a) => {
                             let res = match self {
                                 Self::And | Self::Nand => a && b.eval_bool(funs, env)?,
@@ -289,7 +313,16 @@ mod inner {
                             _ => unreachable!(),
                         }),
 
-                        _ => todo!("error: incompatible"),
+                        a => todo!(
+                            "error: incompatible: {a:?} {} {b:?}",
+                            match self {
+                                Self::And => Punctuation::And,
+                                Self::Or => Punctuation::Or,
+                                Self::Nand => Punctuation::Nand,
+                                Self::Nor => Punctuation::Nor,
+                                _ => unreachable!(),
+                            }
+                        ),
                     }
                 }
 
@@ -334,6 +367,248 @@ mod inner {
                         | Self::Nand
                         | Self::Nor => {
                             unreachable!()
+                        }
+
+                        Self::Convert(target, err_handle) => {
+                            use BuiltinConversion::*;
+                            let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
+                            'infallible: {
+                                let res = match (x, target) {
+                                    // identity
+                                    // TODO: make this a warning in static analysis
+                                    (x @ Value::Bool(_), ToBool)
+                                    | (x @ Value::Byte(_), ToByte)
+                                    | (x @ Value::Uint(_), ToUint)
+                                    | (x @ Value::Sint(_), ToSint)
+                                    | (x @ Value::Flpt(_), ToFlpt)
+                                    | (x @ Value::Char(_), ToChar)
+                                    | (x @ Value::Text(_), ToText) => break 'infallible x,
+
+                                    // default
+                                    (Value::None, _) => {
+                                        break 'infallible match target {
+                                            ToBool => Value::Bool(Default::default()),
+                                            ToByte => Value::Byte(Default::default()),
+                                            ToUint => Value::Uint(Default::default()),
+                                            ToSint => Value::Sint(Default::default()),
+                                            ToFlpt => Value::Flpt(Default::default()),
+                                            ToChar => Value::Char(Default::default()),
+                                            ToText => Value::Text(Default::default()),
+                                        };
+                                    }
+
+                                    // stringify
+                                    (x, ToText) => {
+                                        break 'infallible Value::Text(match x {
+                                            Value::None => Keyword::None.as_str().to_owned(),
+                                            Value::Fail(e) => e.to_string(),
+                                            Value::Bool(x) => {
+                                                if x { Keyword::True } else { Keyword::Fals }
+                                                    .as_str()
+                                                    .to_owned()
+                                            }
+                                            Value::Byte(x) => x.to_string(),
+                                            Value::Uint(x) => x.to_string(),
+                                            Value::Sint(x) => x.to_string(),
+                                            Value::Flpt(x) => x.to_string(),
+                                            Value::Char(x) => x
+                                                .encode_utf8(&mut [0; char::MAX_LEN_UTF8])
+                                                .to_owned(),
+
+                                            Value::View { .. } => todo!("stringify view"),
+                                            Value::Text(_) => unreachable!("identity"),
+                                            Value::Var(_) => {
+                                                unimplemented!("should have been unraveled")
+                                            }
+                                        });
+                                    }
+
+                                    // parse
+                                    (Value::Text(s), target) => match target {
+                                        ToBool => s
+                                            .parse()
+                                            .map(Value::Bool)
+                                            .map_err(|_| Failure::ParseBool),
+                                        ToByte => s
+                                            .parse()
+                                            .map(Value::Byte)
+                                            .map_err(|_| Failure::ParseInt),
+                                        ToUint => s
+                                            .parse()
+                                            .map(Value::Uint)
+                                            .map_err(|_| Failure::ParseInt),
+                                        ToSint => s
+                                            .parse()
+                                            .map(Value::Sint)
+                                            .map_err(|_| Failure::ParseInt),
+                                        ToFlpt => s
+                                            .parse()
+                                            .map(Value::Flpt)
+                                            .map_err(|_| Failure::ParseFlt),
+                                        ToChar => s
+                                            .parse()
+                                            .map(Value::Char)
+                                            .map_err(|_| Failure::ParseChar),
+                                        ToText => unreachable!("identity"),
+                                    },
+
+                                    (Value::Fail(e), _) => Err(e),
+
+                                    (Value::Bool(x), ToByte) => {
+                                        break 'infallible Value::Byte(x.into());
+                                    }
+                                    (Value::Bool(x), ToUint) => {
+                                        break 'infallible Value::Uint(x.into());
+                                    }
+                                    (Value::Bool(x), ToSint) => {
+                                        break 'infallible Value::Sint(x.into());
+                                    }
+                                    (Value::Bool(x), ToFlpt) => {
+                                        break 'infallible Value::Flpt(x.into());
+                                    }
+
+                                    (Value::Byte(x), ToBool) => x
+                                        .try_into()
+                                        .map(Value::Bool)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Byte(x), ToUint) => {
+                                        break 'infallible Value::Uint(x.into());
+                                    }
+                                    (Value::Byte(x), ToSint) => {
+                                        break 'infallible Value::Sint(x.into());
+                                    }
+                                    (Value::Byte(x), ToFlpt) => {
+                                        break 'infallible Value::Flpt(x.into());
+                                    }
+                                    (Value::Byte(x), ToChar) => {
+                                        break 'infallible Value::Char(x.into());
+                                    }
+
+                                    (Value::Uint(x), ToBool) => match x {
+                                        0 => Ok(Value::Bool(false)),
+                                        1 => Ok(Value::Bool(true)),
+                                        _ => Err(Failure::TryFromInt),
+                                    },
+                                    (Value::Uint(x), ToByte) => x
+                                        .try_into()
+                                        .map(Value::Byte)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Uint(x), ToSint) => x
+                                        .try_into()
+                                        .map(Value::Sint)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Uint(x), ToFlpt) => {
+                                        // TODO: truncation? loss of precision?
+                                        break 'infallible Value::Flpt(x as flpt);
+                                    }
+                                    (Value::Uint(x), ToChar) => x
+                                        .try_into()
+                                        .ok()
+                                        .and_then(char::from_u32)
+                                        .map(Value::Char)
+                                        .ok_or(Failure::TryFromInt),
+
+                                    (Value::Sint(x), ToBool) => match x {
+                                        0 => Ok(Value::Bool(false)),
+                                        1 => Ok(Value::Bool(true)),
+                                        _ => Err(Failure::TryFromInt),
+                                    },
+                                    (Value::Sint(x), ToByte) => x
+                                        .try_into()
+                                        .map(Value::Byte)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Sint(x), ToUint) => x
+                                        .try_into()
+                                        .map(Value::Uint)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Sint(x), ToFlpt) => x
+                                        .try_into()
+                                        .map(Value::Uint)
+                                        .map_err(|_| Failure::TryFromInt),
+
+                                    (Value::Flpt(x), ToUint) => {
+                                        // TODO: truncation? loss of precision?
+                                        break 'infallible Value::Uint(x as uint);
+                                    }
+                                    (Value::Flpt(x), ToSint) => {
+                                        // TODO: truncation? loss of precision?
+                                        break 'infallible Value::Sint(x as sint);
+                                    }
+
+                                    (Value::Char(x), ToByte) => x
+                                        .try_into()
+                                        .map(Value::Byte)
+                                        // TODO: give this a distinct error(?)
+                                        .map_err(|_| Failure::TryFromInt),
+                                    (Value::Char(x), ToUint) => x
+                                        .to_u32()
+                                        .try_into()
+                                        .map(Value::Uint)
+                                        // TODO: give this a distinct error(?)
+                                        .map_err(|_| Failure::TryFromInt),
+
+                                    (a @ (Value::Bool(_) | Value::Sint(_)), b @ ToChar)
+                                    | (a @ Value::Flpt(_), b @ (ToBool | ToByte | ToChar))
+                                    | (a @ Value::Char(_), b @ (ToBool | ToSint | ToFlpt)) => {
+                                        unimplemented!(
+                                            "no builtin conversion `{} -:> {}`; should be caught by static analysis",
+                                            match a {
+                                                Value::None => "none",
+                                                Value::Fail(_) => "fail",
+                                                Value::Bool(_) => "bool",
+                                                Value::Byte(_) => "byte",
+                                                Value::Uint(_) => "uint",
+                                                Value::Sint(_) => "sint",
+                                                Value::Flpt(_) => "flpt",
+                                                Value::Char(_) => "char",
+                                                Value::Text(_) => "text",
+                                                Value::Var(_) => "var",
+                                                Value::View { .. } => "view",
+                                            },
+                                            match b {
+                                                ToBool => "bool",
+                                                ToByte => "byte",
+                                                ToUint => "uint",
+                                                ToSint => "sint",
+                                                ToFlpt => "flpt",
+                                                ToChar => "char",
+                                                ToText => "text",
+                                            },
+                                        )
+                                    }
+
+                                    (Value::View { .. }, _) => todo!("view conversion"),
+
+                                    (Value::Var(_), _) => {
+                                        unimplemented!("should have been unraveled")
+                                    }
+                                };
+                                match res {
+                                    Ok(x) => x,
+                                    Err(e) => match err_handle {
+                                        ErrorHandle::Empty => Value::None,
+                                        ErrorHandle::Error => Value::Fail(e),
+                                        ErrorHandle::Panic => {
+                                            use crate::highlight::style::{
+                                                Color, Style, StyleWrapper as _,
+                                            };
+                                            let style = Style::new()
+                                                .foreground(Color::BrightRed)
+                                                .bold(true);
+                                            println!(
+                                                "\n\n{}error{}: conversion promised to be infallible, but failed at runtime",
+                                                style.begin(),
+                                                style.end()
+                                            );
+                                            std::process::exit(1)
+                                        }
+                                    },
+                                }
+                            }
+                        }
+
+                        Self::Transmute(_target) => {
+                            todo!("transmute")
                         }
 
                         Self::Inpt => {
@@ -501,10 +776,11 @@ mod inner {
                             Value::Bool(match x {
                                 Value::None | Value::Fail(_) => false,
 
-                                Value::Bool(x) => x,
-                                Value::Byte(x) => x != 0,
-                                Value::Uint(x) => x != 0,
-                                Value::Sint(x) => x != 0,
+                                Value::Bool(_)
+                                | Value::Byte(_)
+                                | Value::Uint(_)
+                                | Value::Sint(_) => true,
+
                                 Value::Flpt(x) => !x.is_nan(),
                                 Value::Char(x) => x != '\0',
                                 Value::Text(x) => !x.is_empty(),

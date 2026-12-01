@@ -1626,6 +1626,7 @@ where
 pub enum Expr<S: HirPass> {
     Block(BlockExpr<S>),
     Binary(Box<Binary<S>>),
+    Conversion(Box<Conversion<S>>),
     Unary(Box<Unary<S>>),
     Index(Box<Subscript<S>>),
     Call(Box<FnCall<S>>),
@@ -1645,6 +1646,7 @@ where
         match self {
             Self::Block(x) => x.walk(visitor).map(Expr::Block),
             Self::Binary(x) => x.walk(visitor).map(Expr::Binary),
+            Self::Conversion(x) => x.walk(visitor).map(Expr::Conversion),
             Self::Unary(x) => x.walk(visitor).map(Expr::Unary),
             Self::Index(x) => x.walk(visitor).map(Expr::Index),
             Self::Call(x) => x.walk(visitor).map(Expr::Call),
@@ -1660,7 +1662,25 @@ impl From<ast::Expr> for Expr<UnlinkedPass> {
     fn from(value: ast::Expr) -> Self {
         match value {
             ast::Expr::Block(inner) => Self::Block(inner.into()),
-            ast::Expr::Binary(inner) => Self::Binary(Box::new((*inner).into())),
+            ast::Expr::Binary(inner) => match inner.op {
+                Operator::Convert | Operator::Transmute => {
+                    let ast::Binary {
+                        lhs,
+                        op,
+                        op_span: _,
+                        rhs,
+                    } = inner;
+                    let ast::Expr::Type(rhs) = rhs else {
+                        todo!("error: expected type") // should be guaranteed by parser (maybe?)
+                    };
+                    Self::Conversion(Box::new(Conversion {
+                        op,
+                        value: lhs.into(),
+                        target: (*rhs).into(),
+                    }))
+                }
+                _ => Self::Binary(Box::new((*inner).into())),
+            },
             ast::Expr::Unary(inner) => Self::Unary(Box::new((*inner).into())),
             ast::Expr::Index(inner) => Self::Index(Box::new((*inner).into())),
             ast::Expr::Call(inner) => Self::Call(Box::new((*inner).into())),
@@ -1670,7 +1690,7 @@ impl From<ast::Expr> for Expr<UnlinkedPass> {
             ast::Expr::Member(x) => todo!("member: {x:?}"),
             ast::Expr::Variable(inner) => Self::Variable(inner.into()),
             ast::Expr::Grouping(inner) => (*inner).into(),
-            ast::Expr::Type(x) => todo!("type in expression: {x:?}"),
+            ast::Expr::Type(x) => todo!("error: type `{x:?}` is not an expression"),
         }
     }
 }
@@ -1732,6 +1752,31 @@ impl From<ast::Binary> for Binary<UnlinkedPass> {
             lhs: lhs.into(),
             rhs: rhs.into(),
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct Conversion<S: HirPass> {
+    pub op: Operator,
+    pub value: Expr<S>,
+    pub target: TypeExpr<S>,
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Conversion<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Conversion<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { op, value, target } = self;
+        let value = value.walk(visitor);
+        let target = target.walk(visitor);
+        Ok(Conversion {
+            op,
+            value: value?,
+            target: target?,
+        })
     }
 }
 

@@ -1085,6 +1085,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Expr<S> {
         match self {
             hir::Expr::Block(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Binary(inner) => inner.fmt(source, file, env, f),
+            hir::Expr::Conversion(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Unary(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Index(inner) => inner.fmt(source, file, env, f),
             hir::Expr::Call(inner) => inner.fmt(source, file, env, f),
@@ -1128,6 +1129,24 @@ impl<S: hir::HirPass> HirDisplay for hir::Binary<S> {
         let is_unspaced = matches!(op, Operator::Dot);
         write!(f, "{0}{op}{0}", if is_unspaced { "" } else { " " })?;
         rhs.fmt(source, file, env, f)?;
+        f.write_str(")")
+    }
+}
+
+impl<S: hir::HirPass> HirDisplay for hir::Conversion<S> {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        let Self { op, value, target } = self;
+        f.write_str("(")?;
+        value.fmt(source, file, env, f)?;
+        let is_unspaced = false;
+        write!(f, "{0}{op}{0}", if is_unspaced { "" } else { " " })?;
+        target.fmt(source, file, env, f)?;
         f.write_str(")")
     }
 }

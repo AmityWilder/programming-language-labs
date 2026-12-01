@@ -396,6 +396,7 @@ impl hir::Expr<hir::FinalPass> {
                 .map(|x| mir::Expr::Block(Box::new(x))),
 
             hir::Expr::Binary(x) => x.finalize(funcs, source, file, env, diagnostics),
+            hir::Expr::Conversion(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Unary(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Index(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Call(x) => x.finalize(funcs, source, file, env, diagnostics),
@@ -523,8 +524,6 @@ impl hir::Binary<hir::FinalPass> {
             Operator::Le => mir::BuiltinOp::Le,
             Operator::Eq => mir::BuiltinOp::Eq,
             Operator::Ge => mir::BuiltinOp::Ge,
-            Operator::Convert => todo!("mir Convert operator"),
-            Operator::Transmute => todo!("mir Transmute operator"),
 
             _ => todo!("not a binary operator"),
         });
@@ -532,6 +531,88 @@ impl hir::Binary<hir::FinalPass> {
         let lhs = lhs.finalize(funcs, source, file, env, diagnostics)?;
         let rhs = rhs.finalize(funcs, source, file, env, diagnostics)?;
         let args = Box::from([lhs, rhs]);
+
+        Ok(mir::Expr::Operation(mir::Operation { what, args }))
+    }
+}
+
+impl hir::Conversion<hir::FinalPass> {
+    fn finalize(
+        self,
+        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        source: &SourceMap,
+        file: FileId,
+        env: &mut ScopeEnvironment,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Result<mir::Expr, CheckDiagnostics> {
+        use crate::{
+            exec::builtin_op::{BuiltinConversion, ErrorHandle},
+            lex::token::Operator,
+        };
+        let Self { op, value, target } = self;
+
+        let what = mir::Callable::Builtin(match op {
+            Operator::Convert => match target {
+                // TODO: check
+                x @ (hir::TypeExpr::Primitive(_)
+                | hir::TypeExpr::Fallible(hir::FallType {
+                    then_ty: hir::TypeExpr::Primitive(_),
+                    ty: _,
+                })) => {
+                    let (t, or) = match x {
+                        hir::TypeExpr::Primitive(t) => (t, None),
+
+                        hir::TypeExpr::Fallible(hir::FallType {
+                            then_ty: hir::TypeExpr::Primitive(t),
+                            ty,
+                        }) => (t, Some(ty)),
+
+                        _ => unreachable!(),
+                    };
+                    let target = match t {
+                        hir::PrimitiveType::None => todo!("error: cannot convert to `none`"),
+                        hir::PrimitiveType::Nevr => todo!("error: cannot convert to `nevr`"),
+                        hir::PrimitiveType::Fail => todo!("error: cannot convert to `fail`"),
+                        hir::PrimitiveType::Bool => BuiltinConversion::ToBool,
+                        hir::PrimitiveType::Byte => BuiltinConversion::ToByte,
+                        hir::PrimitiveType::Uint => BuiltinConversion::ToUint,
+                        hir::PrimitiveType::Sint => BuiltinConversion::ToSint,
+                        hir::PrimitiveType::Flpt => BuiltinConversion::ToFlpt,
+                        hir::PrimitiveType::Char => BuiltinConversion::ToChar,
+                        hir::PrimitiveType::Text => BuiltinConversion::ToText,
+                    };
+
+                    mir::BuiltinOp::Convert(
+                        target,
+                        or.map_or(
+                            // TODO: static analysis should error if this isn't explicit
+                            ErrorHandle::Panic,
+                            |t| match t {
+                                hir::OrType::None => ErrorHandle::Empty,
+                                hir::OrType::Fail => ErrorHandle::Error,
+                                hir::OrType::Nevr => ErrorHandle::Panic,
+                            },
+                        ),
+                    )
+                }
+                hir::TypeExpr::Instance(_) => todo!("conversion to Instance"),
+                hir::TypeExpr::Fallible(_) => todo!("conversion to non-primitive Fallible"),
+                hir::TypeExpr::Ref(_) => todo!("conversion to Ref"),
+                hir::TypeExpr::View(_) => todo!("conversion to View"),
+                hir::TypeExpr::Assoc(_) => todo!("conversion to Assoc"),
+                hir::TypeExpr::FunPtr(_) => todo!("conversion to FunPtr"),
+                hir::TypeExpr::Opaque(_) => todo!("conversion to Opaque"),
+            },
+
+            Operator::Transmute => mir::BuiltinOp::Transmute(todo!("mir Transmute operator")),
+
+            _ => todo!("not a conversion operator"),
+        });
+
+        let value = value.finalize(funcs, source, file, env, diagnostics)?;
+        // TODO
+        // let target = target.finalize(funcs, source, file, env, diagnostics)?;
+        let args = Box::from([value]);
 
         Ok(mir::Expr::Operation(mir::Operation { what, args }))
     }
@@ -606,6 +687,7 @@ impl hir::FnCall<hir::FinalPass> {
         let what = match fun {
             hir::Expr::Block(_)
             | hir::Expr::Binary(_)
+            | hir::Expr::Conversion(_)
             | hir::Expr::Unary(_)
             | hir::Expr::Index(_)
             | hir::Expr::Call(_) => todo!("indirect call"),

@@ -380,7 +380,10 @@ impl MirDisplay for mir::Operation {
                     | mir::BuiltinOp::Neg
                     | mir::BuiltinOp::Szof => Nary::UnaryPre,
 
-                    mir::BuiltinOp::Incr | mir::BuiltinOp::Decr => Nary::UnaryPost,
+                    mir::BuiltinOp::Incr
+                    | mir::BuiltinOp::Decr
+                    | mir::BuiltinOp::Convert(_, _)
+                    | mir::BuiltinOp::Transmute(_) => Nary::UnaryPost,
 
                     mir::BuiltinOp::Assign
                     | mir::BuiltinOp::AndAssign
@@ -429,6 +432,8 @@ impl MirDisplay for mir::Operation {
                     }
                 };
                 let sym = match op {
+                    mir::BuiltinOp::Convert(_, _) => Punctuation::Convert.as_str(),
+                    mir::BuiltinOp::Transmute(_) => Punctuation::Transmute.as_str(),
                     mir::BuiltinOp::Assign => Punctuation::Assign.as_str(),
                     mir::BuiltinOp::AndAssign => Punctuation::AndAssign.as_str(),
                     mir::BuiltinOp::OrAssign => Punctuation::OrAssign.as_str(),

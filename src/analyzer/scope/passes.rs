@@ -675,7 +675,7 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
                                     self.diagnostics.push(Diagnostic::new(
                                         span,
                                         DiagnosticKind::Other {
-                                            severity: Severity::Info,
+                                            severity: Severity::Warning,
                                             category: StaticAnalysis,
                                             msg: "integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`".to_owned(),
                                             inline: Some("potentially unclear signedness"),
