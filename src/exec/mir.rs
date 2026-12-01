@@ -934,9 +934,10 @@ impl Give {
         println!("{}:{} Give::eval({self:?})", file!(), line!());
         let Self { value } = self;
         match value.eval(funs, env) {
-            ControlFlow::Ok(x) => ControlFlow::Return(x),
+            ControlFlow::Ok(x) | ControlFlow::Return(x) => ControlFlow::Return(x),
             ControlFlow::Err(e) => ControlFlow::Err(e),
-            _ => todo!(),
+            ControlFlow::Skip { .. } => todo!("tried to `skip` outside of a loop"),
+            ControlFlow::Break { .. } => todo!("tried to `done` outside of a loop"),
         }
     }
 }

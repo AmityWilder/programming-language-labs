@@ -1468,6 +1468,8 @@ impl Display for ContextDiagnostic<'_, '_> {
                     )?;
                 }
                 b.fmt(f)?;
+            } else {
+                self.error.span.display_loc(self.source).fmt(f);
             }
         }
         writeln!(f)?;
