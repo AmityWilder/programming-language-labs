@@ -27,7 +27,7 @@ fun is_prime_number(x: uint) -> uint | none {
         // TODO: what if it's 0?
         if !!y {
             let factor = is_prime_number(y);
-            prnt(y, " is ", "prime\n");
+            prnt(y, " is ");
             if !!factor {
                 prnt("composite; it is divisible by ", factor);
             } or {
