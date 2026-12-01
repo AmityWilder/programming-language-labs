@@ -1,42 +1,53 @@
 // Returns `none` if prime, or the lowest factor if composite
 fun is_prime_number(x: uint) -> uint | none {
     give pick x {
+        // general case
+        // note: `pick` doesn't care about case order; cases will be sorted by analysis
+        // so the default case can come first without any issue.
+        or n => {
+            // trivial case, but can't be represented by a pick pattern
+            if (n & 1u) == 0u { give 2u; }
+            let i = 3u; // first non-base case
+            rep i**2u <= n {
+                if n % i == 0u { give i; } // divisble
+                i += 2u; // every even number is prime, so skip to the next odd number
+            }
+            none // didn't early-return
+        }
+
+        // trivial cases
         0u => { 0u }
         1u => { fail "is 1 prime?"; }
         2u => { none }
-        or n => {
-            if (n & 1u) == 0u { give 2u; }
-            let i = 3u;
-            rep i**2u <= n {
-                let k = i;
-                i += 2u; // every even number is prime, so skip to the next odd number
-                if n % k == 0u { give k; }
-            }
-            none
-        }
     };
 }
 
 .outer: loop {
-    prnt("number: ");
-    prnt;
+    prnt("number: "); prnt; // flush stdout without newline
     .inner: cord {
-        let x = inpt();
-        if x == "quit" { done .outer; }
-        let y = x -:> uint | none;
-        // TODO: what if it's 0?
-        if !!y {
-            let factor = is_prime_number(y);
-            prnt(y, " is ");
+        let input = inpt();
+        if input == "quit" { done .outer; }
+        let num = input -:> uint | none; // parse the input
+        if !!num {
+            let factor = is_prime_number(num);
+            // separate cases because one of them has an additional `prnt` argument
             if !!factor {
-                prnt("composite; it is divisible by ", factor);
+                // a factor exists
+                prnt(num, " is composite; it is divisible by ", factor, " and ", num / factor, '\n');
             } or {
-                prnt("prime");
+                prnt(num, " is prime\n");
             }
-            prnt('\n');
         } or {
-            prnt("failed to convert \"", x, "\" to unsigned integer\n");
-            skip .inner;
+            let snum = input -:> sint | none; // retry parsing the input, maybe it's negative
+            if !(!!snum) {
+                prnt("failed to convert \"", input, "\" to an integer; try again\n");
+                skip .inner; // bad input, retry
+            }
+            if !!snum -:> uint | none {
+                // if it was positive, `input -:> uint | none` would have succeeded
+                fail "unreachable";
+            }
+            prnt("composite; it is divisible by -1 and ", -snum, "\n");
         }
     }
 }
