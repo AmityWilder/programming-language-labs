@@ -460,7 +460,7 @@ pub struct JumpTable {
     pub expr: Expr,
     pub transformer: JumpLookup,
     /// Converts the output of `transformer` to an index in `thens`
-    pub remap: Option<Box<[usize]>>,
+    pub remap: Option<JumpRemap>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
     pub default_var: Option<EnvId>,
     pub thens: Box<[Block]>,
@@ -482,11 +482,9 @@ impl JumpTable {
         let val = env.get_read(val).expect("invalid ID");
         let mut idx = transformer.find(&val);
         if let Some(remap) = remap {
-            assert!(
-                idx < remap.len(),
-                "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
-            );
-            idx = remap[idx];
+            idx = remap
+                .lookup(idx)
+                .expect("encountered a case not covered by pick arms");
         }
         assert!(
             idx < thens.len(),
@@ -499,6 +497,104 @@ impl JumpTable {
         }
         #[expect(clippy::indexing_slicing, reason = "asserted")]
         thens[idx].eval(funs, env)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpRemap(Box<[RangeInclusive<usize>]>);
+
+impl JumpRemap {
+    /// Inputs should be indices, outputs should be values in `mapping`.
+    ///
+    /// `mapping` should be ordered and contain no gaps, but may contain duplicates.
+    pub fn build(mapping: &[usize]) -> Self {
+        if cfg!(debug_assertions) {
+            debug_assert!(mapping.is_sorted(), "mapping should be sorted");
+            if let Some(max) = mapping.iter().copied().max() {
+                for i in 0..max {
+                    debug_assert!(mapping.contains(&i), "mapping should not contain gaps");
+                }
+            }
+        }
+        // current implementation swaps inputs and outputs so that inputs perform a binary search
+        // where the position of the matching element is the output.
+        let mut end = 0;
+        Self(
+            mapping
+                .chunk_by(|a, b| a == b)
+                .map(|chunk| {
+                    let start = end;
+                    #[expect(
+                        clippy::arithmetic_side_effects,
+                        reason = "chunk_by should not output empty chunks"
+                    )]
+                    let n = chunk.len() - 1;
+                    #[expect(
+                        clippy::arithmetic_side_effects,
+                        reason = "`end + n` is at most the number of elements in `mapping`, \
+                        which are in memory and thus cannot exceed usize::MAX"
+                    )]
+                    (end += n);
+                    let res = RangeInclusive { start, last: end };
+                    // if this overflows, we must be on the final chunk
+                    // and there won't be a next one to read this.
+                    end = end.wrapping_add(1);
+                    res
+                })
+                .collect(),
+        )
+    }
+
+    pub fn lookup(&self, seek: usize) -> Option<usize> {
+        self.0
+            .binary_search_by(|probe| {
+                if probe.contains(&seek) {
+                    std::cmp::Ordering::Equal
+                } else {
+                    probe.start.cmp(&seek)
+                }
+            })
+            .inspect_err(|&e| {
+                if let Some(back) = self.0.last() {
+                    debug_assert!(e > back.last, "should not contain gaps");
+                }
+            })
+            .ok()
+    }
+}
+
+impl super::fmt::MirDisplay for JumpRemap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use super::fmt::helpers::MirBlock;
+        use crate::{
+            SYNTAX_STYLE_ANSI, highlight::style::StyleWrapper as _, lex::symbols::UNSIGNED_SUFFIX,
+        };
+
+        let mut f = MirBlock::new(f);
+        for (i, x) in self.0.iter().enumerate() {
+            f.entry_with(|f| {
+                let style = SYNTAX_STYLE_ANSI.read().number_literal;
+                write!(
+                    f,
+                    "{}{}{UNSIGNED_SUFFIX}{}",
+                    style.begin(),
+                    x.start,
+                    style.end()
+                )?;
+                if x.start != x.last {
+                    write!(
+                        f,
+                        "..={}{}{UNSIGNED_SUFFIX}{}",
+                        style.begin(),
+                        x.last,
+                        style.end()
+                    )?;
+                }
+                write!(f, " {} ", Punctuation::FatArrow)?;
+                write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())
+            });
+        }
+        f.finish()
     }
 }
 

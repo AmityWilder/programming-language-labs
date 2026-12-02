@@ -1143,26 +1143,30 @@ impl hir::PickExpr<hir::FinalPass> {
             }
         }
 
+        // arrange the ouputs in the same order as the inputs
+        if !intermediate.is_sorted() {
+            // all that's needed to make it an identity is for it to be sorted
+            thens = intermediate
+                .iter()
+                .map(|&i| {
+                    #[expect(
+                        clippy::indexing_slicing,
+                        reason = "intermediate should have as many outputs as thens"
+                    )]
+                    std::mem::take(&mut thens[i])
+                })
+                .collect();
+            intermediate.sort_unstable();
+        }
+
         // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
-        let remap = if BTreeSet::from_iter(intermediate.iter()).len() == intermediate.len() {
-            // every element in `intermediate` is unique
-            if !intermediate.is_sorted() {
-                // all that's needed to make it an identity is for it to be sorted
-                thens = intermediate
-                    .into_iter()
-                    .map(|i| {
-                        #[expect(
-                            clippy::indexing_slicing,
-                            reason = "intermediate should have as many outputs as thens"
-                        )]
-                        std::mem::take(&mut thens[i])
-                    })
-                    .collect();
-            }
-            // remap is identity
-            None
+        // we just sorted `intermediate`, so now we only need to prove the elements are unique.
+        let remap = if intermediate.array_windows::<2>().any(|&[a, b]| a == b) {
+            // non-unique
+            Some(mir::JumpRemap::build(&intermediate))
         } else {
-            Some(intermediate.into_boxed_slice())
+            // unique - remap is identity
+            None
         };
 
         #[cfg(all(debug_assertions, false))]

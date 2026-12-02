@@ -95,3 +95,19 @@ fun sparse_pick(x: sint) -> text {
 \assert_eq{sparse_pick( 4s)}{"pineapple"} { "sparse_pick 4 => \"pineapple\""}
 \assert_eq{sparse_pick( 5s)}{"default"}   { "sparse_pick 5 => default"}
 \assert_eq{sparse_pick(10s)}{"default"}   {"sparse_pick 10 => default"}
+
+// or
+fun or_pick(x: sint) -> text {
+    give pick x {
+        0s | 1s | 2s => { "apple" }
+        3s => { "pineapple" }
+        or _ => { "default" }
+    };
+}
+
+\assert_eq{or_pick( 0s)}{"apple"}     { "or_pick 0 => \"apple\""}
+\assert_eq{or_pick( 1s)}{"apple"}     { "or_pick 1 => \"apple\""}
+\assert_eq{or_pick( 2s)}{"apple"}     { "or_pick 2 => \"apple\""}
+\assert_eq{or_pick( 3s)}{"pineapple"} { "or_pick 3 => \"pineapple\""}
+\assert_eq{or_pick( 4s)}{"default"}   { "or_pick 4 => default"}
+\assert_eq{or_pick(10s)}{"default"}   {"or_pick 10 => default"}
