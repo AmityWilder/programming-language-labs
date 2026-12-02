@@ -546,7 +546,7 @@ impl hir::Conversion<hir::FinalPass> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<mir::Expr, CheckDiagnostics> {
         use crate::{
-            exec::builtin_op::{BuiltinConversion, ErrorHandle},
+            exec::builtin_op::{BuiltinConversion, ErrorHandle, TransmuteTarget},
             lex::token::Operator,
         };
         let Self { op, value, target } = self;
@@ -604,7 +604,27 @@ impl hir::Conversion<hir::FinalPass> {
                 hir::TypeExpr::Opaque(_) => todo!("conversion to Opaque"),
             },
 
-            Operator::Transmute => mir::BuiltinOp::Transmute(todo!("mir Transmute operator")),
+            Operator::Transmute => mir::BuiltinOp::Transmute(match target {
+                hir::TypeExpr::Primitive(t) => match t {
+                    hir::PrimitiveType::None => TransmuteTarget::None,
+                    hir::PrimitiveType::Nevr => todo!("error: cannot convert to `nevr`"),
+                    hir::PrimitiveType::Fail => TransmuteTarget::Fail,
+                    hir::PrimitiveType::Bool => TransmuteTarget::Bool,
+                    hir::PrimitiveType::Byte => TransmuteTarget::Byte,
+                    hir::PrimitiveType::Uint => TransmuteTarget::Uint,
+                    hir::PrimitiveType::Sint => TransmuteTarget::Sint,
+                    hir::PrimitiveType::Flpt => TransmuteTarget::Flpt,
+                    hir::PrimitiveType::Char => TransmuteTarget::Char,
+                    hir::PrimitiveType::Text => TransmuteTarget::Text,
+                },
+                hir::TypeExpr::Instance(_) => todo!("transmutation to Instance"),
+                hir::TypeExpr::Fallible(_) => todo!("transmutation to Fallible"),
+                hir::TypeExpr::Ref(_) => todo!("transmutation to Ref"),
+                hir::TypeExpr::View(_) => todo!("transmutation to View"),
+                hir::TypeExpr::Assoc(_) => todo!("transmutation to Assoc"),
+                hir::TypeExpr::FunPtr(_) => todo!("transmutation to FunPtr"),
+                hir::TypeExpr::Opaque(_) => todo!("transmutation to Opaque"),
+            }),
 
             _ => todo!("not a conversion operator"),
         });

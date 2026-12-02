@@ -627,113 +627,72 @@ mod inner {
                             // TODO: make this more generalized
                             use TransmuteTarget::{Bool, Byte, Char, Fail, Flpt, Sint, Text, Uint};
                             let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
-                            match (x, target) {
-                                (a, b)
-                                    // TODO: this should be guaranteed by static analysis
-                                    if match b {
-                                        TransmuteTarget::None => Some(std::mem::size_of::<none>()),
-                                        Bool => Some(std::mem::size_of::<bool>()),
-                                        Byte => Some(std::mem::size_of::<byte>()),
-                                        Uint => Some(std::mem::size_of::<uint>()),
-                                        Sint => Some(std::mem::size_of::<sint>()),
-                                        Flpt => Some(std::mem::size_of::<flpt>()),
-                                        Char => Some(std::mem::size_of::<char>()),
-                                        Fail | Text => None,
-                                    }
-                                    .is_some_and(|b| {
-                                        b == match &a {
-                                            Value::None => std::mem::size_of::<none>(),
-                                            Value::Fail(x) => std::mem::size_of_val(x),
-                                            Value::Bool(_) => std::mem::size_of::<bool>(),
-                                            Value::Byte(_) => std::mem::size_of::<byte>(),
-                                            Value::Uint(_) => std::mem::size_of::<uint>(),
-                                            Value::Sint(_) => std::mem::size_of::<sint>(),
-                                            Value::Flpt(_) => std::mem::size_of::<flpt>(),
-                                            Value::Char(_) => std::mem::size_of::<char>(),
-                                            Value::Text(x) => std::mem::size_of_val(x),
-                                            Value::Var(_) => {
-                                                unreachable!("should have been unraveled")
-                                            }
-                                            Value::View { .. } => todo!("view size"), // TODO
-                                        }
-                                    }) =>
-                                {
-                                    match b {
-                                        // every zst is equivalent to none
-                                        TransmuteTarget::None => Value::None,
-                                        Fail => Value::Fail(todo!()),
-                                        Bool => Value::Bool(todo!()),
-                                        Byte => Value::Byte(todo!()),
-                                        Uint => Value::Uint(todo!()),
-                                        Sint => Value::Sint(todo!()),
-                                        Flpt => Value::Flpt(todo!()),
-                                        Char => Value::Char(todo!()),
-                                        Text => Value::Text(todo!()),
-                                    }
+                            // TODO: this should be guaranteed by static analysis
+                            let value_size = match &x {
+                                Value::None => std::mem::size_of::<none>(),
+                                Value::Fail(x) => std::mem::size_of_val(x),
+                                Value::Bool(_) => std::mem::size_of::<bool>(),
+                                Value::Byte(_) => std::mem::size_of::<byte>(),
+                                Value::Uint(_) => std::mem::size_of::<uint>(),
+                                Value::Sint(_) => std::mem::size_of::<sint>(),
+                                Value::Flpt(_) => std::mem::size_of::<flpt>(),
+                                Value::Char(_) => std::mem::size_of::<char>(),
+                                Value::Text(x) => std::mem::size_of_val(x),
+                                Value::Var(_) => {
+                                    unreachable!("should have been unraveled")
                                 }
-
-                                (Value::Var(_), _) => unreachable!("should have been unraveled"),
-
-                                (Value::View { .. }, Bool) => todo!(),
-                                (Value::View { .. }, Byte) => todo!(),
-                                (Value::View { .. }, Uint) => todo!(),
-                                (Value::View { .. }, Sint) => todo!(),
-                                (Value::View { .. }, Flpt) => todo!(),
-                                (Value::View { .. }, Char) => todo!(),
-
-                                (a, b) => {
-                                    let (name1, size1) = match &a {
-                                        Value::None => ("none", Some(std::mem::size_of::<none>())),
-                                        Value::Fail(_) => ("fail", None),
-                                        Value::Bool(_) => {
-                                            ("bool", Some(std::mem::size_of::<bool>()))
-                                        }
-                                        Value::Byte(_) => {
-                                            ("byte", Some(std::mem::size_of::<byte>()))
-                                        }
-                                        Value::Uint(_) => {
-                                            ("uint", Some(std::mem::size_of::<uint>()))
-                                        }
-                                        Value::Sint(_) => {
-                                            ("sint", Some(std::mem::size_of::<sint>()))
-                                        }
-                                        Value::Flpt(_) => {
-                                            ("flpt", Some(std::mem::size_of::<flpt>()))
-                                        }
-                                        Value::Char(_) => {
-                                            ("char", Some(std::mem::size_of::<char>()))
-                                        }
-                                        Value::Text(_) => ("text", None),
-                                        Value::View { .. } => ("view", None),
-                                        Value::Var(_) => unreachable!("should have been unraveled"),
-                                    };
-                                    let (name2, size2): (&str, Option<usize>) = match b {
-                                        TransmuteTarget::None => {
-                                            ("none", Some(std::mem::size_of::<none>()))
-                                        }
-                                        Fail => ("fail", None),
-                                        Bool => ("bool", Some(std::mem::size_of::<bool>())),
-                                        Byte => ("byte", Some(std::mem::size_of::<byte>())),
-                                        Uint => ("uint", Some(std::mem::size_of::<uint>())),
-                                        Sint => ("sint", Some(std::mem::size_of::<sint>())),
-                                        Flpt => ("flpt", Some(std::mem::size_of::<flpt>())),
-                                        Char => ("char", Some(std::mem::size_of::<char>())),
-                                        Text => ("text", None),
-                                    };
-                                    todo!(
-                                        "error: incompatible layout: {name1} is {} but {name2} is {}",
-                                        if let Some(n) = size1 {
-                                            format!("{n} byte{}", if n == 1 { "" } else { "s" })
-                                        } else {
-                                            "dynamically-sized".to_owned()
-                                        },
-                                        if let Some(n) = size2 {
-                                            format!("{n} byte{}", if n == 1 { "" } else { "s" })
-                                        } else {
-                                            "dynamically-sized".to_owned()
-                                        }
-                                    )
-                                }
+                                Value::View { .. } => todo!("view size"), // TODO
+                            };
+                            let target_size = match target {
+                                TransmuteTarget::None => Some(std::mem::size_of::<none>()),
+                                Bool => Some(std::mem::size_of::<bool>()),
+                                Byte => Some(std::mem::size_of::<byte>()),
+                                Uint => Some(std::mem::size_of::<uint>()),
+                                Sint => Some(std::mem::size_of::<sint>()),
+                                Flpt => Some(std::mem::size_of::<flpt>()),
+                                Char => Some(std::mem::size_of::<char>()),
+                                Fail | Text => None,
+                            };
+                            #[expect(
+                                clippy::redundant_else,
+                                reason = "the todo!() will be replaced with a value"
+                            )]
+                            if target_size.is_some_and(|x| value_size == x) {
+                                todo!("transmutation")
+                            } else {
+                                let value_type = match &x {
+                                    Value::None => "none",
+                                    Value::Fail(_) => "fail",
+                                    Value::Bool(_) => "bool",
+                                    Value::Byte(_) => "byte",
+                                    Value::Uint(_) => "uint",
+                                    Value::Sint(_) => "sint",
+                                    Value::Flpt(_) => "flpt",
+                                    Value::Char(_) => "char",
+                                    Value::Text(_) => "text",
+                                    Value::View { .. } => "view",
+                                    Value::Var(_) => unreachable!("should have been unraveled"),
+                                };
+                                let target_type = match target {
+                                    TransmuteTarget::None => "none",
+                                    Fail => "fail",
+                                    Bool => "bool",
+                                    Byte => "byte",
+                                    Uint => "uint",
+                                    Sint => "sint",
+                                    Flpt => "flpt",
+                                    Char => "char",
+                                    Text => "text",
+                                };
+                                todo!(
+                                    "error: incompatible layout: {value_type} is {value_size} byte{} but {target_type} is {}",
+                                    if value_size == 1 { "" } else { "s" },
+                                    if let Some(n) = target_size {
+                                        format!("{n} byte{}", if n == 1 { "" } else { "s" })
+                                    } else {
+                                        "dynamically-sized".to_owned()
+                                    }
+                                )
                             }
                         }
 
