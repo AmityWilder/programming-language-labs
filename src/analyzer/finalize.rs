@@ -1142,8 +1142,18 @@ impl hir::PickExpr<hir::FinalPass> {
                 }
             }
         }
+
         // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
-        let remap_is_identity = intermediate.array_windows::<2>().all(|[a, b]| a < b);
+        let remap = if BTreeSet::from_iter(intermediate.iter()).len() == intermediate.len() {
+            if !intermediate.is_sorted() {
+                // all that's needed to make it an identity is for it to be sorted
+                let thens = intermediate.iter().map(|i| thens[*i]);
+            }
+            // remap is identity
+            None
+        } else {
+            Some(intermediate.into_boxed_slice())
+        };
 
         #[cfg(all(debug_assertions, false))]
         println!("patterns: {pats:#?}");
@@ -1340,7 +1350,7 @@ impl hir::PickExpr<hir::FinalPass> {
         Ok(mir::Branch::Table(mir::JumpTable {
             expr,
             transformer,
-            remap: (!remap_is_identity).then(|| intermediate.into_boxed_slice()),
+            remap,
             default_var: default_param,
             thens: thens.into_boxed_slice(),
         }))
