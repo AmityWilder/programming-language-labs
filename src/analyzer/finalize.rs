@@ -1145,9 +1145,19 @@ impl hir::PickExpr<hir::FinalPass> {
 
         // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
         let remap = if BTreeSet::from_iter(intermediate.iter()).len() == intermediate.len() {
+            // every element in `intermediate` is unique
             if !intermediate.is_sorted() {
                 // all that's needed to make it an identity is for it to be sorted
-                let thens = intermediate.iter().map(|i| thens[*i]);
+                thens = intermediate
+                    .into_iter()
+                    .map(|i| {
+                        #[expect(
+                            clippy::indexing_slicing,
+                            reason = "intermediate should have as many outputs as thens"
+                        )]
+                        std::mem::take(&mut thens[i])
+                    })
+                    .collect();
             }
             // remap is identity
             None
