@@ -459,6 +459,8 @@ pub struct Case {
 pub struct JumpTable {
     pub expr: Expr,
     pub transformer: JumpLookup,
+    /// Converts the output of `transformer` to an index in `thens`
+    pub remap: Option<Box<[usize]>>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
     pub default_var: Option<EnvId>,
     pub thens: Box<[Block]>,
@@ -471,13 +473,21 @@ impl JumpTable {
         let Self {
             expr,
             transformer,
+            remap,
             default_var,
             thens,
         } = self;
         // TODO: assign the default case variable
         let val = expr.eval(funs, env)?;
         let val = env.get_read(val).expect("invalid ID");
-        let idx = transformer.find(&val);
+        let mut idx = transformer.find(&val);
+        if let Some(remap) = remap {
+            assert!(
+                idx < remap.len(),
+                "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
+            );
+            idx = remap[idx];
+        }
         assert!(
             idx < thens.len(),
             "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"

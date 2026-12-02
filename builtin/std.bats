@@ -23,28 +23,15 @@ fun starts_with_text(s: text, pat: text) -> bool {
 fun is_ascii_digit(c: char) -> bool {
     // TODO: update with range/or-patterns
     pick c {
-        '0' => true,
-        '1' => true,
-        '2' => true,
-        '3' => true,
-        '4' => true,
-        '5' => true,
-        '6' => true,
-        '7' => true,
-        '8' => true,
-        '9' => true,
-        or _ => fals,
+        '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => { true }
+        or _ => { fals }
     }
 }
 
 fun is_ascii_whitespace(c: char) -> bool {
     // TODO: update with or-patterns
     pick c {
-        '\t' => true,
-        '\n' => true,
-        '\x0C' => true,
-        '\r' => true,
-        ' ' => true,
-        or _ => fals,
+        '\t' | '\n' | '\x0C' | '\r' | ' ' => { true }
+        or _ => { fals }
     }
 }

@@ -679,9 +679,17 @@ impl MirDisplay for mir::JumpTable {
         let Self {
             expr,
             transformer,
+            remap,
             default_var,
             thens,
         } = self;
+        if remap.is_some() {
+            write!(
+                f,
+                "{} (",
+                SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
+            )?;
+        }
         write!(
             f,
             "{} ",
@@ -720,6 +728,19 @@ impl MirDisplay for mir::JumpTable {
             mir::JumpLookup::Chars(x) => (x, expr).fmt(f)?,
 
             mir::JumpLookup::Strings(x) => (x, expr).fmt(f)?,
+        }
+        if let Some(remap) = remap {
+            f.write_str(" ")?;
+            let mut f = MirBlock::new(f);
+            for (i, x) in remap.iter().enumerate() {
+                f.entry_with(|f| {
+                    let style = SYNTAX_STYLE_ANSI.read().number_literal;
+                    write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())?;
+                    write!(f, " {} ", Punctuation::FatArrow)?;
+                    write!(f, "{}{x}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())
+                });
+            }
+            f.finish()?;
         }
         f.write_str(" ")?;
         let mut f = MirBlock::new(f);
