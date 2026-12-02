@@ -796,11 +796,11 @@ impl hir::LinkedLiteral {
 impl hir::Sequence<hir::FinalPass> {
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
-        source: &SourceMap,
-        file: FileId,
-        env: &mut ScopeEnvironment,
-        diagnostics: &mut Vec<Diagnostic>,
+        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _source: &SourceMap,
+        _file: FileId,
+        _env: &mut ScopeEnvironment,
+        _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<mir::Expr, CheckDiagnostics> {
         let Self { items } = self;
         todo!("mir sequence")
@@ -942,6 +942,7 @@ impl hir::PickExpr<hir::FinalPass> {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        // TODO: how will or-patterns be grouped and sorted?
         arms.sort_by(|(a, _), (b, _)| match (a, b) {
             (hir::PickPattern::Literal(a), hir::PickPattern::Literal(b)) => {
                 match (&a.val, &b.val) {
@@ -1496,7 +1497,7 @@ impl hir::SkipStmt<hir::FinalPass> {
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
-        file: FileId,
+        _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<mir::Skip, CheckDiagnostics> {

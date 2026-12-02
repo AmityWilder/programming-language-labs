@@ -916,6 +916,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     pub fn pick_arm(&mut self) -> Result<ast::PickArm> {
         push_parse_call!(self, "pick_arm");
         self.pick_pattern()
+            .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
             .and_then(|pattern| {
                 Ok(ast::PickArm {
                     pattern,
@@ -928,24 +929,55 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "pick_arm", x))
     }
 
-    /// `pick_pattern -> literal | ( "or" )? bind_pattern`
-    pub fn pick_pattern(&mut self) -> Result<ast::PickPattern> {
+    /// `pick_pattern -> default_pattern | or_pattern`
+    pub fn pick_pattern(&mut self) -> Option<Result<ast::PickPattern>> {
         push_parse_call!(self, "pick_pattern");
-        self.literal()
-            .map(ast::PickPattern::Literal)
-            .map(Ok)
-            .or_else(|| {
-                self.pull_if_eq(Keyword::Or)
-                    .map(|kw| {
-                        Ok(ast::PickPattern::Default(ast::PickPatternDefault {
-                            kw,
-                            name: self.try_pull_eq(TokenKind::Ident)?,
-                        }))
-                    })
-                    .or_else(|| self.non_me_variable().map_inner(ast::PickPattern::Constant))
-            })
-            .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
+        self.default_pattern()
+            .map_inner(ast::PickPattern::Default)
+            .or_else(|| self.or_pattern().map_inner(ast::PickPattern::Values))
             .inspect_always(|x| pop_parse_call!(self, "pick_pattern", x))
+    }
+
+    /// `or_pattern -> pick_value_pattern ( "|" pick_value_pattern )*`
+    pub fn or_pattern(&mut self) -> Option<Result<ast::OrPattern>> {
+        push_parse_call!(self, "or_pattern");
+        self.pick_value_pattern()
+            .map(|res| {
+                let mut options = vec![res?];
+                while self.pull_if_eq(Punctuation::Or).is_some() {
+                    options.push(
+                        self.pick_value_pattern()
+                            .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))?,
+                    );
+                }
+                Ok(ast::OrPattern { options })
+            })
+            .inspect_always(|x| pop_parse_call!(self, "or_pattern", x))
+    }
+
+    /// `pick_value_pattern -> literal | non_me_variable`
+    pub fn pick_value_pattern(&mut self) -> Option<Result<ast::PickPatternValue>> {
+        push_parse_call!(self, "pick_value_pattern");
+        self.literal()
+            .map(|x| Ok(ast::PickPatternValue::Literal(x)))
+            .or_else(|| {
+                self.non_me_variable()
+                    .map_inner(ast::PickPatternValue::Constant)
+            })
+            .inspect_always(|x| pop_parse_call!(self, "pick_value_pattern", x))
+    }
+
+    /// `default_pattern -> ( "or" )? IDENT`
+    pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault>> {
+        push_parse_call!(self, "default_pattern");
+        self.pull_if_eq(Keyword::Or)
+            .map(|kw| {
+                Ok(ast::PickPatternDefault {
+                    kw,
+                    name: self.try_pull_eq(TokenKind::Ident)?,
+                })
+            })
+            .inspect_always(|x| pop_parse_call!(self, "default_pattern", x))
     }
 
     /// `if_statement -> "if" expression block_statement ( or_statement )?`

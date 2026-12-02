@@ -1604,10 +1604,47 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrPattern {
+    /// Must have at least 1 elements.
+    /// Separated by `|` (which is not stored)
+    pub options: Vec<PickPatternValue>,
+}
+
+impl AstNode for OrPattern {
+    fn span_start(&self) -> uspan {
+        self.options
+            .first()
+            .expect("or-pattern should have at least 2 elements")
+            .span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.options
+            .last()
+            .expect("or-pattern should have at least 2 elements")
+            .span_end()
+    }
+}
+
+impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
+    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+        let Self { options } = self;
+        for option in options {
+            option.visit_spans(brack_depth, visit);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum PickPattern {
+pub enum PickPatternValue {
     Constant(Variable),
     Literal(Literal),
+}
+
+#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
+pub enum PickPattern {
+    Values(OrPattern),
     Default(PickPatternDefault),
 }
 

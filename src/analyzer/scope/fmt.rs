@@ -1483,6 +1483,43 @@ impl<S: hir::HirPass> HirDisplay for hir::PickArm<S> {
     }
 }
 
+impl<S: hir::HirPass> HirDisplay for hir::PickPatternValue<S> {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        match self {
+            Self::Constant(inner) => inner.fmt(source, file, env, f),
+            Self::Literal(inner) => inner.fmt(source, file, env, f),
+        }
+    }
+}
+
+impl<S: hir::HirPass> HirDisplay for hir::OrPattern<S> {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        let Self { options } = self;
+        let mut has_prev = false;
+        for option in options {
+            if has_prev {
+                f.write_str(" | ")?;
+            } else {
+                has_prev = true;
+            }
+            option.fmt(source, file, env, f)?;
+        }
+        Ok(())
+    }
+}
+
 impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
     fn fmt(
         &self,
@@ -1492,9 +1529,8 @@ impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         match self {
-            hir::PickPattern::Constant(inner) => inner.fmt(source, file, env, f),
-            hir::PickPattern::Literal(inner) => inner.fmt(source, file, env, f),
-            hir::PickPattern::Default(inner) => inner.fmt(source, file, env, f),
+            Self::Values(inner) => inner.fmt(source, file, env, f),
+            Self::Default(inner) => inner.fmt(source, file, env, f),
         }
     }
 }

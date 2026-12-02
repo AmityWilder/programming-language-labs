@@ -472,13 +472,28 @@ impl LispDisplay for ast::PickArm {
     }
 }
 
-impl LispDisplay for ast::PickPattern {
+impl LispDisplay for ast::PickPatternValue {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Constant(inner) => inner.fmt(source, f),
             Self::Literal(inner) => inner.fmt(source, f),
+        }
+    }
+}
+
+impl LispDisplay for ast::PickPattern {
+    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Values(inner) => inner.fmt(source, f),
             Self::Default(inner) => inner.fmt(source, f),
         }
+    }
+}
+
+impl LispDisplay for ast::OrPattern {
+    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { options } = self;
+        todo!("format `or` pattern")
     }
 }
 

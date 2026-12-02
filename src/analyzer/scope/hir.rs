@@ -1057,8 +1057,7 @@ where
 
 #[derive(Debug)]
 pub enum PickPattern<S: HirPass> {
-    Constant(S::ItemRef),
-    Literal(S::Literal),
+    Values(OrPattern<S>),
     Default(S::VarDcl),
 }
 
@@ -1069,8 +1068,7 @@ where
     type Output = PickPattern<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         match self {
-            Self::Constant(x) => visitor.visit_item_ref(x).map(PickPattern::Constant),
-            Self::Literal(x) => visitor.visit_literal(x).map(PickPattern::Literal),
+            Self::Values(x) => x.walk(visitor).map(PickPattern::Values),
             Self::Default(x) => visitor.visit_var_dcl(x).map(PickPattern::Default),
         }
     }
@@ -1079,9 +1077,65 @@ where
 impl From<ast::PickPattern> for PickPattern<UnlinkedPass> {
     fn from(value: ast::PickPattern) -> Self {
         match value {
-            ast::PickPattern::Constant(x) => Self::Constant(x.into()),
-            ast::PickPattern::Literal(x) => Self::Literal(x.into()),
+            ast::PickPattern::Values(x) => Self::Values(x.into()),
             ast::PickPattern::Default(x) => Self::Default(x.into()),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct OrPattern<S: HirPass> {
+    /// Must have at least 2 elements, and they cannot contain a default pattern
+    pub options: Vec<PickPatternValue<S>>,
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for OrPattern<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OrPattern<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { options } = self;
+        let options = options
+            .into_iter()
+            .map(|option| option.walk(visitor))
+            .collect::<Result<Vec<_>, _>>();
+        Ok(OrPattern { options: options? })
+    }
+}
+
+impl From<ast::OrPattern> for OrPattern<UnlinkedPass> {
+    fn from(ast::OrPattern { options }: ast::OrPattern) -> Self {
+        Self {
+            options: options.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum PickPatternValue<S: HirPass> {
+    Constant(S::ItemRef),
+    Literal(S::Literal),
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for PickPatternValue<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickPatternValue<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Constant(x) => visitor.visit_item_ref(x).map(PickPatternValue::Constant),
+            Self::Literal(x) => visitor.visit_literal(x).map(PickPatternValue::Literal),
+        }
+    }
+}
+
+impl From<ast::PickPatternValue> for PickPatternValue<UnlinkedPass> {
+    fn from(value: ast::PickPatternValue) -> Self {
+        match value {
+            ast::PickPatternValue::Constant(x) => Self::Constant(x.into()),
+            ast::PickPatternValue::Literal(x) => Self::Literal(x.into()),
         }
     }
 }
