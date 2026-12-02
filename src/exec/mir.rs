@@ -392,9 +392,9 @@ impl Dfer {
                 debug_assert_eq!(value, Value::None, "non-none dfer result in skip");
             }
             match label {
-                // failure has been absolved
                 ControlFlow::Ok(()) => ControlFlow::Ok(value),
-                ControlFlow::Err(()) => unreachable!(),
+                // failure has been absolved
+                ControlFlow::Err(()) => ControlFlow::Ok(Value::None),
                 ControlFlow::Skip { label } => ControlFlow::Skip { label },
                 ControlFlow::Break { label, value: () } => ControlFlow::Break { label, value },
                 ControlFlow::Return(()) => ControlFlow::Return(value),
@@ -602,8 +602,10 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                             .read()
                             .number_literal
                             .style(&pattern.offset),
-                        // TODO: this isn't very clear
-                        SYNTAX_STYLE_ANSI.read().language_variable.style("_"),
+                        SYNTAX_STYLE_ANSI
+                            .read()
+                            .language_variable
+                            .style("{pick argument}"),
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal
@@ -869,6 +871,7 @@ impl std::fmt::Display for DisplayMagic<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum JumpLookup {
+    None,
     Bools,
     Bytes(JumpClusters<byte>),
     Uints(JumpClusters<uint>),
@@ -880,6 +883,8 @@ pub enum JumpLookup {
 impl JumpLookup {
     fn find(&self, val: &Value) -> usize {
         match self {
+            Self::None => (!matches!(val, Value::None)).into(),
+
             Self::Bools => match val {
                 Value::Bool(x) => *x,
                 _ => panic!("{STATIC_GUARANTEE}"),

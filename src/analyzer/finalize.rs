@@ -573,13 +573,13 @@ impl hir::Conversion<hir::FinalPass> {
                         hir::PrimitiveType::None => todo!("error: cannot convert to `none`"),
                         hir::PrimitiveType::Nevr => todo!("error: cannot convert to `nevr`"),
                         hir::PrimitiveType::Fail => todo!("error: cannot convert to `fail`"),
-                        hir::PrimitiveType::Bool => BuiltinConversion::ToBool,
-                        hir::PrimitiveType::Byte => BuiltinConversion::ToByte,
-                        hir::PrimitiveType::Uint => BuiltinConversion::ToUint,
-                        hir::PrimitiveType::Sint => BuiltinConversion::ToSint,
-                        hir::PrimitiveType::Flpt => BuiltinConversion::ToFlpt,
-                        hir::PrimitiveType::Char => BuiltinConversion::ToChar,
-                        hir::PrimitiveType::Text => BuiltinConversion::ToText,
+                        hir::PrimitiveType::Bool => BuiltinConversion::Bool,
+                        hir::PrimitiveType::Byte => BuiltinConversion::Byte,
+                        hir::PrimitiveType::Uint => BuiltinConversion::Uint,
+                        hir::PrimitiveType::Sint => BuiltinConversion::Sint,
+                        hir::PrimitiveType::Flpt => BuiltinConversion::Flpt,
+                        hir::PrimitiveType::Char => BuiltinConversion::Char,
+                        hir::PrimitiveType::Text => BuiltinConversion::Text,
                     };
 
                     mir::BuiltinOp::Convert(
@@ -1091,9 +1091,9 @@ impl hir::PickExpr<hir::FinalPass> {
         );
         let transformer = match pats.first().expect("should be caught by parser") {
             hir::PickPattern::Literal(x) => match &x.val {
-                LitVal::None => todo!("jump with `none`"),
+                LitVal::None => mir::JumpLookup::None,
 
-                LitVal::Bool(_) => todo!("pick bools"),
+                LitVal::Bool(_) => todo!("need to check if every case is covered"),
 
                 LitVal::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
                     pats.into_iter()

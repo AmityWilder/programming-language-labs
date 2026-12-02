@@ -11,19 +11,19 @@ mod inner {
         exec::{ControlFlow, EnvId, funcs::FuncTable},
         lex::token::{keyword::Keyword, punc::Punctuation},
         spec_ops::{BitRotate as _, BitShift as _},
-        types::{flpt, sint, uint},
+        types::{byte, flpt, none, sint, uint},
     };
     use std::ops::FromResidual as _;
 
     #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
     pub enum BuiltinConversion {
-        ToBool,
-        ToByte,
-        ToUint,
-        ToSint,
-        ToFlpt,
-        ToChar,
-        ToText,
+        Bool,
+        Byte,
+        Uint,
+        Sint,
+        Flpt,
+        Char,
+        Text,
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
@@ -34,7 +34,17 @@ mod inner {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
-    pub struct TransmuteTarget; // TODO
+    pub enum TransmuteTarget {
+        None,
+        Fail,
+        Bool,
+        Byte,
+        Uint,
+        Sint,
+        Flpt,
+        Char,
+        Text,
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
     pub enum BuiltinOp {
@@ -212,15 +222,18 @@ mod inner {
                                 (Self::Incr | Self::Decr, Value::None) => Value::None,
 
                                 // increment
-                                (Self::Incr, var @ &mut Value::Byte(n)) => {
-                                    std::mem::replace(var, Value::Byte(n + 1))
-                                }
-                                (Self::Incr, var @ &mut Value::Uint(n)) => {
-                                    std::mem::replace(var, Value::Uint(n + 1))
-                                }
-                                (Self::Incr, var @ &mut Value::Sint(n)) => {
-                                    std::mem::replace(var, Value::Sint(n + 1))
-                                }
+                                (Self::Incr, var @ &mut Value::Byte(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_add(1).map_or(Value::None, Value::Byte),
+                                ),
+                                (Self::Incr, var @ &mut Value::Uint(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_add(1).map_or(Value::None, Value::Uint),
+                                ),
+                                (Self::Incr, var @ &mut Value::Sint(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_add(1).map_or(Value::None, Value::Sint),
+                                ),
                                 (Self::Incr, Value::Text(s)) => {
                                     if s.is_empty() {
                                         Value::None
@@ -243,15 +256,18 @@ mod inner {
                                 (Self::Incr, x) => todo!("error: unsupported: {x:?}++"),
 
                                 // decrement
-                                (Self::Decr, var @ &mut Value::Byte(n)) => {
-                                    std::mem::replace(var, Value::Byte(n - 1))
-                                }
-                                (Self::Decr, var @ &mut Value::Uint(n)) => {
-                                    std::mem::replace(var, Value::Uint(n - 1))
-                                }
-                                (Self::Decr, var @ &mut Value::Sint(n)) => {
-                                    std::mem::replace(var, Value::Sint(n - 1))
-                                }
+                                (Self::Decr, var @ &mut Value::Byte(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_sub(1).map_or(Value::None, Value::Byte),
+                                ),
+                                (Self::Decr, var @ &mut Value::Uint(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_sub(1).map_or(Value::None, Value::Uint),
+                                ),
+                                (Self::Decr, var @ &mut Value::Sint(n)) => std::mem::replace(
+                                    var,
+                                    n.checked_sub(1).map_or(Value::None, Value::Sint),
+                                ),
                                 (Self::Decr, Value::Text(s)) => {
                                     // TBD: is it intuitive for `--` to be `next_back`?
                                     if let Some(ch) = s.pop() {
@@ -376,29 +392,29 @@ mod inner {
                                 let res = match (x, target) {
                                     // identity
                                     // TODO: make this a warning in static analysis
-                                    (x @ Value::Bool(_), ToBool)
-                                    | (x @ Value::Byte(_), ToByte)
-                                    | (x @ Value::Uint(_), ToUint)
-                                    | (x @ Value::Sint(_), ToSint)
-                                    | (x @ Value::Flpt(_), ToFlpt)
-                                    | (x @ Value::Char(_), ToChar)
-                                    | (x @ Value::Text(_), ToText) => break 'infallible x,
+                                    (x @ Value::Bool(_), Bool)
+                                    | (x @ Value::Byte(_), Byte)
+                                    | (x @ Value::Uint(_), Uint)
+                                    | (x @ Value::Sint(_), Sint)
+                                    | (x @ Value::Flpt(_), Flpt)
+                                    | (x @ Value::Char(_), Char)
+                                    | (x @ Value::Text(_), Text) => break 'infallible x,
 
                                     // default
                                     (Value::None, _) => {
                                         break 'infallible match target {
-                                            ToBool => Value::Bool(Default::default()),
-                                            ToByte => Value::Byte(Default::default()),
-                                            ToUint => Value::Uint(Default::default()),
-                                            ToSint => Value::Sint(Default::default()),
-                                            ToFlpt => Value::Flpt(Default::default()),
-                                            ToChar => Value::Char(Default::default()),
-                                            ToText => Value::Text(Default::default()),
+                                            Bool => Value::Bool(Default::default()),
+                                            Byte => Value::Byte(Default::default()),
+                                            Uint => Value::Uint(Default::default()),
+                                            Sint => Value::Sint(Default::default()),
+                                            Flpt => Value::Flpt(Default::default()),
+                                            Char => Value::Char(Default::default()),
+                                            Text => Value::Text(Default::default()),
                                         };
                                     }
 
                                     // stringify
-                                    (x, ToText) => {
+                                    (x, Text) => {
                                         break 'infallible Value::Text(match x {
                                             Value::None => Keyword::None.as_str().to_owned(),
                                             Value::Fail(e) => e.to_string(),
@@ -425,131 +441,131 @@ mod inner {
 
                                     // parse
                                     (Value::Text(s), target) => match target {
-                                        ToBool => s
+                                        Bool => s
                                             .parse()
                                             .map(Value::Bool)
                                             .map_err(|_| Failure::ParseBool),
-                                        ToByte => s
+                                        Byte => s
                                             .parse()
                                             .map(Value::Byte)
                                             .map_err(|_| Failure::ParseInt),
-                                        ToUint => s
+                                        Uint => s
                                             .parse()
                                             .map(Value::Uint)
                                             .map_err(|_| Failure::ParseInt),
-                                        ToSint => s
+                                        Sint => s
                                             .parse()
                                             .map(Value::Sint)
                                             .map_err(|_| Failure::ParseInt),
-                                        ToFlpt => s
+                                        Flpt => s
                                             .parse()
                                             .map(Value::Flpt)
                                             .map_err(|_| Failure::ParseFlt),
-                                        ToChar => s
+                                        Char => s
                                             .parse()
                                             .map(Value::Char)
                                             .map_err(|_| Failure::ParseChar),
-                                        ToText => unreachable!("identity"),
+                                        Text => unreachable!("identity"),
                                     },
 
                                     (Value::Fail(e), _) => Err(e),
 
-                                    (Value::Bool(x), ToByte) => {
+                                    (Value::Bool(x), Byte) => {
                                         break 'infallible Value::Byte(x.into());
                                     }
-                                    (Value::Bool(x), ToUint) => {
+                                    (Value::Bool(x), Uint) => {
                                         break 'infallible Value::Uint(x.into());
                                     }
-                                    (Value::Bool(x), ToSint) => {
+                                    (Value::Bool(x), Sint) => {
                                         break 'infallible Value::Sint(x.into());
                                     }
-                                    (Value::Bool(x), ToFlpt) => {
+                                    (Value::Bool(x), Flpt) => {
                                         break 'infallible Value::Flpt(x.into());
                                     }
 
-                                    (Value::Byte(x), ToBool) => x
+                                    (Value::Byte(x), Bool) => x
                                         .try_into()
                                         .map(Value::Bool)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Byte(x), ToUint) => {
+                                    (Value::Byte(x), Uint) => {
                                         break 'infallible Value::Uint(x.into());
                                     }
-                                    (Value::Byte(x), ToSint) => {
+                                    (Value::Byte(x), Sint) => {
                                         break 'infallible Value::Sint(x.into());
                                     }
-                                    (Value::Byte(x), ToFlpt) => {
+                                    (Value::Byte(x), Flpt) => {
                                         break 'infallible Value::Flpt(x.into());
                                     }
-                                    (Value::Byte(x), ToChar) => {
+                                    (Value::Byte(x), Char) => {
                                         break 'infallible Value::Char(x.into());
                                     }
 
-                                    (Value::Uint(x), ToBool) => match x {
+                                    (Value::Uint(x), Bool) => match x {
                                         0 => Ok(Value::Bool(false)),
                                         1 => Ok(Value::Bool(true)),
                                         _ => Err(Failure::TryFromInt),
                                     },
-                                    (Value::Uint(x), ToByte) => x
+                                    (Value::Uint(x), Byte) => x
                                         .try_into()
                                         .map(Value::Byte)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Uint(x), ToSint) => x
+                                    (Value::Uint(x), Sint) => x
                                         .try_into()
                                         .map(Value::Sint)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Uint(x), ToFlpt) => {
+                                    (Value::Uint(x), Flpt) => {
                                         // TODO: truncation? loss of precision?
                                         break 'infallible Value::Flpt(x as flpt);
                                     }
-                                    (Value::Uint(x), ToChar) => x
+                                    (Value::Uint(x), Char) => x
                                         .try_into()
                                         .ok()
                                         .and_then(char::from_u32)
                                         .map(Value::Char)
                                         .ok_or(Failure::TryFromInt),
 
-                                    (Value::Sint(x), ToBool) => match x {
+                                    (Value::Sint(x), Bool) => match x {
                                         0 => Ok(Value::Bool(false)),
                                         1 => Ok(Value::Bool(true)),
                                         _ => Err(Failure::TryFromInt),
                                     },
-                                    (Value::Sint(x), ToByte) => x
+                                    (Value::Sint(x), Byte) => x
                                         .try_into()
                                         .map(Value::Byte)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Sint(x), ToUint) => x
+                                    (Value::Sint(x), Uint) => x
                                         .try_into()
                                         .map(Value::Uint)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Sint(x), ToFlpt) => x
+                                    (Value::Sint(x), Flpt) => x
                                         .try_into()
                                         .map(Value::Uint)
                                         .map_err(|_| Failure::TryFromInt),
 
-                                    (Value::Flpt(x), ToUint) => {
+                                    (Value::Flpt(x), Uint) => {
                                         // TODO: truncation? loss of precision?
                                         break 'infallible Value::Uint(x as uint);
                                     }
-                                    (Value::Flpt(x), ToSint) => {
+                                    (Value::Flpt(x), Sint) => {
                                         // TODO: truncation? loss of precision?
                                         break 'infallible Value::Sint(x as sint);
                                     }
 
-                                    (Value::Char(x), ToByte) => x
+                                    (Value::Char(x), Byte) => x
                                         .try_into()
                                         .map(Value::Byte)
                                         // TODO: give this a distinct error(?)
                                         .map_err(|_| Failure::TryFromInt),
-                                    (Value::Char(x), ToUint) => x
+                                    (Value::Char(x), Uint) => x
                                         .to_u32()
                                         .try_into()
                                         .map(Value::Uint)
                                         // TODO: give this a distinct error(?)
                                         .map_err(|_| Failure::TryFromInt),
 
-                                    (a @ (Value::Bool(_) | Value::Sint(_)), b @ ToChar)
-                                    | (a @ Value::Flpt(_), b @ (ToBool | ToByte | ToChar))
-                                    | (a @ Value::Char(_), b @ (ToBool | ToSint | ToFlpt)) => {
+                                    (a @ (Value::Bool(_) | Value::Sint(_)), b @ Char)
+                                    | (a @ Value::Flpt(_), b @ (Bool | Byte | Char))
+                                    | (a @ Value::Char(_), b @ (Bool | Sint | Flpt)) => {
                                         unimplemented!(
                                             "no builtin conversion `{} -:> {}`; should be caught by static analysis",
                                             match a {
@@ -566,13 +582,13 @@ mod inner {
                                                 Value::View { .. } => "view",
                                             },
                                             match b {
-                                                ToBool => "bool",
-                                                ToByte => "byte",
-                                                ToUint => "uint",
-                                                ToSint => "sint",
-                                                ToFlpt => "flpt",
-                                                ToChar => "char",
-                                                ToText => "text",
+                                                Bool => "bool",
+                                                Byte => "byte",
+                                                Uint => "uint",
+                                                Sint => "sint",
+                                                Flpt => "flpt",
+                                                Char => "char",
+                                                Text => "text",
                                             },
                                         )
                                     }
@@ -607,8 +623,118 @@ mod inner {
                             }
                         }
 
-                        Self::Transmute(_target) => {
-                            todo!("transmute")
+                        Self::Transmute(target) => {
+                            // TODO: make this more generalized
+                            use TransmuteTarget::{Bool, Byte, Char, Fail, Flpt, Sint, Text, Uint};
+                            let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
+                            match (x, target) {
+                                (a, b)
+                                    // TODO: this should be guaranteed by static analysis
+                                    if match b {
+                                        TransmuteTarget::None => Some(std::mem::size_of::<none>()),
+                                        Bool => Some(std::mem::size_of::<bool>()),
+                                        Byte => Some(std::mem::size_of::<byte>()),
+                                        Uint => Some(std::mem::size_of::<uint>()),
+                                        Sint => Some(std::mem::size_of::<sint>()),
+                                        Flpt => Some(std::mem::size_of::<flpt>()),
+                                        Char => Some(std::mem::size_of::<char>()),
+                                        Fail | Text => None,
+                                    }
+                                    .is_some_and(|b| {
+                                        b == match &a {
+                                            Value::None => std::mem::size_of::<none>(),
+                                            Value::Fail(x) => std::mem::size_of_val(x),
+                                            Value::Bool(_) => std::mem::size_of::<bool>(),
+                                            Value::Byte(_) => std::mem::size_of::<byte>(),
+                                            Value::Uint(_) => std::mem::size_of::<uint>(),
+                                            Value::Sint(_) => std::mem::size_of::<sint>(),
+                                            Value::Flpt(_) => std::mem::size_of::<flpt>(),
+                                            Value::Char(_) => std::mem::size_of::<char>(),
+                                            Value::Text(x) => std::mem::size_of_val(x),
+                                            Value::Var(_) => {
+                                                unreachable!("should have been unraveled")
+                                            }
+                                            Value::View { .. } => todo!("view size"), // TODO
+                                        }
+                                    }) =>
+                                {
+                                    match b {
+                                        // every zst is equivalent to none
+                                        TransmuteTarget::None => Value::None,
+                                        Fail => Value::Fail(todo!()),
+                                        Bool => Value::Bool(todo!()),
+                                        Byte => Value::Byte(todo!()),
+                                        Uint => Value::Uint(todo!()),
+                                        Sint => Value::Sint(todo!()),
+                                        Flpt => Value::Flpt(todo!()),
+                                        Char => Value::Char(todo!()),
+                                        Text => Value::Text(todo!()),
+                                    }
+                                }
+
+                                (Value::Var(_), _) => unreachable!("should have been unraveled"),
+
+                                (Value::View { .. }, Bool) => todo!(),
+                                (Value::View { .. }, Byte) => todo!(),
+                                (Value::View { .. }, Uint) => todo!(),
+                                (Value::View { .. }, Sint) => todo!(),
+                                (Value::View { .. }, Flpt) => todo!(),
+                                (Value::View { .. }, Char) => todo!(),
+
+                                (a, b) => {
+                                    let (name1, size1) = match &a {
+                                        Value::None => ("none", Some(std::mem::size_of::<none>())),
+                                        Value::Fail(_) => ("fail", None),
+                                        Value::Bool(_) => {
+                                            ("bool", Some(std::mem::size_of::<bool>()))
+                                        }
+                                        Value::Byte(_) => {
+                                            ("byte", Some(std::mem::size_of::<byte>()))
+                                        }
+                                        Value::Uint(_) => {
+                                            ("uint", Some(std::mem::size_of::<uint>()))
+                                        }
+                                        Value::Sint(_) => {
+                                            ("sint", Some(std::mem::size_of::<sint>()))
+                                        }
+                                        Value::Flpt(_) => {
+                                            ("flpt", Some(std::mem::size_of::<flpt>()))
+                                        }
+                                        Value::Char(_) => {
+                                            ("char", Some(std::mem::size_of::<char>()))
+                                        }
+                                        Value::Text(_) => ("text", None),
+                                        Value::View { .. } => ("view", None),
+                                        Value::Var(_) => unreachable!("should have been unraveled"),
+                                    };
+                                    let (name2, size2): (&str, Option<usize>) = match b {
+                                        TransmuteTarget::None => {
+                                            ("none", Some(std::mem::size_of::<none>()))
+                                        }
+                                        Fail => ("fail", None),
+                                        Bool => ("bool", Some(std::mem::size_of::<bool>())),
+                                        Byte => ("byte", Some(std::mem::size_of::<byte>())),
+                                        Uint => ("uint", Some(std::mem::size_of::<uint>())),
+                                        Sint => ("sint", Some(std::mem::size_of::<sint>())),
+                                        Flpt => ("flpt", Some(std::mem::size_of::<flpt>())),
+                                        Char => ("char", Some(std::mem::size_of::<char>())),
+                                        Text => ("text", None),
+                                    };
+                                    todo!(
+                                        "error: incompatible layout: {name1} is {} but {name2} is {}",
+                                        if let Some(n) = size1 {
+                                            format!("{n} byte{}", if n == 1 { "" } else { "s" })
+                                        } else {
+                                            "dynamically-sized".to_owned()
+                                        },
+                                        if let Some(n) = size2 {
+                                            format!("{n} byte{}", if n == 1 { "" } else { "s" })
+                                        } else {
+                                            "dynamically-sized".to_owned()
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         Self::Inpt => {
@@ -792,9 +918,15 @@ mod inner {
                         Self::Add => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
-                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a + b),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a + b),
-                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a + b),
+                                (Value::Byte(a), Value::Byte(b)) => {
+                                    a.checked_add(b).map_or(Value::None, Value::Byte)
+                                }
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    a.checked_add(b).map_or(Value::None, Value::Uint)
+                                }
+                                (Value::Sint(a), Value::Sint(b)) => {
+                                    a.checked_add(b).map_or(Value::None, Value::Sint)
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a + b),
 
                                 (Value::Text(a), Value::None) => Value::Text(format!("{a}none")),
@@ -821,9 +953,15 @@ mod inner {
                         Self::Sub => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
-                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a - b),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a - b),
-                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a - b),
+                                (Value::Byte(a), Value::Byte(b)) => {
+                                    a.checked_sub(b).map_or(Value::None, Value::Byte)
+                                }
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    a.checked_sub(b).map_or(Value::None, Value::Uint)
+                                }
+                                (Value::Sint(a), Value::Sint(b)) => {
+                                    a.checked_sub(b).map_or(Value::None, Value::Sint)
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a - b),
 
                                 (a, b) => todo!("error: incompatible: {a:?} - {b:?}"),
@@ -832,7 +970,7 @@ mod inner {
                         Self::Neg => {
                             let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
                             match x {
-                                Value::Sint(x) => Value::Sint(-x),
+                                Value::Sint(x) => x.checked_neg().map_or(Value::None, Value::Sint),
                                 Value::Flpt(x) => Value::Flpt(-x),
 
                                 x => todo!("error: unsupported: -{x:?}"),
@@ -841,9 +979,15 @@ mod inner {
                         Self::Mul => {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
-                                (Value::Byte(a), Value::Byte(b)) => Value::Byte(a * b),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(a * b),
-                                (Value::Sint(a), Value::Sint(b)) => Value::Sint(a * b),
+                                (Value::Byte(a), Value::Byte(b)) => {
+                                    a.checked_mul(b).map_or(Value::None, Value::Byte)
+                                }
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    a.checked_mul(b).map_or(Value::None, Value::Uint)
+                                }
+                                (Value::Sint(a), Value::Sint(b)) => {
+                                    a.checked_mul(b).map_or(Value::None, Value::Sint)
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a * b),
 
                                 (a, b) => todo!("error: incompatible: {a:?} * {b:?}"),
@@ -853,14 +997,12 @@ mod inner {
                             let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                             match (a, b) {
                                 (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.pow(b.into())),
-                                (Value::Uint(a), Value::Uint(b)) => Value::Uint(
-                                    b.try_into()
-                                        .map_or_else(|_| todo!("overflow"), |b| a.pow(b)),
-                                ),
-                                (Value::Sint(a), Value::Uint(b)) => Value::Sint(
-                                    b.try_into()
-                                        .map_or_else(|_| todo!("overflow"), |b| a.pow(b)),
-                                ),
+                                (Value::Uint(a), Value::Uint(b)) => {
+                                    b.try_into().map_or(Value::None, |b| Value::Uint(a.pow(b)))
+                                }
+                                (Value::Sint(a), Value::Uint(b)) => {
+                                    b.try_into().map_or(Value::None, |b| Value::Sint(a.pow(b)))
+                                }
                                 (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a.powf(b)),
 
                                 (a, b) => todo!("error: incompatible: {a:?} ** {b:?}"),

@@ -688,6 +688,21 @@ impl MirDisplay for mir::JumpTable {
             SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick)
         )?;
         match transformer {
+            mir::JumpLookup::None => {
+                write!(
+                    f,
+                    "({}(",
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Exists)
+                )?;
+                expr.fmt(f)?;
+                write!(
+                    f,
+                    ")) {} {}",
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+                )?;
+            }
+
             mir::JumpLookup::Bools => {
                 f.write_str("(")?;
                 expr.fmt(f)?;
@@ -721,7 +736,8 @@ impl MirDisplay for mir::JumpTable {
                     )?;
                     default_var.fmt(f)?;
                 } else {
-                    write!(f, "{}", SYNTAX_STYLE_ANSI.read().number_literal.style(i))?;
+                    let style = SYNTAX_STYLE_ANSI.read().number_literal;
+                    write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())?;
                 }
                 write!(f, " {} ", Punctuation::FatArrow)?;
                 x.fmt(f)
