@@ -22,17 +22,17 @@ fun starts_with_text(s: text, pat: text) -> bool {
 
 fun is_ascii_digit(c: char) -> bool {
     // TODO: update with range patterns
-    pick c {
+    give pick c {
         // while this looks expensive because it's 10 separate cases,
         // they're dense, so it actually compiles to just 1 case
         '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => { true }
         or _ => { fals }
-    }
+    };
 }
 
 fun is_ascii_whitespace(c: char) -> bool {
-    pick c {
+    give pick c {
         '\t' | '\n' | '\x0C' | '\r' | ' ' => { true }
         or _ => { fals }
-    }
+    };
 }

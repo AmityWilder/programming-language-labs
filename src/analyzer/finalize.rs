@@ -1126,14 +1126,18 @@ impl hir::PickExpr<hir::FinalPass> {
             debug_assert_eq!(
                 intermediate.len(),
                 pats.len().strict_add(usize::from(default_param.is_some())),
-                "remap should have as many inputs as patterns"
+                "remap should have as many inputs as patterns\
+                \n intermediate: {intermediate:?}"
             );
             if let Some(max) = intermediate.iter().copied().max() {
-                debug_assert_eq!(
-                    max,
-                    thens.len().strict_sub(usize::from(default_param.is_some())),
-                    "remap should have as many outputs as thens"
-                );
+                if cfg!(debug_assertions) {
+                    debug_assert_eq!(
+                        max.checked_add(1).expect("should be an index in `thens`, so adding 1 would make it the length of `thens`"),
+                        thens.len(),
+                        "remap should have as many outputs as thens\
+                        \n intermediate: {intermediate:?}"
+                    );
+                }
                 for i in 0..max {
                     debug_assert!(
                         intermediate.contains(&i),
