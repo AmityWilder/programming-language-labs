@@ -731,16 +731,19 @@ impl MirDisplay for mir::JumpTable {
         }
         if let Some(remap) = remap {
             f.write_str(" ")?;
-            let mut f = MirBlock::new(f);
-            for (i, x) in remap.iter().enumerate() {
-                f.entry_with(|f| {
-                    let style = SYNTAX_STYLE_ANSI.read().number_literal;
-                    write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())?;
-                    write!(f, " {} ", Punctuation::FatArrow)?;
-                    write!(f, "{}{x}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())
-                });
+            {
+                let mut f = MirBlock::new(f);
+                for (i, x) in remap.iter().enumerate() {
+                    f.entry_with(|f| {
+                        let style = SYNTAX_STYLE_ANSI.read().number_literal;
+                        write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())?;
+                        write!(f, " {} ", Punctuation::FatArrow)?;
+                        write!(f, "{}{x}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())
+                    });
+                }
+                f.finish()?;
             }
-            f.finish()?;
+            f.write_str(")")?;
         }
         f.write_str(" ")?;
         let mut f = MirBlock::new(f);
