@@ -594,7 +594,14 @@ impl MirDisplay for mir::Block {
         let mut f = MirBlock::new(f);
         f.entries(stmts);
         if let Some(out) = out.as_deref() {
-            f.entry(out);
+            f.entry_with(|f| {
+                write!(
+                    f,
+                    "{} ",
+                    SYNTAX_STYLE_ANSI.read().flow_keyword.style("implied-out:")
+                )?;
+                out.fmt(f)
+            });
         }
         f.finish()
     }

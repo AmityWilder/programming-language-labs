@@ -1237,14 +1237,15 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                         )
                     })
                     .map(|x| {
-                        let ast::Decl::Stmt(x) = x else {
-                            unreachable!("guarded by pop_if condition")
-                        };
                         ast::Expr::Block(match x {
-                            ast::Stmt::If(x) => ast::BlockExpr::If(Box::new(x)),
-                            ast::Stmt::Pick(x) => ast::BlockExpr::Pick(Box::new(x)),
-                            ast::Stmt::Loop(x) => ast::BlockExpr::Loop(Box::new(x)),
-                            ast::Stmt::Block(x) => ast::BlockExpr::Block(x),
+                            ast::Decl::Stmt(ast::Stmt::If(x)) => ast::BlockExpr::If(Box::new(x)),
+                            ast::Decl::Stmt(ast::Stmt::Pick(x)) => {
+                                ast::BlockExpr::Pick(Box::new(x))
+                            }
+                            ast::Decl::Stmt(ast::Stmt::Loop(x)) => {
+                                ast::BlockExpr::Loop(Box::new(x))
+                            }
+                            ast::Decl::Stmt(ast::Stmt::Block(x)) => ast::BlockExpr::Block(x),
                             _ => unreachable!("guarded by pop_if condition"),
                         })
                     });

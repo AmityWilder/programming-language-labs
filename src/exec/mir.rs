@@ -1059,11 +1059,8 @@ impl Block {
         for stmt in stmts {
             stmt.eval(funs, env)?;
         }
-        if let Some(stmt) = out {
-            stmt.eval(funs, env)
-        } else {
-            ControlFlow::Ok(Value::None)
-        }
+        out.as_deref()
+            .map_or(ControlFlow::Ok(Value::None), |x| x.eval(funs, env))
     }
 }
 
@@ -1077,11 +1074,9 @@ impl Give {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Give::eval({self:?})", file!(), line!());
         let Self { value } = self;
-        match value.eval(funs, env) {
-            ControlFlow::Ok(x) | ControlFlow::Return(x) => ControlFlow::Return(x),
-            ControlFlow::Err(e) => ControlFlow::Err(e),
-            ControlFlow::Skip { .. } => todo!("tried to `skip` outside of a loop"),
-            ControlFlow::Break { .. } => todo!("tried to `done` outside of a loop"),
+        match value.eval(funs, env).into_fun_result() {
+            Ok(x) => ControlFlow::Return(x),
+            Err(e) => ControlFlow::Err(e),
         }
     }
 }
@@ -1098,7 +1093,15 @@ impl Fail {
         match self.value.eval_text(funs, env) {
             ControlFlow::Ok(x) => Failure::Other(x),
             ControlFlow::Err(e) => e,
-            _ => todo!(),
+            res => {
+                let kw = match res {
+                    ControlFlow::Skip { .. } => Keyword::Skip,
+                    ControlFlow::Break { .. } => Keyword::Done,
+                    ControlFlow::Return(_) => Keyword::Give,
+                    ControlFlow::Ok(_) | ControlFlow::Err(_) => unreachable!(),
+                };
+                todo!("error: cannot `{kw}` through a failure")
+            }
         }
     }
 }
@@ -1128,13 +1131,12 @@ impl Done {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Done::eval({self:?})", file!(), line!());
         let Self { label, value } = self;
-        match value.eval(funs, env) {
-            ControlFlow::Ok(value) => ControlFlow::Break {
+        match value.eval(funs, env).into_result() {
+            Ok(value) => ControlFlow::Break {
                 label: *label,
                 value,
             },
-            ControlFlow::Err(e) => ControlFlow::Err(e),
-            _ => todo!(),
+            Err(e) => ControlFlow::Err(e),
         }
     }
 }

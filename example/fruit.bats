@@ -8,8 +8,7 @@ let fruit;
 cord {
     prnt("name a fruit: ");
     prnt; // flush stdout
-    let temp = inpt;
-    pick temp {
+    pick inpt {
         "apple" => {
             let color;
             cord {

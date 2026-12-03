@@ -1024,12 +1024,12 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, mut body } = self;
+        let expr = body.out.take().map(|x| *x);
         body.decls
             .push_back(hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
                 // only escape this loop
                 label: None,
-                // TBD: should this output the previous statement value?
-                expr: None,
+                expr,
             })));
         hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
     }
