@@ -67,7 +67,7 @@ impl Stmt {
             Self::Dfer(x) => x.eval(funs, env),
             Self::Branch(x) => x.eval(funs, env),
             Self::Give(x) => x.eval(funs, env),
-            Self::Fail(x) => ControlFlow::Err(x.eval(funs, env)),
+            Self::Fail(x) => x.eval(funs, env),
             Self::Skip(x) => x.eval(funs, env),
             Self::Done(x) => x.eval(funs, env),
         }
@@ -1085,10 +1085,7 @@ impl Give {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Give::eval({self:?})", file!(), line!());
         let Self { value } = self;
-        match value.eval(funs, env).into_fun_result() {
-            Ok(x) => ControlFlow::Return(x),
-            Err(e) => ControlFlow::Err(e),
-        }
+        ControlFlow::Return(value.eval(funs, env)?)
     }
 }
 
@@ -1098,22 +1095,10 @@ pub struct Fail {
 }
 
 impl Fail {
-    fn eval(&self, funs: &FuncTable, env: &mut Environment) -> Failure {
+    fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Fail::eval({self:?})", file!(), line!());
-        match self.value.eval_text(funs, env) {
-            ControlFlow::Ok(x) => Failure::Other(x),
-            ControlFlow::Err(e) => e,
-            res => {
-                let kw = match res {
-                    ControlFlow::Skip { .. } => Keyword::Skip,
-                    ControlFlow::Break { .. } => Keyword::Done,
-                    ControlFlow::Return(_) => Keyword::Give,
-                    ControlFlow::Ok(_) | ControlFlow::Err(_) => unreachable!(),
-                };
-                todo!("error: cannot `{kw}` through a failure")
-            }
-        }
+        ControlFlow::Err(Failure::Other(self.value.eval_text(funs, env)?))
     }
 }
 
@@ -1123,7 +1108,7 @@ pub struct Skip {
 }
 
 impl Skip {
-    fn eval(&self, _funs: &FuncTable, _env: &mut Environment) -> ControlFlow<Failure, Value> {
+    const fn eval(&self, _funs: &FuncTable, _env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Skip::eval({self:?})", file!(), line!());
         let Self { label } = self;
@@ -1142,12 +1127,9 @@ impl Done {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Done::eval({self:?})", file!(), line!());
         let Self { label, value } = self;
-        match value.eval(funs, env).into_result() {
-            Ok(value) => ControlFlow::Break {
-                label: *label,
-                value,
-            },
-            Err(e) => ControlFlow::Err(e),
+        ControlFlow::Break {
+            label: *label,
+            value: value.eval(funs, env)?,
         }
     }
 }

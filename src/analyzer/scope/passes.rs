@@ -661,75 +661,104 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
 
     fn visit_literal(&mut self, x: hir::UnlinkedLiteral) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedLiteral(ast::Literal { kind, span }) = x;
-        Ok(hir::LinkedLiteral {
-            span,
-            val: {
-                let span = span.within_file(self.file);
-                let lex = &self.source[span];
-                match kind {
-                    ast::LiteralKind::None => hir::LinkedLiteralValue::None,
+        let span = span.within_file(self.file);
+        let lex = &self.source[span];
+        let val = match kind {
+            ast::LiteralKind::None => hir::LinkedLiteralValue::None,
 
-                    ast::LiteralKind::Bool(x) => hir::LinkedLiteralValue::Bool(x),
+            ast::LiteralKind::Bool(x) => hir::LinkedLiteralValue::Bool(x),
 
-                    ast::LiteralKind::Number(neg) => {
-                        needs_review!(match lex
-                            .parse::<NumberLiteral>()
-                            .inspect(|n| {
-                                if matches!(n, NumberLiteral::Sint(_, false)) {
-                                    self.diagnostics.push(Diagnostic::new(
-                                        span,
-                                        DiagnosticKind::Other {
-                                            severity: Severity::Warning,
-                                            category: StaticAnalysis,
-                                            msg: "integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`".to_owned(),
-                                            inline: Some("potentially unclear signedness"),
-                                            refs: Vec::new(),
-                                            help: Some(format!("`{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`")),
-                                        },
-                                    ));
-                                }
-                            })
-                            .map_err(|e| {
-                                self.diagnostics.push(Diagnostic::new(span, e.into()));
-                                CheckDiagnostics
-                            })? {
-                            NumberLiteral::Byte(x) => hir::LinkedLiteralValue::Byte(x),
-                            NumberLiteral::Uint(x) => hir::LinkedLiteralValue::Uint(x),
-                            NumberLiteral::Sint(x, _) => hir::LinkedLiteralValue::Sint(x),
-                            NumberLiteral::Flpt(x) => hir::LinkedLiteralValue::Flpt(x),
-                        }, "negation for signed numbers")
+            ast::LiteralKind::Number(neg) => {
+                // TODO: negation for signed numbers
+                let literal = lex
+                    .parse::<NumberLiteral>()
+                    .inspect(|n| {
+                        if matches!(n, NumberLiteral::Sint(_, false)) {
+                            self.diagnostics.push(Diagnostic::new(
+                                span,
+                                DiagnosticKind::Other {
+                                    severity: Severity::Warning,
+                                    category: StaticAnalysis,
+                                    msg: "integer literal types are not deduced from usage, unsuffixed integer literals default to `sint`".to_owned(),
+                                    inline: Some("potentially unclear signedness"),
+                                    refs: Vec::new(),
+                                    help: Some(format!("`{lex}` is equivalent to `{lex}{SIGNED_SUFFIX}`")),
+                                },
+                            ));
+                        }
+                    })
+                    .map_err(|e| {
+                        self.diagnostics.push(Diagnostic::new(span, e.into()));
+                        CheckDiagnostics
+                    })?;
+                match literal {
+                    NumberLiteral::Byte(_) | NumberLiteral::Uint(_) if let Some(neg) = neg => {
+                        self.diagnostics.push(Diagnostic::new(
+                            neg.within_file(self.file)
+                                .super_union(span)
+                                .expect("should be from the same file"),
+                            DiagnosticKind::UnsignedNeg,
+                        ));
+                        return Err(CheckDiagnostics);
                     }
 
-                    ast::LiteralKind::Char => hir::LinkedLiteralValue::Char(
-                        lex.parse::<CharLiteral>()
-                            .map_err(|e| {
+                    NumberLiteral::Byte(x) => hir::LinkedLiteralValue::Byte(x),
+                    NumberLiteral::Uint(x) => hir::LinkedLiteralValue::Uint(x),
+
+                    NumberLiteral::Sint(x, _) => {
+                        hir::LinkedLiteralValue::Sint(if let Some(neg) = neg {
+                            x.checked_neg().ok_or_else(|| {
                                 self.diagnostics.push(Diagnostic::new(
-                                    span,
-                                    e.try_into().expect("should include delimiters"),
+                                    neg.within_file(self.file)
+                                        .super_union(span)
+                                        .expect("should be from the same file"),
+                                    DiagnosticKind::InvalidNumLiteral(
+                                        crate::error::NumErrorKind::NegOverflow(
+                                            crate::error::IntKind::Sint,
+                                        ),
+                                    ),
                                 ));
                                 CheckDiagnostics
                             })?
-                            .0,
-                    ),
-
-                    ast::LiteralKind::Text => hir::LinkedLiteralValue::Text(
-                        lex.parse::<TextLiteral>()
-                            .map_err(|e| {
-                                self.diagnostics.push(Diagnostic::new(
-                                    span,
-                                    e.try_into().expect("should include delimiters"),
-                                ));
-                                CheckDiagnostics
-                            })?
-                            .0,
-                    ),
-
-                    ast::LiteralKind::Macro => {
-                        todo!("error: should not have any macros at this point")
+                        } else {
+                            x
+                        })
+                    }
+                    NumberLiteral::Flpt(x) => {
+                        hir::LinkedLiteralValue::Flpt(if neg.is_some() { -x } else { x })
                     }
                 }
-            },
-        })
+            }
+
+            ast::LiteralKind::Char => hir::LinkedLiteralValue::Char(
+                lex.parse::<CharLiteral>()
+                    .map_err(|e| {
+                        self.diagnostics.push(Diagnostic::new(
+                            span,
+                            e.try_into().expect("should include delimiters"),
+                        ));
+                        CheckDiagnostics
+                    })?
+                    .0,
+            ),
+
+            ast::LiteralKind::Text => hir::LinkedLiteralValue::Text(
+                lex.parse::<TextLiteral>()
+                    .map_err(|e| {
+                        self.diagnostics.push(Diagnostic::new(
+                            span,
+                            e.try_into().expect("should include delimiters"),
+                        ));
+                        CheckDiagnostics
+                    })?
+                    .0,
+            ),
+
+            ast::LiteralKind::Macro => {
+                unimplemented!("should not have any macros at this point")
+            }
+        };
+        Ok(hir::LinkedLiteral { span: *span, val })
     }
 }
 

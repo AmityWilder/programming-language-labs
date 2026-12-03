@@ -31,7 +31,7 @@ let fruit = cord {
                     // TODO: update with range types
                     pick grade {
                         -1 => {
-                            prnt("you might want to wait");
+                            prnt("you might want to wait\n");
                             skip;
                         }
                         0 | 1 => {
@@ -39,7 +39,7 @@ let fruit = cord {
                             "banana"
                         }
                         2 => {
-                            prnt("seems a bit old");
+                            prnt("seems a bit old\n");
                             skip;
                         }
                     }

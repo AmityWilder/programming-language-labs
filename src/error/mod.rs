@@ -915,7 +915,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
             DiagnosticKind::MissingToken { .. } => "missing token",
             DiagnosticKind::UnexpectedToken { .. } => "unexpected",
             DiagnosticKind::DivByZero { .. } => "dividing by 0",
-            DiagnosticKind::UnsignedNeg => "uint can't be negated",
+            DiagnosticKind::UnsignedNeg => "unsigned can't be negated",
             DiagnosticKind::UnknownVar => "unknown variable",
             DiagnosticKind::TypeMismatch(_) => "incorrect type",
             DiagnosticKind::TypeAmbiguity => "type must be known at this point",
