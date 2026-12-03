@@ -2056,6 +2056,8 @@ pub enum BlockExpr<S: HirPass> {
     Pick(Box<PickExpr<S>>),
     Loop(Box<LoopStmt<S>>),
     Cord(Box<CordStmt<S>>),
+    Rep(Box<RepStmt<S>>),
+    For(Box<ForStmt<S>>),
     Block(BlockStmt<S>),
 }
 
@@ -2075,7 +2077,26 @@ impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
                 match kind {
                     ast::LoopKind::Loop => Self::Loop(Box::new(LoopStmt { label, body })),
                     ast::LoopKind::Cord => Self::Cord(Box::new(CordStmt { label, body })),
-                    _ => panic!("should only be loop or cord"),
+                    ast::LoopKind::Rep { pred } => Self::Rep(Box::new(RepStmt {
+                        label,
+                        pred: pred.into(),
+                        body,
+                    })),
+                    ast::LoopKind::For {
+                        bind: ast::BindingPattern { ident },
+                        in_kw: _,
+                        iter,
+                    } => Self::For(Box::new(ForStmt {
+                        label,
+                        var: BindingPattern {
+                            var: UnlinkedDecl {
+                                kind: ItemKind::ForParam,
+                                ident,
+                            },
+                        },
+                        iter: iter.into(),
+                        body,
+                    })),
                 }
             }
             ast::BlockExpr::Block(inner) => Self::Block(inner.into()),

@@ -40,6 +40,8 @@ pub enum ItemKind {
     Param,
     /// A `dfer` parameter
     DferParam,
+    /// A `for` parameter
+    ForParam,
     /// A generic parameter
     TypeParam,
     /// Declared with `for` in a satisfies/expression bound
@@ -80,12 +82,14 @@ impl std::fmt::Debug for ItemKind {
             Self::Alt => "alt",
             Self::Me | Self::Param | Self::Fun => "fun",
             Self::DferParam => "dfer",
-            Self::Label => "loop",
+            Self::Label | Self::ForParam => "loop",
         };
         f.write_str(decl)?;
         let decl_spec = match self {
             Self::Me => Some("me"),
-            Self::Param | Self::TypeParam | Self::BoundParam | Self::DferParam => Some("param"),
+            Self::Param | Self::TypeParam | Self::BoundParam | Self::DferParam | Self::ForParam => {
+                Some("param")
+            }
             Self::Field => Some("field"),
             Self::Discrim => Some("discr"),
             Self::Label => Some("label"),
@@ -104,7 +108,8 @@ impl std::fmt::Debug for ItemKind {
             | Self::Field
             | Self::Pvt
             | Self::Discrim
-            | Self::DferParam => "data",
+            | Self::DferParam
+            | Self::ForParam => "data",
 
             Self::Rec
             | Self::Cat
@@ -135,7 +140,7 @@ impl crate::highlight::syntax::GetSyntax for ItemKind {
         use crate::highlight::syntax::Syntax;
         match self {
             Self::Pvt => Syntax::Constant,
-            Self::Uni | Self::Var | Self::PickDefault => Syntax::Variable,
+            Self::Uni | Self::Var | Self::PickDefault | Self::ForParam => Syntax::Variable,
             Self::Me => Syntax::LanguageVariable,
             Self::Param | Self::DferParam | Self::BoundParam => Syntax::Param,
             Self::Field => Syntax::Field,

@@ -1222,6 +1222,33 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     }
                 }
             }
+            // convert trailing block statement into block expression
+            if out.is_none() {
+                out = body
+                    .pop_if(|x| {
+                        matches!(
+                            x,
+                            ast::Decl::Stmt(
+                                ast::Stmt::Block(_)
+                                    | ast::Stmt::If(_)
+                                    | ast::Stmt::Loop(_)
+                                    | ast::Stmt::Pick(_)
+                            )
+                        )
+                    })
+                    .map(|x| {
+                        let ast::Decl::Stmt(x) = x else {
+                            unreachable!("guarded by pop_if condition")
+                        };
+                        ast::Expr::Block(match x {
+                            ast::Stmt::If(x) => ast::BlockExpr::If(Box::new(x)),
+                            ast::Stmt::Pick(x) => ast::BlockExpr::Pick(Box::new(x)),
+                            ast::Stmt::Loop(x) => ast::BlockExpr::Loop(Box::new(x)),
+                            ast::Stmt::Block(x) => ast::BlockExpr::Block(x),
+                            _ => unreachable!("guarded by pop_if condition"),
+                        })
+                    });
+            }
             if any_errs {
                 Err(CheckDiagnostics)
             } else {

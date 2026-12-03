@@ -6,6 +6,7 @@ use crate::exec::{EnvId, Value};
 pub struct Environment {
     stack: Vec<Value>,
     heap: Vec<Box<[Value]>>,
+    sp: usize,
 }
 
 impl std::fmt::Debug for Environment {
@@ -17,6 +18,7 @@ impl std::fmt::Debug for Environment {
                     .finish()
             })
             .field("heap", &self.heap)
+            .field("sp", &self.sp)
             .finish()
     }
 }
@@ -26,23 +28,20 @@ impl Environment {
         Self {
             stack: Vec::new(),
             heap: Vec::new(),
+            sp: 0,
         }
     }
 
-    /// Get the current position of the stack, so that a function can remember where to rewind to when it ends
-    pub const fn stack_ptr(&mut self) -> EnvId {
-        EnvId(self.stack.len())
-    }
-
-    pub fn push(&mut self, value: Value) -> EnvId {
-        let id = self.stack.len();
-        self.stack.push(value);
-        EnvId(id)
+    /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
+    pub const fn stack_ptr(&mut self) -> usize {
+        self.sp = self.stack.len();
+        self.sp
     }
 
     /// Pop all variables off the stack until only IDs lower than `end` remain
-    pub fn pop_stack(&mut self, end: EnvId) {
-        self.stack.truncate(end.0);
+    pub fn pop_stack_to(&mut self, end: usize) {
+        self.sp = end;
+        self.stack.truncate(self.sp);
     }
 
     /// Create a new variable and assign it with the value

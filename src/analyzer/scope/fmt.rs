@@ -1110,6 +1110,8 @@ impl<S: hir::HirPass> HirDisplay for hir::BlockExpr<S> {
             hir::BlockExpr::Pick(inner) => inner.fmt(source, file, env, f),
             hir::BlockExpr::Loop(inner) => inner.fmt(source, file, env, f),
             hir::BlockExpr::Cord(inner) => inner.fmt(source, file, env, f),
+            hir::BlockExpr::Rep(inner) => inner.fmt(source, file, env, f),
+            hir::BlockExpr::For(inner) => inner.fmt(source, file, env, f),
             hir::BlockExpr::Block(inner) => inner.fmt(source, file, env, f),
         }
     }

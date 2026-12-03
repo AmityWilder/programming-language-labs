@@ -462,6 +462,12 @@ impl hir::BlockExpr<hir::FinalPass> {
             Self::Cord(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
                 .map(mir::BlockExpr::Loop),
+            Self::Rep(x) => x
+                .finalize(funcs, source, file, env, diagnostics)
+                .map(mir::BlockExpr::Loop),
+            Self::For(x) => x
+                .finalize(funcs, source, file, env, diagnostics)
+                .map(mir::BlockExpr::Loop),
 
             Self::Block(x) => x
                 .finalize(funcs, source, file, env, diagnostics)

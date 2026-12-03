@@ -1484,7 +1484,6 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
 pub enum BlockExpr {
     If(Box<IfStmt>),
     Pick(Box<PickStmt>),
-    /// Only `loop` or `cord`
     Loop(Box<LoopBlock>),
     Block(BlockStmt),
 }

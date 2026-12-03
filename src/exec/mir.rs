@@ -263,7 +263,7 @@ impl Callable {
             Callable::Builtin(op) => op.eval(funs, env, args),
             // TODO: what about global variables?
             // ADDENDUM: what about them??
-            Callable::UserDefined(id) => funs[*id].eval(funs, env, args),
+            Callable::UserDefined(id) => funs[*id].eval(funs, env, args).into(),
         }
     }
 }
@@ -280,33 +280,28 @@ impl Func {
         funs: &FuncTable,
         env: &mut Environment,
         args: &[Expr],
-    ) -> ControlFlow<Failure, Value> {
+    ) -> Result<Value, Failure> {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Func::eval({self:?}, {args:?})", file!(), line!());
         let Self { params, body } = self;
         let sp = env.stack_ptr();
         // TODO: offsets
-        for (param, arg) in params.iter().zip(args) {
-            let val = arg.eval(funs, env)?;
-            env.insert(*param, val);
+        // TODO: declarations within the body need to be offset too, somehow;
+        // this probably needs to be done in static analysis
+        for (param, arg) in params.iter().copied().zip(args) {
+            let val = arg.eval(funs, env).into_fun_result()?;
+            env.insert(param, val);
         }
-        let res = match body.eval(funs, env) {
-            res @ (ControlFlow::Ok(_) | ControlFlow::Err(_)) => res,
-            ControlFlow::Return(x) => ControlFlow::Ok(x),
-
-            ControlFlow::Skip { .. } => todo!("error: tried to `skip` outside a loop"),
-            ControlFlow::Break { .. } => todo!("error: tried to `done` outside a loop"),
-        };
-        // TODO: copy from stack
-        let res = match res {
-            ControlFlow::Ok(x) => ControlFlow::Ok(if let Value::Var(id) = x {
+        let res = body.eval(funs, env).into_fun_result();
+        // copy from stack before it gets popped
+        let res = res.map(|x| {
+            if let Value::Var(id) = x {
                 env.get(id).expect("id should be valid").clone()
             } else {
                 x
-            }),
-            res => res,
-        };
-        env.pop_stack(sp);
+            }
+        });
+        env.pop_stack_to(sp);
         res
     }
 }
@@ -1061,8 +1056,7 @@ impl Block {
             stmt.eval(funs, env)?;
         }
         out.as_deref()
-            .map(|x| x.eval(funs, env))
-            .unwrap_or(ControlFlow::Ok(Value::None))
+            .map_or(ControlFlow::Ok(Value::None), |x| x.eval(funs, env))
     }
 }
 

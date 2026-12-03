@@ -1,4 +1,7 @@
-use crate::types::{byte, fail, flpt, none, sint, text, uint};
+use crate::{
+    lex::token::keyword::Keyword,
+    types::{byte, fail, flpt, none, sint, text, uint},
+};
 
 pub mod builtin_op;
 pub mod env;
@@ -43,7 +46,55 @@ pub enum ControlFlow<E, T, U = T, L = LblId> {
     Return(U),
 }
 
+impl<E, T, L> ControlFlow<E, T, T, L> {
+    /// Asserts that [`Self::Skip`] and [`Self::Break`] are invalid and merges [`Self::Return`] into [`Ok`]
+    #[inline]
+    pub fn into_fun_result(self) -> Result<T, E> {
+        match self {
+            Self::Return(x) | Self::Ok(x) => Ok(x),
+            Self::Err(e) => Err(e),
+
+            Self::Skip { .. } | Self::Break { .. } => {
+                unimplemented!(
+                    "cannot `{}` outside a loop; should be guaranteed by static analysis",
+                    match self {
+                        Self::Skip { .. } => Keyword::Skip,
+                        Self::Break { .. } => Keyword::Done,
+                        _ => unreachable!(),
+                    }
+                )
+            }
+        }
+    }
+}
+
 impl<E, T, U, L> ControlFlow<E, T, U, L> {
+    /// Asserts that [`Self::Skip`], [`Self::Break`] and [`Self::Return`] are invalid
+    #[inline]
+    pub fn into_result(self) -> Result<T, E> {
+        match self {
+            Self::Ok(x) => Ok(x),
+            Self::Err(e) => Err(e),
+
+            Self::Skip { .. } | Self::Break { .. } | Self::Return(_) => {
+                unimplemented!(
+                    "cannot `{}` outside a {}; should be guaranteed by static analysis",
+                    match self {
+                        Self::Skip { .. } => Keyword::Skip,
+                        Self::Break { .. } => Keyword::Done,
+                        Self::Return(_) => Keyword::Give,
+                        _ => unreachable!(),
+                    },
+                    match self {
+                        Self::Skip { .. } | Self::Break { .. } => "loop",
+                        Self::Return(_) => "function",
+                        _ => unreachable!(),
+                    },
+                )
+            }
+        }
+    }
+
     #[inline]
     pub fn ok(self) -> Result<T, ControlFlow<E, !, U, L>> {
         match self {
