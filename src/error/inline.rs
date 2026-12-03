@@ -5,6 +5,7 @@ use crate::{
         style::{Color, Style, StyleWrapper as _},
         write_highlight,
     },
+    lex::token::TokenKind,
     src_code::{
         code::{LineContentSpans, SourceCode},
         map::SourceMap,
@@ -359,6 +360,11 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                     .overlapping(line_span)
                     .map(|(span, kind)| (&self.curr_file[span], kind))
                     .collect::<VecDeque<_>>();
+                // remove trailing whitespace
+                while line_tokens
+                    .pop_back_if(|&mut (_, kind)| kind == TokenKind::WSpace)
+                    .is_some()
+                {}
                 let first = line_tokens.pop_front();
                 let last = line_tokens.pop_back();
                 let line_tokens = first
@@ -382,18 +388,20 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                     })
                     .chain(line_tokens)
                     .chain(last.into_iter().map(|(lex, kind)| {
-                        (
-                            lex.find('\n').map_or(
+                        let lex = lex.find('\n').map_or(
                                 lex,
                                 #[expect(
                                     clippy::string_slice,
                                     reason = "find should return a valid index"
                                 )]
-                                |i| lex[..i].trim_suffix('\r'),
-                            ),
+                                |i| &lex[..i],
+                            ).trim_suffix('\r');
+                        (
+                            lex,
                             kind,
                         )
                     }))
+                    .filter(|(lex, _)| !lex.is_empty())
                     .inspect(|(lex, _)| {
                         debug_assert!(
                             !lex.contains(['\n', '\r']),
