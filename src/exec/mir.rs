@@ -261,8 +261,6 @@ impl Callable {
         println!("{}:{} Callable::eval({self:?})", file!(), line!());
         match self {
             Callable::Builtin(op) => op.eval(funs, env, args),
-            // TODO: what about global variables?
-            // ADDENDUM: what about them??
             Callable::UserDefined(id) => funs[*id].eval(funs, env, args).into(),
         }
     }
@@ -481,13 +479,26 @@ impl JumpTable {
             .unwrap_or_else(|id| invalid_id!(id, env, self));
         let mut idx = transformer.find(&val);
         if let Some(remap) = remap {
-            idx = remap
-                .lookup(idx)
-                .expect("encountered a case not covered by pick arms");
+            idx = remap.lookup(idx).unwrap_or_else(|| {
+                panic!(
+                    "encountered a case not covered by pick arms\
+                    \n value: {val:?}\
+                    \n  case: {idx}\
+                    \n remap: {remap:#?}"
+                )
+            });
         }
         assert!(
             idx < thens.len(),
-            "encountered a case not covered by pick arms; {STATIC_GUARANTEE}"
+            "encountered a case not covered by pick arms; {STATIC_GUARANTEE}\
+            \n value: {val:?}\
+            \n  case: {idx}\
+            \n thens: [{}]",
+            thens.iter().fold(&mut String::new(), |acc, x| {
+                use std::fmt::Write as _;
+                _ = write!(acc, "\n    {x:?}");
+                acc
+            })
         );
         if let Some(var) = default_var
             && thens.len().checked_sub(1) == Some(idx)

@@ -1,6 +1,7 @@
 use super::span::FileId;
 use crate::{
     lex::token::{TokenKind, TokenTable},
+    needs_review,
     src_code::span::{RelSpan, Span, usize_to_uspan, uspan},
 };
 use std::{
@@ -72,8 +73,7 @@ pub fn eq_module_name(path: &Path, b: &str) -> bool {
                 if a.is_ascii() {
                     (a.is_ascii_alphanumeric() || a == b'_') && a.eq_ignore_ascii_case(&b)
                 } else {
-                    // TODO: special characters in filenames
-                    false
+                    needs_review!(false, "special characters in filenames")
                 }
             })
     })

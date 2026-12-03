@@ -360,8 +360,9 @@ impl LispDisplay for ast::Directive {
 
 impl LispDisplay for ast::Variable {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { path, ident } = self;
         // TODO: path
-        (self.ident, Syntax::Variable).fmt_value(source, f)
+        (*ident, Syntax::Variable).fmt_value(source, f)
     }
 }
 

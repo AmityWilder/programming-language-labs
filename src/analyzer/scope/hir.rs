@@ -14,6 +14,7 @@ use crate::{
     },
     error::CheckDiagnostics,
     lex::token::{Operator, punc::OpSide},
+    needs_review,
     parse::ast,
     src_code::span::{FileId, RelSpan},
     types::{byte, flpt, sint, text, uint},
@@ -1202,8 +1203,10 @@ impl From<ast::Decl> for Decl<UnlinkedPass> {
                             ident,
                         },
                         ty,
-                        // TODO: make this the parser's job
-                        init: init.expect("pvt should have initializer"),
+                        init: needs_review!(
+                            init.expect("pvt should have initializer"),
+                            "make this the parser's job"
+                        ),
                     }),
                 }
             }
@@ -1502,8 +1505,10 @@ where
         let generics = generics.walk(visitor);
 
         visitor.push_layer();
-        // TODO: need to associate the fields with the parent
-        let fields = fields.walk(visitor);
+        let fields = needs_review!(
+            fields.walk(visitor),
+            "need to associate the fields with the parent"
+        );
         visitor.pop_layer();
 
         Ok(DeclRec {

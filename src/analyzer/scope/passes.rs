@@ -11,6 +11,7 @@ use crate::{
         symbols::SIGNED_SUFFIX,
         token::{CharLiteral, NumberLiteral, TextLiteral},
     },
+    needs_review,
     parse::ast::{self, AstNode as _},
     src_code::{
         map::SourceMap,
@@ -471,9 +472,10 @@ impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
             .lookup_item(name)
             .map(|id| hir::LinkedVar { span, id })
             .ok_or_else(|| {
-                // TODO: give this a distinct error
-                self.diagnostics
-                    .push(Diagnostic::new(ident, DiagnosticKind::UnknownVar));
+                self.diagnostics.push(needs_review!(
+                    Diagnostic::new(ident, DiagnosticKind::UnknownVar),
+                    "give this a distinct error"
+                ));
                 CheckDiagnostics
             })
     }
@@ -544,9 +546,10 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
                     .lookup_item(ident)
                     .map(hir::LinkedTypename)
                     .ok_or_else(|| {
-                        // TODO: give this its own error
-                        self.diagnostics
-                            .push(Diagnostic::new(span, DiagnosticKind::UnknownVar));
+                        self.diagnostics.push(needs_review!(
+                            Diagnostic::new(span, DiagnosticKind::UnknownVar),
+                            "give this its own error"
+                        ));
                         CheckDiagnostics
                     })
             } else {
@@ -603,9 +606,10 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
             .lookup_label(name)
             .map(hir::LinkedLabel)
             .ok_or_else(|| {
-                // TODO: should get its own diagnostic separate from vars
-                self.diagnostics
-                    .push(Diagnostic::new(span, DiagnosticKind::UnknownVar));
+                self.diagnostics.push(needs_review!(
+                    Diagnostic::new(span, DiagnosticKind::UnknownVar),
+                    "should get its own diagnostic separate from vars"
+                ));
                 CheckDiagnostics
             })
     }
@@ -667,8 +671,8 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
 
                     ast::LiteralKind::Bool(x) => hir::LinkedLiteralValue::Bool(x),
 
-                    ast::LiteralKind::Number => {
-                        match lex
+                    ast::LiteralKind::Number(neg) => {
+                        needs_review!(match lex
                             .parse::<NumberLiteral>()
                             .inspect(|n| {
                                 if matches!(n, NumberLiteral::Sint(_, false)) {
@@ -693,7 +697,7 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
                             NumberLiteral::Uint(x) => hir::LinkedLiteralValue::Uint(x),
                             NumberLiteral::Sint(x, _) => hir::LinkedLiteralValue::Sint(x),
                             NumberLiteral::Flpt(x) => hir::LinkedLiteralValue::Flpt(x),
-                        }
+                        }, "negation for signed numbers")
                     }
 
                     ast::LiteralKind::Char => hir::LinkedLiteralValue::Char(

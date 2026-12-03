@@ -1,3 +1,6 @@
 fun is_valid(color: text) -> bool {
-    give color == "red" | color == "yellow" | color == "green";
+    pick color {
+        "red" | "yellow" | "green" => { true }
+        or _ => { fals }
+    }
 }

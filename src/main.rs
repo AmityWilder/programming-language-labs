@@ -33,9 +33,7 @@
     option_into_flat_iter,
     sync_nonpoison,
     nonpoison_rwlock,
-    iter_map_windows,
     char_to_u32,
-    iter_advance_by,
 )]
 #![forbid(
     clippy::missing_safety_doc,
@@ -176,6 +174,36 @@ mod util;
 
 #[cfg(test)] // only include testing module in test builds
 mod tests;
+
+fn review_needed(
+    file: &str,
+    line: u32,
+    col: u32,
+    expr: &str,
+    msg: Option<std::fmt::Arguments<'_>>,
+) {
+    print!("{file}:{line}:{col} TODO");
+    if let Some(msg) = msg {
+        print!(": {msg}");
+    }
+    println!("\n context: {expr}\n");
+}
+
+macro_rules! needs_review {
+    ($what:expr $(,)?) => {{
+        if cfg!(debug_assertions) {
+            $crate::review_needed(file!(), line!(), column!(), stringify!($what), ::std::option::Option::None);
+        }
+        $what
+    }};
+    ($what:expr, $($arg:tt)+) => {{
+        if cfg!(debug_assertions) {
+            $crate::review_needed(file!(), line!(), column!(), stringify!($what), ::std::option::Option::Some(format_args!($($arg)+)));
+        }
+        $what
+    }};
+}
+pub(crate) use needs_review;
 
 /// The style table currently being used
 // TODO: make this configurable by file(?)
@@ -531,11 +559,11 @@ impl Default for Cli {
             scanner_tokens: false,
             scanner_highlight: false,
             preproc_tokens: false,
-            preproc_highlight: false, // TODO: should not be default!
+            preproc_highlight: needs_review!(false, "should not be default!"),
             dbg_ast: false,
             semantic_highlight: true,
             dbg_hir: false,
-            dbg_mir: true, // TODO: should not be default!
+            dbg_mir: needs_review!(true, "should not be default!"),
             do_eval: true,
             echo_exprs: false,
             print_errors: true,
@@ -658,7 +686,10 @@ fn comp_file(
     // lex errors
     diagnostics.ok_or_err()?;
 
-    // TODO: how to prevent REPL from generating preprocessed copies every time?
+    needs_review!(
+        (),
+        "how do we prevent REPL from generating preprocessed copies every time?"
+    );
 
     // preprocessing
     println!("preprocessing...");
@@ -1171,11 +1202,17 @@ fn main() {
         }
     };
     let mut source_map = SourceMap::new();
-    // TODO: what if `builtin` is an actual directory?
     source_map.push(
         SourceCode::new(
-            SourceLoc::from_file(PathBuf::from("builtin").join("std").with_extension("bats"))
-                .expect("'std' should be a valid module name"),
+            SourceLoc::from_file(
+                needs_review!(
+                    PathBuf::from("builtin"),
+                    "what if `builtin` is an actual directory?"
+                )
+                .join("std")
+                .with_extension("bats"),
+            )
+            .expect("'std' should be a valid module name"),
             include_str!("../builtin/std.bats").to_owned(),
         )
         .expect("standard library should not be valid"),

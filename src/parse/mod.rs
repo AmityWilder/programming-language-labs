@@ -959,7 +959,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     pub fn pick_value_pattern(&mut self) -> Option<Result<ast::PickPatternValue>> {
         push_parse_call!(self, "pick_value_pattern");
         self.literal()
-            .map(|x| Ok(ast::PickPatternValue::Literal(x)))
+            .map_inner(ast::PickPatternValue::Literal)
             .or_else(|| {
                 self.non_me_variable()
                     .map_inner(ast::PickPatternValue::Constant)
@@ -1671,7 +1671,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     fn primary(&mut self) -> Option<Result<ast::Expr>> {
         push_parse_call!(self, "primary");
         self.literal()
-            .map(|x| Ok(ast::Expr::Literal(x)))
+            .map_inner(ast::Expr::Literal)
             .or_else(|| {
                 self.sequence()
                     .map_inner(|x| ast::Expr::Sequence(Box::new(x)))
@@ -1734,11 +1734,24 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "non_me_variable", x))
     }
 
-    /// `literal -> "true" | "fals" | "none" | BYTE | UINT | SINT | FLPT | CHAR | TEXT | MACRO`
-    fn literal(&mut self) -> Option<ast::Literal> {
+    /// `literal -> "true" | "fals" | "none" | BYTE | ( "-" )? NUM | CHAR | TEXT | MACRO`
+    fn literal(&mut self) -> Option<Result<ast::Literal>> {
         push_parse_call!(self, "literal");
+        // we are already looking for a literal, not an expression.
+        // if we find a `-`, it would be an error anyway.
+        let neg = self.pull_if_eq(Punctuation::SubNeg);
         self.pull_into()
-            .map(|(span, kind)| ast::Literal { kind, span })
+            .map(|(span, mut kind)| {
+                if neg.is_some() {
+                    if let ast::LiteralKind::Number(slot) = &mut kind {
+                        debug_assert_eq!(*slot, None, "should not have been initialized yet");
+                        *slot = neg;
+                    } else {
+                        return Err(self.unexpected(ExpectedToken::Literal));
+                    }
+                }
+                Ok(ast::Literal { kind, span })
+            })
             .inspect_always(|x| pop_parse_call!(self, "literal", x))
     }
 

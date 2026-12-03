@@ -1,3 +1,5 @@
+use crate::needs_review;
+
 /// Runtime error - essentially an exception
 #[derive(Debug, Clone, PartialEq, PartialOrd, Hash)]
 pub enum Failure {
@@ -31,27 +33,27 @@ impl From<std::str::ParseBoolError> for Failure {
 }
 impl From<std::num::ParseIntError> for Failure {
     fn from(_value: std::num::ParseIntError) -> Self {
-        Self::ParseInt // TODO: match against more specific errors
+        needs_review!(Self::ParseInt, "match against more specific errors")
     }
 }
 impl From<std::num::ParseFloatError> for Failure {
     fn from(_value: std::num::ParseFloatError) -> Self {
-        Self::ParseFlt // TODO: match against more specific errors
+        needs_review!(Self::ParseFlt, "match against more specific errors")
     }
 }
 impl From<std::char::ParseCharError> for Failure {
     fn from(_value: std::char::ParseCharError) -> Self {
-        Self::ParseChar // TODO: match against more specific errors
+        needs_review!(Self::ParseChar, "match against more specific errors")
     }
 }
 impl From<std::num::TryFromIntError> for Failure {
     fn from(_value: std::num::TryFromIntError) -> Self {
-        Self::TryFromInt // TODO: match against more specific errors
+        needs_review!(Self::TryFromInt, "match against more specific errors")
     }
 }
 impl From<std::str::Utf8Error> for Failure {
     fn from(_value: std::str::Utf8Error) -> Self {
-        Self::Utf8Error // TODO: match against more specific errors
+        needs_review!(Self::Utf8Error, "match against more specific errors")
     }
 }
 

@@ -1233,12 +1233,13 @@ impl Expectable for TypeBound {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeBound;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash, Default)]
 pub enum LiteralKind {
     #[default]
     None,
     Bool(bool),
-    Number,
+    /// Span is [`Punctuation::SubNeg`]
+    Number(Option<RelSpan>),
     Char,
     Text,
     Macro,
@@ -1250,7 +1251,7 @@ impl LiteralKind {
             TokenKind::Keyword(Keyword::None) => Self::None,
             TokenKind::Keyword(Keyword::True) => Self::Bool(true),
             TokenKind::Keyword(Keyword::Fals) => Self::Bool(false),
-            TokenKind::NumberLit => Self::Number,
+            TokenKind::NumberLit => Self::Number(None),
             TokenKind::CharLit => Self::Char,
             TokenKind::TextLit => Self::Text,
             TokenKind::Macro => Self::Macro,
@@ -1262,7 +1263,7 @@ impl LiteralKind {
         match self {
             Self::None => TokenKind::Keyword(Keyword::None),
             Self::Bool(b) => TokenKind::Keyword(if b { Keyword::True } else { Keyword::Fals }),
-            Self::Number => TokenKind::NumberLit,
+            Self::Number(_) => TokenKind::NumberLit,
             Self::Char => TokenKind::CharLit,
             Self::Text => TokenKind::TextLit,
             Self::Macro => TokenKind::Macro,
@@ -1298,11 +1299,14 @@ impl AstNode for Literal {
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
     fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+        if let LiteralKind::Number(Some(neg)) = self.kind {
+            visit(neg, Syntax::NumberLiteral);
+        }
         visit(
             self.span,
             match self.kind {
                 LiteralKind::None | LiteralKind::Bool(_) => Syntax::LanguageDefined,
-                LiteralKind::Number => Syntax::NumberLiteral,
+                LiteralKind::Number(_) => Syntax::NumberLiteral,
                 LiteralKind::Char => Syntax::CharLiteral,
                 LiteralKind::Text => Syntax::TextLiteral,
                 LiteralKind::Macro => Syntax::MacroName,
@@ -1605,7 +1609,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrPattern {
-    /// Must have at least 1 elements.
+    /// Must have at least 1 element.
     /// Separated by `|` (which is not stored)
     pub options: Vec<PickPatternValue>,
 }

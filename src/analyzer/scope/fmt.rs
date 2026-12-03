@@ -1284,7 +1284,7 @@ impl HirDisplay for hir::UnlinkedLiteral {
     ) -> fmt::Result {
         let Self(inner) = self;
         let ast::Literal { kind: _, span } = inner;
-        write!(f, "{}", &source[file][*span])
+        f.write_str(&source[file][*span])
     }
 }
 

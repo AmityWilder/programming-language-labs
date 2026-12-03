@@ -8,7 +8,7 @@ use crate::{
     src_code::{
         code::{LineContentSpans, SourceCode},
         map::SourceMap,
-        span::{RelSpan, Span, usize_to_uspan},
+        span::{FileId, RelSpan, Span, usize_to_uspan, uspan_to_usize},
     },
 };
 use std::{collections::VecDeque, fmt::Write as _, range::Range};
@@ -215,6 +215,8 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
 struct CodeRefsGroup<'src, 'outer, T> {
     q: &'outer mut CodeRefsQueue<T>,
     prev_span: Option<Span>,
+    #[cfg(debug_assertions)]
+    file: FileId,
     curr_file: &'src SourceCode,
     lines: std::iter::Enumerate<std::iter::Chain<LineContentSpans<'src>, std::iter::Once<RelSpan>>>,
 }
@@ -222,7 +224,8 @@ struct CodeRefsGroup<'src, 'outer, T> {
 impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
     fn new(outer: &'outer mut CodeRefs<'src, T>) -> Option<Self> {
         if let Some(first) = outer.q.upcoming.front() {
-            let curr_file = &outer.source[first.span().file];
+            let file = first.span().file;
+            let curr_file = &outer.source[file];
             Some(Self {
                 q: &mut outer.q,
                 prev_span: None,
@@ -236,6 +239,8 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                         }
                     })))
                     .enumerate(),
+                #[cfg(debug_assertions)]
+                file,
                 curr_file,
             })
         } else {
@@ -287,11 +292,19 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
 
             let mut skipped_lines = self.curr_file[sep].matches('\n');
             if self.prev_span.is_none() || skipped_lines.next().is_some() {
+                // at least one line skipped
                 if skipped_lines.next().is_some() {
+                    // at least two lines skipped
                     // multiple: skip lines with "..."
-                    self.lines
-                        .advance_by(self.curr_file[sep].matches('\n').count())
-                        .expect("should have at least as many lines as newline characters");
+                    for _ in self.curr_file[sep]
+                        .matches('\n')
+                        .skip(self.prev_span.is_some().into())
+                    {
+                        _ = self
+                            .lines
+                            .next()
+                            .expect("should have at least as many lines as newline characters");
+                    }
                     if self.prev_span.is_some() {
                         writeln!(f, "\n{}...", LINE_PRELUDE_STYLE.begin())?;
                     }
@@ -300,22 +313,37 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 }
                 if let Some(last_linebreak) = self.curr_file[sep].rfind('\n') {
                     // truncate to start of line
-                    sep.0.start += usize_to_uspan(
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "by finding the position of a character, it is guaranteed that position + the character's lenth will fit in usize"
-                        )]
-                        (last_linebreak + '\n'.len_utf8()),
-                    );
+                    #[expect(
+                        clippy::arithmetic_side_effects,
+                        reason = "by finding the position of a character, it is guaranteed that position + the character's lenth will fit in usize"
+                    )]
+                    (sep.0.start += usize_to_uspan(last_linebreak + '\n'.len_utf8()));
                 }
                 let (i, line_span) = self.lines.next().unwrap_or_else(|| {
-                    todo!(
+                    panic!(
                         "error exceeds document linecount\
                         \n document: 0..{}\
                         \n error: {sep:?}",
                         self.curr_file.len()
                     )
                 });
+                debug_assert_eq!(
+                    i,
+                    self.curr_file
+                        .line_index(line_span.start)
+                        .map(uspan_to_usize)
+                        .expect("line_span should be a valid span in curr_file"),
+                    "lines should accurately count the line number"
+                );
+                debug_assert_eq!(
+                    i,
+                    self.curr_file
+                        .line_index(item.span().start)
+                        .map(uspan_to_usize)
+                        .expect("item should be a valid span in curr_file"),
+                    "incorrect line number for item"
+                );
+                // print the linenumber
                 write!(
                     f,
                     "\n{}{:>max_linenum_width$} |{}  ",
@@ -333,21 +361,45 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                     .collect::<VecDeque<_>>();
                 let first = line_tokens.pop_front();
                 let last = line_tokens.pop_back();
-                let line_tokens =
-                    first
-                        .into_iter()
-                        .map(|(lex, kind)| (lex.rsplit_once('\n').map_or(lex, |(_, x)| x), kind))
-                        .chain(line_tokens)
-                        .chain(last.into_iter().map(|(lex, kind)| {
-                            (lex.split_once('\n').map_or(lex, |(x, _)| x), kind)
-                        }))
-                        .inspect(|(lex, _)| {
-                            // TODO: is '\r' a problem?
-                            debug_assert!(
-                                !lex.contains(['\n']),
-                                "should have no linebreaks\n token: {lex:?}"
-                            );
-                        });
+                let line_tokens = first
+                    .into_iter()
+                    .map(|(lex, kind)| {
+                        (
+                            lex.rfind('\n').map_or(
+                                lex,
+                                #[expect(
+                                    clippy::string_slice,
+                                    reason = "rfind should return a valid index"
+                                )]
+                                #[expect(
+                                    clippy::arithmetic_side_effects,
+                                    reason = "`i` is the position of this character, so adding that char's length is at most the length of `lex`"
+                                )]
+                                |i| &lex[i + '\n'.len_utf8()..],
+                            ),
+                            kind,
+                        )
+                    })
+                    .chain(line_tokens)
+                    .chain(last.into_iter().map(|(lex, kind)| {
+                        (
+                            lex.find('\n').map_or(
+                                lex,
+                                #[expect(
+                                    clippy::string_slice,
+                                    reason = "find should return a valid index"
+                                )]
+                                |i| lex[..i].trim_suffix('\r'),
+                            ),
+                            kind,
+                        )
+                    }))
+                    .inspect(|(lex, _)| {
+                        debug_assert!(
+                            !lex.contains(['\n', '\r']),
+                            "should have no linebreaks\n token: {lex:?}"
+                        );
+                    });
                 write_highlight(line_tokens, f, &*SYNTAX_STYLE_ANSI.read())?;
                 write!(
                     f,
@@ -360,13 +412,14 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 // none: still on the same line
             }
 
-            for _ in self.curr_file[sep].chars() {
-                f.write_char(' ')?;
-            }
+            // `sep` is now only the leading whitespace on the diagnostic line
+            write!(f, "{:>1$}", "", self.curr_file[sep].chars().count())?;
 
             let msg_style = item.kind().style();
             std::fmt::Display::fmt(&msg_style.style.begin(), f)?;
             let underline = msg_style.underline;
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(item.span().file, self.file, "should be from the same file");
             for _ in self.curr_file[item.span().rel].chars() {
                 // TODO: multiline
                 f.write_char(underline)?;

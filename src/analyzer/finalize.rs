@@ -6,6 +6,7 @@ use crate::{
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
     exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
+    needs_review,
     src_code::{
         map::SourceMap,
         span::{FileId, Span},
@@ -260,8 +261,10 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
         } else {
             // abstract decl doesnt get inserted
         }
-        // TODO: function bodies may contain globals or other definitions that need to be evaluated(?)
-        Ok(Vec::new())
+        needs_review!(
+            Ok(Vec::new()),
+            "function bodies may contain globals or other definitions that need to be evaluated(?)",
+        )
     }
 }
 
@@ -276,8 +279,7 @@ impl Finalize for hir::DeclCat<hir::FinalPass> {
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        // TODO: evaluate discriminants(?)
-        todo!()
+        todo!("evaluate discriminants(?)")
     }
 }
 
@@ -413,7 +415,6 @@ impl Finalize for hir::ExprStmt<hir::FinalPass> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(expr) = self;
-        // TODO: output none if followed by a semicolon
         expr.finalize(funcs, source, file, env, diagnostics)
     }
 }
@@ -439,7 +440,9 @@ impl Finalize for hir::Expr<hir::FinalPass> {
             hir::Expr::Unary(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Index(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Call(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Literal(x) => x.finalize(funcs, source, file, env, diagnostics),
+            hir::Expr::Literal(x) => x
+                .finalize(funcs, source, file, env, diagnostics)
+                .map(mir::Expr::Literal),
             hir::Expr::Sequence(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Variable(x) => x.finalize(funcs, source, file, env, diagnostics),
 
@@ -604,12 +607,12 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
 
         let what = mir::Callable::Builtin(match op {
             Operator::Convert => match target {
-                // TODO: check
                 x @ (hir::TypeExpr::Primitive(_)
                 | hir::TypeExpr::Fallible(hir::FallType {
                     then_ty: hir::TypeExpr::Primitive(_),
                     ty: _,
                 })) => {
+                    needs_review!((), "TODO: check"); // ???
                     let (t, or) = match x {
                         hir::TypeExpr::Primitive(t) => (t, None),
 
@@ -635,14 +638,13 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
 
                     mir::BuiltinOp::Convert(
                         target,
-                        or.map_or(
-                            // TODO: static analysis should error if this isn't explicit
-                            ErrorHandle::Panic,
-                            |t| match t {
+                        needs_review!(
+                            or.map_or(ErrorHandle::Panic, |t| match t {
                                 hir::OrType::None => ErrorHandle::Empty,
                                 hir::OrType::Fail => ErrorHandle::Error,
                                 hir::OrType::Nevr => ErrorHandle::Panic,
-                            },
+                            },),
+                            "static analysis should error if this isn't explicit"
                         ),
                     )
                 }
@@ -681,8 +683,6 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
         });
 
         let value = value.finalize(funcs, source, file, env, diagnostics)?;
-        // TODO
-        // let target = target.finalize(funcs, source, file, env, diagnostics)?;
         let args = Box::from([value]);
 
         Ok(mir::Expr::Operation(mir::Operation { what, args }))
@@ -818,7 +818,7 @@ impl Finalize for hir::Directive {
 }
 
 impl Finalize for hir::LinkedLiteralValue {
-    type Output = mir::Expr;
+    type Output = Value;
 
     fn finalize(
         self,
@@ -828,7 +828,7 @@ impl Finalize for hir::LinkedLiteralValue {
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        Ok(mir::Expr::Literal(match self {
+        Ok(match self {
             Self::None => Value::None,
             Self::Bool(x) => Value::Bool(x),
             Self::Byte(x) => Value::Byte(x),
@@ -837,12 +837,12 @@ impl Finalize for hir::LinkedLiteralValue {
             Self::Flpt(x) => Value::Flpt(x),
             Self::Char(x) => Value::Char(x),
             Self::Text(x) => Value::Text(x),
-        }))
+        })
     }
 }
 
 impl Finalize for hir::LinkedLiteral {
-    type Output = mir::Expr;
+    type Output = Value;
 
     fn finalize(
         self,
@@ -1064,7 +1064,7 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
-                    out: None, // TODO: is this correct?
+                    out: needs_review!(None, "is this correct?"),
                 },
                 or: None,
             })));
@@ -1117,7 +1117,7 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
-                    out: None, // TODO: is this correct?
+                    out: needs_review!(None, "is this correct?"),
                 },
                 or: None,
             })));

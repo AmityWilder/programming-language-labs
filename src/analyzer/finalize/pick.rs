@@ -2,6 +2,7 @@ use crate::{
     analyzer::{scope::hir, static_env::scope::ScopeEnvironment},
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity, inline::CodeRef},
     exec::{FunId, mir},
+    needs_review,
     src_code::{map::SourceMap, span::FileId},
     types::{byte, sint, uint},
 };
@@ -49,11 +50,13 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
                                     hir::PickPatternValue::Literal(probe) => {
                                         match (&probe.val, &seek.val) {
                                             (a @ LitVal::None, b) | (a, b @ LitVal::None) => {
-                                                matches!(a, LitVal::None)
-                                                    .cmp(&matches!(b, LitVal::None))
-                                                    // reverse ording because `none` should always be first
-                                                    // TODO: is this actually useful? we negate the `!!` elsewhere...
-                                                    .reverse()
+                                                needs_review!(
+                                                    matches!(a, LitVal::None)
+                                                        .cmp(&matches!(b, LitVal::None))
+                                                        // reverse ording because `none` should always be first
+                                                        .reverse(),
+                                                    "is this actually useful? we negate the `!!` elsewhere..."
+                                                )
                                             }
 
                                             (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
@@ -326,7 +329,10 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
                             reason = "`a >= b` guarantees `a - b` will not underflow"
                         )]
                         let n = range.last - range.start;
-                        n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
+                        needs_review!(
+                            n.checked_add(1).expect("range covers every integer"),
+                            "make this a diagnostic or convert it to a tautology or something",
+                        )
                     },
                 )),
 
