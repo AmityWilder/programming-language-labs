@@ -4,8 +4,7 @@ fun is_valid(color: text) -> bool {
     give color == "red" | color == "yellow" | color == "green";
 }
 
-let fruit;
-cord {
+let fruit = cord {
     prnt("name a fruit: ");
     prnt; // flush stdout
     pick inpt {
@@ -21,13 +20,13 @@ cord {
                 }
             }
             prnt(color, ' ');
-            fruit = "apple";
+            "apple"
         }
         "grapefruit" => {
             prnt("try again\n");
             skip;
         }
-        or x => { fruit = x; }
+        or x => { x }
     }
-}
+};
 prnt(fruit, "? yum!\n");
