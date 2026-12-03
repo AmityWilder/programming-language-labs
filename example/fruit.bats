@@ -4,23 +4,31 @@ fun is_valid(color: text) -> bool {
     give color == "red" | color == "yellow" | color == "green";
 }
 
-prnt("name a fruit\n");
+let fruit;
 cord {
-    let fruit = inpt;
-    if fruit == "apple" {
-        prnt("what color?\n");
-        let color;
-        cord {
-            color = inpt;
-            if !is_valid(color) {
-                prnt("I don't know any " + color + " apples\n");
-                skip;
+    prnt("name a fruit: ");
+    prnt; // flush stdout
+    let temp = inpt;
+    pick temp {
+        "apple" => {
+            let color;
+            cord {
+                prnt("what color? ");
+                prnt; // flush stdout
+                color = inpt();
+                if !is_valid(color) {
+                    prnt("I don't know any ", color, " apples\n");
+                    skip;
+                }
             }
+            prnt(color, ' ');
+            fruit = "apple";
         }
-        prnt(color + " ");
-    } or if fruit == "grapefruit" {
-        prnt("try again\n");
-        skip;
+        "grapefruit" => {
+            prnt("try again\n");
+            skip;
+        }
+        or x => { fruit = x; }
     }
-    prnt(fruit + "? yum!\n");
 }
+prnt(fruit, "? yum!\n");

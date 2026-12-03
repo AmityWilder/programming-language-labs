@@ -66,7 +66,10 @@ impl Environment {
         self.stack.get_mut(id.0)
     }
 
+    /// Recursively dereferences until a non-[`Value::Var`] is found.
+    ///
     /// If an ID is invalid, returns the invalid ID
+    #[deprecated = "variables should not store other variables"]
     pub fn get_deref<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, EnvId> {
         #[cfg(debug_assertions)]
         let mut visited = std::collections::BTreeSet::new();
@@ -83,7 +86,10 @@ impl Environment {
         Ok(value)
     }
 
+    /// Recursively dereferences until a non-[`Value::Var`] is found.
+    ///
     /// If an ID is invalid, returns the invalid ID
+    #[deprecated = "variables should not store other variables"]
     pub fn get_deref_mut(&mut self, id: EnvId) -> Result<&mut Value, EnvId> {
         #[cfg(debug_assertions)]
         let mut visited = std::collections::BTreeSet::new();
@@ -101,7 +107,10 @@ impl Environment {
         Ok(value)
     }
 
+    /// Recursively dereferences until a non-[`Value::Var`] is found.
+    ///
     /// If an ID is invalid, returns the invalid ID
+    #[deprecated = "variables should not store other variables"]
     pub fn get_read(&mut self, value: Value) -> Result<Value, EnvId> {
         if matches!(value, Value::Var(_)) {
             self.get_deref(&value).cloned()

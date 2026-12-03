@@ -4,7 +4,7 @@ use super::ControlFlow;
 pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
-    exec::{EnvId, FunId, LblId, Value, env::Environment, funcs::FuncTable},
+    exec::{EnvId, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
     lex::token::{keyword::Keyword, punc::Punctuation},
     types::{byte, fail, flpt, none, sint, text, uint},
     util::InspectNone as _,
@@ -296,7 +296,9 @@ impl Func {
         // copy from stack before it gets popped
         let res = res.map(|x| {
             if let Value::Var(id) = x {
-                env.get(id).expect("id should be valid").clone()
+                env.get(id)
+                    .unwrap_or_else(|| invalid_id!(id, env, self))
+                    .clone()
             } else {
                 x
             }
@@ -474,7 +476,9 @@ impl JumpTable {
         } = self;
         // TODO: assign the default case variable
         let val = expr.eval(funs, env)?;
-        let val = env.get_read(val).expect("invalid ID");
+        let val = env
+            .get_read(val)
+            .unwrap_or_else(|id| invalid_id!(id, env, self));
         let mut idx = transformer.find(&val);
         if let Some(remap) = remap {
             idx = remap
@@ -1055,8 +1059,11 @@ impl Block {
         for stmt in stmts {
             stmt.eval(funs, env)?;
         }
-        out.as_deref()
-            .map_or(ControlFlow::Ok(Value::None), |x| x.eval(funs, env))
+        if let Some(stmt) = out {
+            stmt.eval(funs, env)
+        } else {
+            ControlFlow::Ok(Value::None)
+        }
     }
 }
 

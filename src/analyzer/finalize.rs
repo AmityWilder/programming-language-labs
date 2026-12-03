@@ -3,20 +3,16 @@ use crate::{
         scope::hir,
         static_env::{LabelId, VarId, scope::ScopeEnvironment},
     },
-    error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity, inline::CodeRef},
+    error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
     exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
     src_code::{
         map::SourceMap,
         span::{FileId, Span},
     },
-    types::{byte, sint, uint},
     util::OrAllErrsExt as _,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
-    range::RangeInclusive,
-};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 // TODO: this skips a lot of passes
 
@@ -59,14 +55,16 @@ pub fn finalize(
     let mut stmts = Vec::with_capacity(hi.unwrap_or(lo));
     let mut funcs = BTreeMap::new();
     for unit in units {
-        stmts.extend(finalize_decls::<_, Vec<_>>(
+        let (unit_stmts, _) = finalize_decls::<_, Vec<_>>(
             unit.decls,
+            None,
             &mut funcs,
             source,
             unit.file,
             env,
             diagnostics,
-        )?);
+        )?;
+        stmts.extend(unit_stmts);
     }
     // TODO: compress IDs (would require rearranging them in all instances in the code :c)
     Ok(mir::Program {
@@ -102,12 +100,13 @@ pub fn finalize(
 
 fn finalize_decls<I, A>(
     decls: I,
+    mut out: Option<hir::Expr<hir::FinalPass>>,
     funcs: &mut BTreeMap<FunId, FuncIntent>,
     source: &SourceMap,
     file: FileId,
     env: &mut ScopeEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<A, CheckDiagnostics>
+) -> Result<(A, Option<mir::Expr>), CheckDiagnostics>
 where
     I: IntoIterator<Item = hir::Decl<hir::FinalPass>>,
     A: Default + Extend<mir::Stmt>,
@@ -124,17 +123,20 @@ where
 
                     on_pop: on_pop.finalize(funcs, source, file, env, diagnostics)?,
 
-                    do_first: mir::Block {
-                        stmts: finalize_decls::<_, Vec<_>>(
+                    do_first: {
+                        let (stmts, out) = finalize_decls::<_, Vec<_>>(
                             decls,
+                            out.take(),
                             funcs,
                             source,
                             file,
                             env,
                             diagnostics,
-                        )?
-                        .into_boxed_slice(),
-                        out: None,
+                        )?;
+                        mir::Block {
+                            stmts: stmts.into_boxed_slice(),
+                            out: out.map(Box::new),
+                        }
                     },
                 }));
                 break;
@@ -143,10 +145,16 @@ where
             x => stmts.extend(x.finalize(funcs, source, file, env, diagnostics)?),
         }
     }
-    Ok(stmts)
+    Ok((
+        stmts,
+        out.map(|x| x.finalize(funcs, source, file, env, diagnostics))
+            .transpose()?,
+    ))
 }
 
-impl hir::Decl<hir::FinalPass> {
+trait Finalize {
+    type Output;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -154,7 +162,20 @@ impl hir::Decl<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics>;
+}
+
+impl Finalize for hir::Decl<hir::FinalPass> {
+    type Output = Vec<mir::Stmt>;
+
+    fn finalize(
+        self,
+        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        source: &SourceMap,
+        file: FileId,
+        env: &mut ScopeEnvironment,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             hir::Decl::Mod(_) | hir::Decl::Rec(_) => Ok(Vec::new()),
 
@@ -185,7 +206,9 @@ impl hir::Decl<hir::FinalPass> {
     }
 }
 
-impl hir::DeclOn<hir::FinalPass> {
+impl Finalize for hir::DeclOn<hir::FinalPass> {
+    type Output = Vec<mir::Stmt>;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -193,12 +216,14 @@ impl hir::DeclOn<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         todo!()
     }
 }
 
-impl hir::DeclFun<hir::FinalPass> {
+impl Finalize for hir::DeclFun<hir::FinalPass> {
+    type Output = Vec<mir::Stmt>;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -206,7 +231,7 @@ impl hir::DeclFun<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         // TODO: everything else
         let Self {
             id: hir::LinkedDecl(id),
@@ -240,7 +265,9 @@ impl hir::DeclFun<hir::FinalPass> {
     }
 }
 
-impl hir::DeclCat<hir::FinalPass> {
+impl Finalize for hir::DeclCat<hir::FinalPass> {
+    type Output = Vec<mir::Stmt>;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -248,13 +275,15 @@ impl hir::DeclCat<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Vec<mir::Stmt>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         // TODO: evaluate discriminants(?)
         todo!()
     }
 }
 
-impl hir::DeclUni<hir::FinalPass> {
+impl Finalize for hir::DeclUni<hir::FinalPass> {
+    type Output = Option<mir::Expr>;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -262,7 +291,7 @@ impl hir::DeclUni<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
             .map(|x| {
                 Ok(mir::Expr::Operation(mir::Operation {
@@ -277,7 +306,9 @@ impl hir::DeclUni<hir::FinalPass> {
     }
 }
 
-impl hir::DeclLet<hir::FinalPass> {
+impl Finalize for hir::DeclLet<hir::FinalPass> {
+    type Output = Option<mir::Expr>;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -285,7 +316,7 @@ impl hir::DeclLet<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
             .map(|x| {
                 Ok(mir::Expr::Operation(mir::Operation {
@@ -300,7 +331,9 @@ impl hir::DeclLet<hir::FinalPass> {
     }
 }
 
-impl hir::DeclPvt<hir::FinalPass> {
+impl Finalize for hir::DeclPvt<hir::FinalPass> {
+    type Output = Option<mir::Expr>;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -308,13 +341,15 @@ impl hir::DeclPvt<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<Option<mir::Expr>, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         // may be converted to an immutable `uni` if large
         Ok(None)
     }
 }
 
-impl hir::Stmt<hir::FinalPass> {
+impl Finalize for hir::Stmt<hir::FinalPass> {
+    type Output = mir::Stmt;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -322,7 +357,7 @@ impl hir::Stmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Stmt, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::Expr(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -366,7 +401,9 @@ impl hir::Stmt<hir::FinalPass> {
     }
 }
 
-impl hir::ExprStmt<hir::FinalPass> {
+impl Finalize for hir::ExprStmt<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -374,14 +411,16 @@ impl hir::ExprStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(expr) = self;
         // TODO: output none if followed by a semicolon
         expr.finalize(funcs, source, file, env, diagnostics)
     }
 }
 
-impl hir::Expr<hir::FinalPass> {
+impl Finalize for hir::Expr<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -389,7 +428,7 @@ impl hir::Expr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             hir::Expr::Block(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -439,7 +478,9 @@ impl hir::Expr<hir::FinalPass> {
     }
 }
 
-impl hir::BlockExpr<hir::FinalPass> {
+impl Finalize for hir::BlockExpr<hir::FinalPass> {
+    type Output = mir::BlockExpr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -447,7 +488,7 @@ impl hir::BlockExpr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::BlockExpr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::If(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -476,7 +517,9 @@ impl hir::BlockExpr<hir::FinalPass> {
     }
 }
 
-impl hir::Binary<hir::FinalPass> {
+impl Finalize for hir::Binary<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -484,7 +527,7 @@ impl hir::Binary<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::lex::token::Operator;
         let Self { op, lhs, rhs } = self;
 
@@ -542,7 +585,9 @@ impl hir::Binary<hir::FinalPass> {
     }
 }
 
-impl hir::Conversion<hir::FinalPass> {
+impl Finalize for hir::Conversion<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -550,7 +595,7 @@ impl hir::Conversion<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::{
             exec::builtin_op::{BuiltinConversion, ErrorHandle, TransmuteTarget},
             lex::token::Operator,
@@ -644,7 +689,9 @@ impl hir::Conversion<hir::FinalPass> {
     }
 }
 
-impl hir::Unary<hir::FinalPass> {
+impl Finalize for hir::Unary<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -652,7 +699,7 @@ impl hir::Unary<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::lex::token::Operator;
         let Self {
             op,
@@ -680,7 +727,9 @@ impl hir::Unary<hir::FinalPass> {
     }
 }
 
-impl hir::Subscript<hir::FinalPass> {
+impl Finalize for hir::Subscript<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -688,7 +737,7 @@ impl hir::Subscript<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { arr, idx } = self;
         Ok(mir::Expr::Operation(mir::Operation {
             what: mir::Callable::Builtin(mir::BuiltinOp::Index),
@@ -700,7 +749,9 @@ impl hir::Subscript<hir::FinalPass> {
     }
 }
 
-impl hir::FnCall<hir::FinalPass> {
+impl Finalize for hir::FnCall<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -708,7 +759,7 @@ impl hir::FnCall<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { fun, args } = self;
         let what = match fun {
             hir::Expr::Block(_)
@@ -745,7 +796,9 @@ impl hir::FnCall<hir::FinalPass> {
     }
 }
 
-impl hir::Directive {
+impl Finalize for hir::Directive {
+    type Output = mir::BuiltinOp;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -753,7 +806,7 @@ impl hir::Directive {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::BuiltinOp, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { span: _, kind } = self;
         Ok(match kind {
             hir::DirectiveKind::Inpt => mir::BuiltinOp::Inpt,
@@ -764,7 +817,9 @@ impl hir::Directive {
     }
 }
 
-impl hir::LinkedLiteralValue {
+impl Finalize for hir::LinkedLiteralValue {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -772,7 +827,7 @@ impl hir::LinkedLiteralValue {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(mir::Expr::Literal(match self {
             Self::None => Value::None,
             Self::Bool(x) => Value::Bool(x),
@@ -786,7 +841,9 @@ impl hir::LinkedLiteralValue {
     }
 }
 
-impl hir::LinkedLiteral {
+impl Finalize for hir::LinkedLiteral {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -794,12 +851,14 @@ impl hir::LinkedLiteral {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         self.val.finalize(funcs, source, file, env, diagnostics)
     }
 }
 
-impl hir::Sequence<hir::FinalPass> {
+impl Finalize for hir::Sequence<hir::FinalPass> {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -807,13 +866,15 @@ impl hir::Sequence<hir::FinalPass> {
         _file: FileId,
         _env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { items } = self;
         todo!("mir sequence")
     }
 }
 
-impl hir::LinkedDecl {
+impl Finalize for hir::LinkedDecl {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -821,13 +882,15 @@ impl hir::LinkedDecl {
         _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(id) = self;
         Ok(mir::Expr::Access(env.get_env_id(id)))
     }
 }
 
-impl hir::LinkedVar {
+impl Finalize for hir::LinkedVar {
+    type Output = mir::Expr;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -835,7 +898,7 @@ impl hir::LinkedVar {
         _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Expr, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { span: _, id } = self;
         Ok(mir::Expr::Access(env.get_env_id(id)))
     }
@@ -896,7 +959,9 @@ impl<S: hir::HirPass> Iterator for IfStmtIntoIter<S> {
     }
 }
 
-impl hir::IfStmt<hir::FinalPass> {
+impl Finalize for hir::IfStmt<hir::FinalPass> {
+    type Output = mir::Branch;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -904,7 +969,7 @@ impl hir::IfStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Branch, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let mut cases = Vec::new();
         let mut iter = IfStmtIntoIter::new(self);
         for (pred, then) in iter.by_ref() {
@@ -926,8 +991,12 @@ impl hir::IfStmt<hir::FinalPass> {
     }
 }
 
-impl hir::PickExpr<hir::FinalPass> {
-    // TODO: this is huge and extremely complex
+/// The most complex finalization by far
+pub mod pick;
+
+impl Finalize for hir::LoopStmt<hir::FinalPass> {
+    type Output = mir::Loop;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -935,461 +1004,7 @@ impl hir::PickExpr<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Branch, CheckDiagnostics> {
-        use hir::LinkedLiteralValue as LitVal;
-        let Self { expr, arms } = self;
-        let expr = expr.finalize(funcs, source, file, env, diagnostics)?;
-        // the `usize` is index into `thens`
-        let mut pats: Vec<(hir::PickPatternValue<hir::FinalPass>, usize)> = Vec::new();
-        let mut thens: Vec<mir::Block> = Vec::new();
-        let mut default_arm: Option<(hir::LinkedDecl, mir::Block)> = None;
-        // simultaneously sorts, flattens, and deduplicates patterns
-        for arm in arms {
-            let hir::PickArm { pat, expr } = arm;
-            let expr = expr.finalize(funcs, source, file, env, diagnostics)?;
-            match pat {
-                hir::PickPattern::Values(hir::OrPattern { options }) => {
-                    let id = thens.len(); // the position of the to-be-pushed `then`; not a valid index yet!
-                    let mut kept_any = false;
-                    for option in options {
-                        match &option {
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal pick"),
-
-                            hir::PickPatternValue::Literal(seek) => {
-                                // build a sorted vec (can't use a `BTree` because it isn't realistic to have an `Ord` implementation for these)
-                                match pats.binary_search_by(|(probe, _)| match probe {
-                                    hir::PickPatternValue::Constant(_) => todo!("non-literal pick"),
-
-                                    hir::PickPatternValue::Literal(probe) => {
-                                        match (&probe.val, &seek.val) {
-                                            (a @ LitVal::None, b) | (a, b @ LitVal::None) => {
-                                                matches!(a, LitVal::None)
-                                                    .cmp(&matches!(b, LitVal::None))
-                                                    // reverse ording because `none` should always be first
-                                                    // TODO: is this actually useful? we negate the `!!` elsewhere...
-                                                    .reverse()
-                                            }
-
-                                            (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
-                                            (LitVal::Byte(a), LitVal::Byte(b)) => a.cmp(b),
-                                            (LitVal::Uint(a), LitVal::Uint(b)) => a.cmp(b),
-                                            (LitVal::Sint(a), LitVal::Sint(b)) => a.cmp(b),
-                                            (LitVal::Char(a), LitVal::Char(b)) => a.cmp(b),
-                                            (LitVal::Text(a), LitVal::Text(b)) => a.cmp(b),
-
-                                            (LitVal::Flpt(_), _) | (_, LitVal::Flpt(_)) => {
-                                                unimplemented!("cannot jump with floats")
-                                            }
-
-                                            (
-                                                LitVal::Bool(_)
-                                                | LitVal::Byte(_)
-                                                | LitVal::Uint(_)
-                                                | LitVal::Sint(_)
-                                                | LitVal::Char(_)
-                                                | LitVal::Text(_),
-                                                _,
-                                            ) => todo!("multi-type jump table"),
-                                        }
-                                    }
-                                }) {
-                                    // already in the list
-                                    Ok(i) => {
-                                        #[expect(
-                                            clippy::indexing_slicing,
-                                            reason = "binary_search_by should give valid indices on Ok"
-                                        )]
-                                        let existing = &pats[i];
-                                        let span = match option {
-                                            hir::PickPatternValue::Literal(x) => {
-                                                x.span.within_file(file)
-                                            }
-                                            hir::PickPatternValue::Constant(_) => {
-                                                todo!("non-literal jump table")
-                                            }
-                                        };
-                                        let prev_span = match &existing.0 {
-                                            hir::PickPatternValue::Literal(x) => {
-                                                x.span.within_file(file)
-                                            }
-                                            hir::PickPatternValue::Constant(_) => {
-                                                todo!("non-literal jump table")
-                                            }
-                                        };
-                                        diagnostics.push(Diagnostic::new(
-                                            span,
-                                            DiagnosticKind::Other {
-                                                severity: Severity::Warning,
-                                                category: crate::error::DiagnosticCategory::StaticAnalysis,
-                                                msg: "unreachable pattern".to_owned(),
-                                                inline: Some("no value can reach this"),
-                                                refs: [CodeRef::new(Severity::Info, prev_span, "already covered by this pattern")].to_vec(),
-                                                help: Some("consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm".to_owned()),
-                                            },
-                                        ));
-                                    }
-
-                                    // not in the list
-                                    Err(idx) => {
-                                        pats.insert(idx, (option, id));
-                                        kept_any = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // now `id` is valid
-                    if kept_any {
-                        thens.push(expr);
-                    }
-                }
-
-                hir::PickPattern::Default(pat) => {
-                    if let Some((existing, _)) = &default_arm {
-                        // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
-                        let span = env
-                            .get_decl(pat.0)
-                            .expect("passes should not provide an invalid decl ID")
-                            .decl;
-                        let prev_span = env
-                            .get_decl(existing.0)
-                            .expect("passes should not provide an invalid decl ID")
-                            .decl;
-                        diagnostics.push(Diagnostic::new(
-                            span,
-                            DiagnosticKind::Other {
-                                severity: Severity::Warning,
-                                category: crate::error::DiagnosticCategory::StaticAnalysis,
-                                msg: "unreachable pattern".to_owned(),
-                                inline: Some("no value can reach this"),
-                                refs: [CodeRef::new(Severity::Info, prev_span, "already covered by this pattern")].to_vec(),
-                                help: Some("consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm".to_owned()),
-                            },
-                        ));
-                    } else {
-                        default_arm = Some((pat, expr));
-                    }
-                }
-            }
-        }
-        // default is always last
-        let default_param = default_arm.map(|(param, then)| {
-            thens.push(then);
-            env.get_env_id(param.0)
-        });
-
-        // CURRENT IMPLEMENTATION: all arms must be literals of the same type.
-        // patterns are sorted and unique.
-
-        #[expect(clippy::items_after_statements, reason = "big fn + only relevant here")]
-        trait StepSize: Sized {
-            const ONE: Self;
-        }
-        macro_rules! impl_unstep {
-            ($($Type:ty),* $(,)?) => {$(
-                impl StepSize for $Type {
-                    const ONE: Self = 1;
-                }
-            )*};
-        }
-        impl_unstep!(
-            u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize,
-        );
-        fn is_adjacent<T>(a: &T, b: &T) -> bool
-        where
-            T: Copy
-                + StepSize
-                + std::ops::Sub<Output: PartialEq<T>>
-                // #[cfg(debug_assertions)]
-                + std::fmt::Display
-                + PartialOrd,
-        {
-            debug_assert!(
-                a < b,
-                "`pats` should be sorted and deduped, which implies no element should be >= the element that follows it\
-                \n  left: {a}\
-                \n right: {b}"
-            );
-            #[expect(
-                clippy::arithmetic_side_effects,
-                reason = "for integers `a` and `b`: `a < b` implies `a <= b - 1`, so since `a` exists, `b - 1` exists."
-            )]
-            (*b - T::ONE == *a)
-        }
-
-        let (pats, mut intermediate) = <(Vec<_>, Vec<_>)>::from_iter(pats); // unzip
-        if default_param.is_some() {
-            let then_count = thens.len();
-            debug_assert!(
-                then_count > 0,
-                "existence of `default_param` should imply at least 1 element in `thens`"
-            );
-            #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
-            intermediate.push(then_count - 1);
-        }
-
-        if cfg!(debug_assertions) {
-            debug_assert_eq!(
-                intermediate.len(),
-                pats.len().strict_add(usize::from(default_param.is_some())),
-                "remap should have as many inputs as patterns\
-                \n intermediate: {intermediate:?}"
-            );
-            if let Some(max) = intermediate.iter().copied().max() {
-                if cfg!(debug_assertions) {
-                    debug_assert_eq!(
-                        max.checked_add(1).expect("should be an index in `thens`, so adding 1 would make it the length of `thens`"),
-                        thens.len(),
-                        "remap should have as many outputs as thens\
-                        \n intermediate: {intermediate:?}"
-                    );
-                }
-                for i in 0..max {
-                    debug_assert!(
-                        intermediate.contains(&i),
-                        "should not contain gaps; every case should be reachable. unreachable: {i}"
-                    );
-                }
-            }
-        }
-
-        // arrange the ouputs in the same order as the inputs
-        if !intermediate.is_sorted() {
-            // all that's needed to make it an identity is for it to be sorted
-            thens = intermediate
-                .iter()
-                .map(|&i| {
-                    #[expect(
-                        clippy::indexing_slicing,
-                        reason = "intermediate should have as many outputs as thens"
-                    )]
-                    std::mem::take(&mut thens[i])
-                })
-                .collect();
-            intermediate.sort_unstable();
-        }
-
-        // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
-        // we just sorted `intermediate`, so now we only need to prove the elements are unique.
-        let remap = if intermediate.array_windows::<2>().any(|&[a, b]| a == b) {
-            // non-unique
-            Some(mir::JumpRemap::build(&intermediate))
-        } else {
-            // unique - remap is identity
-            None
-        };
-
-        #[cfg(all(debug_assertions, false))]
-        println!("patterns: {pats:#?}");
-        let transformer = match pats
-            .first() // determine the type of the pattern
-            .expect("no patterns; should be caught by parser")
-        {
-            hir::PickPatternValue::Literal(x) => match &x.val {
-                LitVal::None => mir::JumpLookup::None,
-
-                LitVal::Bool(_) => {
-                    todo!("bool jump table - need to check if every case is covered")
-                }
-
-                LitVal::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
-                    pats.into_iter()
-                        .map(|x| match x {
-                            hir::PickPatternValue::Literal(x) => {
-                                if let LitVal::Byte(x) = x.val {
-                                    x
-                                } else {
-                                    todo!("multi-type jump table")
-                                }
-                            }
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-                        })
-                        .collect::<Vec<byte>>()
-                        .as_slice(),
-                    is_adjacent,
-                    |range| {
-                        debug_assert!(range.last >= range.start, "ranges should be ordered");
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "`a >= b` guarantees `a - b` will not underflow"
-                        )]
-                        let n = usize::from(range.last - range.start);
-                        n + 1 // came from an integer smaller than usize, so the successor guaranteed to fit
-                    },
-                )),
-
-                LitVal::Uint(_) => mir::JumpLookup::Uints(mir::JumpClusters::<uint>::new(
-                    pats.into_iter()
-                        .map(|x| match x {
-                            hir::PickPatternValue::Literal(x) => {
-                                if let LitVal::Uint(x) = x.val {
-                                    x
-                                } else {
-                                    todo!("multi-type jump table")
-                                }
-                            }
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-                        })
-                        .collect::<Vec<uint>>()
-                        .as_slice(),
-                    is_adjacent,
-                    |range| {
-                        debug_assert!(range.last >= range.start, "ranges should be ordered");
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "`a >= b` guarantees `a - b` will not underflow"
-                        )]
-                        let n = range.last - range.start;
-                        n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
-                    },
-                )),
-
-                LitVal::Sint(_) => mir::JumpLookup::Sints(mir::JumpClusters::<sint>::new(
-                    pats.into_iter()
-                        .map(|x| match x {
-                            hir::PickPatternValue::Literal(x) => {
-                                if let LitVal::Sint(x) = x.val {
-                                    x
-                                } else {
-                                    todo!("multi-type jump table")
-                                }
-                            }
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-                        })
-                        .collect::<Vec<sint>>()
-                        .as_slice(),
-                    is_adjacent,
-                    |range| {
-                        debug_assert!(range.last >= range.start, "ranges should be ordered");
-                        // TODO: make this a diagnostic or convert it to a tautology or something
-                        assert_ne!(
-                            range,
-                            RangeInclusive {
-                                start: sint::MIN,
-                                last: sint::MAX
-                            },
-                            "range covers every integer"
-                        );
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "`a >= b` guarantees `a - b` will not underflow"
-                        )]
-                        let n = usize::try_from(range.last - range.start).expect("");
-                        n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
-                    },
-                )),
-
-                LitVal::Char(_) => mir::JumpLookup::Chars(mir::JumpClusters::<u32>::new(
-                    pats.into_iter()
-                        .map(|x| match x {
-                            hir::PickPatternValue::Literal(x) => {
-                                if let LitVal::Char(x) = x.val {
-                                    x.to_u32()
-                                } else {
-                                    todo!("multi-type jump table")
-                                }
-                            }
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-                        })
-                        .collect::<Vec<u32>>()
-                        .as_slice(),
-                    is_adjacent,
-                    // if you can't tell what this is doing: it's `range.len()` (`RangeInclusive` doesn't have a `len` method)
-                    |range| {
-                        debug_assert!(range.last >= range.start, "ranges should be ordered");
-                        #[expect(
-                            clippy::arithmetic_side_effects,
-                            reason = "`a >= b` guarantees `a - b` will not underflow"
-                        )]
-                        let diff = range.last - range.start;
-                        cfg_select! {
-                            target_pointer_width = "16" => usize::try_from(diff)
-                                .expect("too bad")
-                                .checked_add(1)
-                                .expect("darn"),
-
-                            target_pointer_width = "32" => {
-                                const {
-                                    assert!(
-                                        usize::BITS >= u32::BITS,
-                                        "should have covered every case in which u32 is larger than usize",
-                                    );
-                                    assert!(
-                                        usize::try_from(u32::MAX).is_ok(),
-                                        "u32 -:> usize should be infallible for >=32-bit usize",
-                                    );
-                                }
-                                #[expect(
-                                    clippy::as_conversions,
-                                    reason = "u32 can convert to usize without truncation if usize is at least 32 bits"
-                                )]
-                                let n = (diff as usize);
-                                n.checked_add(1).expect("range covers every integer") // TODO: make this a diagnostic or convert it to a tautology or something
-                            }
-
-                            _ => {
-                                const {
-                                    assert!(
-                                        usize::BITS > u32::BITS,
-                                        "should have covered every case in which u32 is larger than usize",
-                                    );
-                                    assert!(
-                                        usize::try_from(u32::MAX).is_ok(),
-                                        "u32 -:> usize should be infallible for >=32-bit usize",
-                                    );
-                                }
-                                #[expect(
-                                    clippy::as_conversions,
-                                    reason = "u32 can convert to usize without truncation if usize is at least 32 bits"
-                                )]
-                                let n = diff as usize;
-                                n + 1 // came from an integer smaller than usize, so the successor guaranteed to fit
-                            }
-                        }
-                    },
-                )),
-
-                LitVal::Text(_) => mir::JumpLookup::Strings(mir::TextJumpTable::new(
-                    &pats
-                        .into_iter()
-                        .map(|x| match x {
-                            hir::PickPatternValue::Literal(x) => {
-                                if let LitVal::Text(x) = x.val {
-                                    x
-                                } else {
-                                    todo!("multi-type jump table")
-                                }
-                            }
-                            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-                        })
-                        .collect::<BTreeSet<_>>(),
-                )),
-
-                LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
-            },
-
-            hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
-        };
-
-        Ok(mir::Branch::Table(mir::JumpTable {
-            expr,
-            transformer,
-            remap,
-            default_var: default_param,
-            thens: thens.into_boxed_slice(),
-        }))
-    }
-}
-
-impl hir::LoopStmt<hir::FinalPass> {
-    fn finalize(
-        self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
-        source: &SourceMap,
-        file: FileId,
-        env: &mut ScopeEnvironment,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Loop, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, body } = self;
         let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
         body.finalize(funcs, source, file, env, diagnostics)
@@ -1397,7 +1012,9 @@ impl hir::LoopStmt<hir::FinalPass> {
     }
 }
 
-impl hir::CordStmt<hir::FinalPass> {
+impl Finalize for hir::CordStmt<hir::FinalPass> {
+    type Output = mir::Loop;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1405,7 +1022,7 @@ impl hir::CordStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Loop, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, mut body } = self;
         body.decls
             .push_back(hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
@@ -1418,7 +1035,9 @@ impl hir::CordStmt<hir::FinalPass> {
     }
 }
 
-impl hir::RepStmt<hir::FinalPass> {
+impl Finalize for hir::RepStmt<hir::FinalPass> {
+    type Output = mir::Loop;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1426,7 +1045,7 @@ impl hir::RepStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Loop, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
             label,
             pred,
@@ -1453,7 +1072,9 @@ impl hir::RepStmt<hir::FinalPass> {
     }
 }
 
-impl hir::ForStmt<hir::FinalPass> {
+impl Finalize for hir::ForStmt<hir::FinalPass> {
+    type Output = mir::Loop;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1461,7 +1082,7 @@ impl hir::ForStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Loop, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
             label,
             var: hir::BindingPattern { var },
@@ -1513,7 +1134,9 @@ impl hir::ForStmt<hir::FinalPass> {
     }
 }
 
-impl hir::GiveStmt<hir::FinalPass> {
+impl Finalize for hir::GiveStmt<hir::FinalPass> {
+    type Output = mir::Give;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1521,7 +1144,7 @@ impl hir::GiveStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Give, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(mir::Give {
             value: self
                 .expr
@@ -1532,7 +1155,9 @@ impl hir::GiveStmt<hir::FinalPass> {
     }
 }
 
-impl hir::FailStmt<hir::FinalPass> {
+impl Finalize for hir::FailStmt<hir::FinalPass> {
+    type Output = mir::Fail;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1540,7 +1165,7 @@ impl hir::FailStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Fail, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(mir::Fail {
             value: self
                 .expr
@@ -1551,7 +1176,9 @@ impl hir::FailStmt<hir::FinalPass> {
     }
 }
 
-impl hir::SkipStmt<hir::FinalPass> {
+impl Finalize for hir::SkipStmt<hir::FinalPass> {
+    type Output = mir::Skip;
+
     fn finalize(
         self,
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1559,7 +1186,7 @@ impl hir::SkipStmt<hir::FinalPass> {
         _file: FileId,
         env: &mut ScopeEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Skip, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label } = self;
         Ok(mir::Skip {
             label: label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id)),
@@ -1567,7 +1194,9 @@ impl hir::SkipStmt<hir::FinalPass> {
     }
 }
 
-impl hir::DoneStmt<hir::FinalPass> {
+impl Finalize for hir::DoneStmt<hir::FinalPass> {
+    type Output = mir::Done;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1575,7 +1204,7 @@ impl hir::DoneStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Done, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, expr } = self;
         Ok(mir::Done {
             label: label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id)),
@@ -1587,7 +1216,9 @@ impl hir::DoneStmt<hir::FinalPass> {
     }
 }
 
-impl hir::BlockStmt<hir::FinalPass> {
+impl Finalize for hir::BlockStmt<hir::FinalPass> {
+    type Output = mir::Block;
+
     fn finalize(
         self,
         funcs: &mut BTreeMap<FunId, FuncIntent>,
@@ -1595,15 +1226,20 @@ impl hir::BlockStmt<hir::FinalPass> {
         file: FileId,
         env: &mut ScopeEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Result<mir::Block, CheckDiagnostics> {
+    ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { decls, out } = self;
+        let (stmts, out) = finalize_decls::<_, Vec<_>>(
+            decls,
+            out.map(|x| *x),
+            funcs,
+            source,
+            file,
+            env,
+            diagnostics,
+        )?;
         Ok(mir::Block {
-            stmts: finalize_decls::<_, Vec<_>>(decls, funcs, source, file, env, diagnostics)?
-                .into_boxed_slice(),
-            out: out
-                .map(|x| x.finalize(funcs, source, file, env, diagnostics))
-                .transpose()?
-                .map(Box::new),
+            stmts: stmts.into_boxed_slice(),
+            out: out.map(Box::new),
         })
     }
 }

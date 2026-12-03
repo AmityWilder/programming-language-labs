@@ -9,6 +9,19 @@ pub mod fmt;
 pub mod funcs;
 pub mod mir;
 
+macro_rules! invalid_id {
+    ($id:expr, $env:expr, $self:expr) => {
+        panic!(
+            "reference should be valid\
+            \n   reference: {:?}\
+            \n environment: {:?}\
+            \n   operation: {:?}",
+            $id, $env, $self,
+        )
+    };
+}
+use invalid_id;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct EnvId(pub usize);
 

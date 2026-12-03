@@ -8,7 +8,7 @@ use crate::{
 mod inner {
     use super::*;
     use crate::{
-        exec::{ControlFlow, EnvId, funcs::FuncTable},
+        exec::{ControlFlow, EnvId, funcs::FuncTable, invalid_id},
         lex::token::{keyword::Keyword, punc::Punctuation},
         spec_ops::{BitRotate as _, BitShift as _},
         types::{byte, flpt, none, sint, uint},
@@ -143,7 +143,7 @@ mod inner {
                 | Self::Incr
                 | Self::Decr => {
                     let [dst, rest @ ..] = args else {
-                        unimplemented!()
+                        unimplemented!("missing assignment target")
                     };
                     // TODO: change this to eval_var() when the static analyzer can determine types statically
                     let Some(var) = dst.eval(funs, env)?.var() else {
@@ -153,16 +153,13 @@ mod inner {
                         // binary
                         Self::Assign => {
                             let [x] = rest else {
-                                unimplemented!("should be binary")
+                                unimplemented!("bad argcount")
                             };
-                            let value = x.eval(funs, env)?;
-                            if let Some(var) = env.get_mut(var) {
-                                // existing
-                                *var = value;
-                            } else {
-                                // initializer
-                                env.insert(var, value);
-                            }
+                            let mut value = x.eval(funs, env)?;
+                            value = env
+                                .get_read(value)
+                                .unwrap_or_else(|id| invalid_id!(id, env, self));
+                            env.insert(var, value);
                             Value::None
                         }
 
@@ -302,7 +299,10 @@ mod inner {
                     let [a, b] = args else { unimplemented!() };
                     let x = a.eval(funs, env)?;
                     // TODO: make other arguments use get_read
-                    match env.get_read(x).expect("invalid ID") {
+                    match env
+                        .get_read(x)
+                        .unwrap_or_else(|id| invalid_id!(id, env, self))
+                    {
                         Value::Bool(a) => {
                             let res = match self {
                                 Self::And | Self::Nand => a && b.eval_bool(funs, env)?,
@@ -348,9 +348,8 @@ mod inner {
                         .iter()
                         .map(|x| {
                             x.eval(funs, env).ok().map(|val| {
-                                env.get_read(val).unwrap_or_else(|id| {
-                                    panic!("reference should be valid\n reference: {id:?}\n environment: {env:?}\n operation: {self:?}")
-                                })
+                                env.get_read(val)
+                                    .unwrap_or_else(|id| invalid_id!(id, env, self))
                             })
                         })
                         .collect::<Result<Vec<Value>, ControlFlow<Failure, !, Value>>>()

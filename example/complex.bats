@@ -27,12 +27,6 @@
             prnt("try again\n");
             skip;
         }
-        let even_or_odd;
-        if is_odd {
-            even_or_odd = "odd";
-        } or {
-            even_or_odd = "even";
-        }
-        prnt(x + " is " + even_or_odd + "\n");
+        prnt(x, " is ", if is_odd { "odd" } or { "even" }, '\n');
     }
 }
