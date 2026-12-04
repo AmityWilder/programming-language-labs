@@ -18,11 +18,14 @@ pub struct Environment {
 impl std::fmt::Debug for Environment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Environment")
+            .field("memory", &self.memory)
+            .field("stack_len", &self.stack_len)
             .field_with("stack", |f| {
                 f.debug_map()
                     .entries(self.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
                     .finish()
             })
+            .field("heap_len", &self.heap_len)
             .field_with("heap", |f| {
                 f.debug_map()
                     .entries(
@@ -48,19 +51,39 @@ impl Environment {
     }
 
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
-        self.memory.range(self.memory.len() - self.stack_len..)
+        let len = self.memory.len();
+        let stack_len = self.stack_len;
+        debug_assert!(stack_len <= len, "stack should be a subset of memory");
+        #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
+        let start = len - stack_len;
+        self.memory.range(start..)
     }
 
     fn stack_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
-        self.memory.range_mut(self.memory.len() - self.stack_len..)
+        let len = self.memory.len();
+        let stack_len = self.stack_len;
+        debug_assert!(stack_len <= len, "stack should be a subset of memory");
+        #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
+        let start = len - stack_len;
+        self.memory.range_mut(start..)
     }
 
     fn heap(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
-        self.memory.range(..self.heap_len).rev()
+        let heap_len = self.heap_len;
+        debug_assert!(
+            heap_len <= self.memory.len(),
+            "heap should be a subset of memory"
+        );
+        self.memory.range(..heap_len).rev()
     }
 
     fn heap_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
-        self.memory.range_mut(..self.heap_len).rev()
+        let heap_len = self.heap_len;
+        debug_assert!(
+            heap_len <= self.memory.len(),
+            "heap should be a subset of memory"
+        );
+        self.memory.range_mut(..heap_len).rev()
     }
 
     /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
@@ -96,6 +119,11 @@ impl Environment {
             let idx = id & DATA_MASK;
             if (id & HEAP_FLAG) == 0 {
                 // stack
+                debug_assert!(
+                    idx >= self.stack_len,
+                    "already tried to get_mut, so idx must not be within the heap"
+                );
+                self.stack_len = idx.checked_add(1).expect("cannot grow stack");
                 self.memory.resize_with(idx, Value::default);
                 self.memory.push_back_mut(value)
             } else {
@@ -104,6 +132,7 @@ impl Environment {
                     idx >= self.heap_len,
                     "already tried to get_mut, so idx must not be within the heap"
                 );
+                self.heap_len = idx.checked_add(1).expect("cannot grow heap");
                 #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
                 let additional = idx - self.heap_len;
                 // no `resize_front` :c
