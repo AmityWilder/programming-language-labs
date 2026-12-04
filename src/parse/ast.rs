@@ -2013,12 +2013,21 @@ impl AstNode for BlockStmt {
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
     fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        visit(self.open, Syntax::Bracket(brack_depth));
+        let Self {
+            open,
+            ref body,
+            ref out,
+            close,
+        } = *self;
+        visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
-        for decl in &self.body {
+        for decl in body {
             decl.visit_spans(inner_depth, visit);
         }
-        visit(self.close, Syntax::Bracket(brack_depth));
+        if let Some(out) = out {
+            out.visit_spans(inner_depth, visit);
+        }
+        visit(close, Syntax::Bracket(brack_depth));
     }
 }
 

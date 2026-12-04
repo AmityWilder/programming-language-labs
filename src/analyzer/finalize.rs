@@ -612,7 +612,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                     then_ty: hir::TypeExpr::Primitive(_),
                     ty: _,
                 })) => {
-                    needs_review!((), "TODO: check"); // ???
+                    needs_review!((), "check"); // ???
                     let (t, or) = match x {
                         hir::TypeExpr::Primitive(t) => (t, None),
 
