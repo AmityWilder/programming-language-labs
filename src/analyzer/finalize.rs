@@ -1025,12 +1025,14 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, mut body } = self;
         let expr = body.out.take().map(|x| *x);
-        body.decls
-            .push_back(hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
+        body.decls.push_back(
+            // done;
+            hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
                 // only escape this loop
                 label: None,
                 expr,
-            })));
+            })),
+        );
         hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
     }
 }
@@ -1051,8 +1053,9 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
             pred,
             mut body,
         } = self;
-        body.decls
-            .push_front(hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
+        body.decls.push_front(
+            // if !pred { done; }
+            hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
                 pred: hir::Expr::Unary(Box::new(hir::Unary {
                     op: Operator::Not,
                     operand: pred,
@@ -1064,10 +1067,11 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
-                    out: needs_review!(None, "is this correct?"),
+                    out: None,
                 },
                 or: None,
-            })));
+            })),
+        );
         hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
     }
 }
@@ -1090,8 +1094,19 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
             mut body,
         } = self;
         // cant be `rep` because `rep` would put the predicate before everything the for loop inserts
-        body.decls
-            .push_front(hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
+        body.decls.prepend([
+            // let var = iter++;
+            hir::Decl::Let(hir::DeclLet {
+                id: var,
+                ty: None,
+                init: Some(hir::Expr::Unary(Box::new(hir::Unary {
+                    op: Operator::Incr,
+                    operand: iter,
+                    side: OpSide::Postfix,
+                }))),
+            }),
+            // if !(!!var) { done; }
+            hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
                 pred: hir::Expr::Unary(Box::new(hir::Unary {
                     op: Operator::Not,
                     operand: hir::Expr::Unary(Box::new(hir::Unary {
@@ -1117,19 +1132,11 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                         label: None,
                         expr: None,
                     }))]),
-                    out: needs_review!(None, "is this correct?"),
+                    out: None,
                 },
                 or: None,
-            })));
-        body.decls.push_front(hir::Decl::Let(hir::DeclLet {
-            id: var,
-            ty: None,
-            init: Some(hir::Expr::Unary(Box::new(hir::Unary {
-                op: Operator::Incr,
-                operand: iter,
-                side: OpSide::Postfix,
-            }))),
-        }));
+            })),
+        ]);
         hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
     }
 }
