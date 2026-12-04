@@ -10,7 +10,7 @@
 use super::{EnvId, Value, mir};
 use crate::{
     SYNTAX_STYLE_ANSI,
-    exec::{FunId, LblId},
+    exec::{EnvOffset, FunId, LblId},
     highlight::{style::StyleWrapper as _, syntax::Syntax, write_highlight},
     lex::{
         symbols::{BYTE_SUFFIX, SIGNED_SUFFIX, UNSIGNED_SUFFIX},
@@ -348,6 +348,12 @@ impl MirDisplay for text {
 }
 
 impl MirDisplay for EnvId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", SYNTAX_STYLE_ANSI.read().variable.style_dbg(self))
+    }
+}
+
+impl MirDisplay for EnvOffset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", SYNTAX_STYLE_ANSI.read().variable.style_dbg(self))
     }

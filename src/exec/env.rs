@@ -1,4 +1,4 @@
-use crate::exec::{EnvId, Value};
+use crate::exec::{EnvId, EnvOffset, Value};
 use std::{collections::VecDeque, range::Range};
 
 // TODO: push down automata
@@ -30,6 +30,7 @@ impl std::fmt::Debug for Environment {
                     .entries(self.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
                     .finish()
             })
+            .field("freed", &self.freed)
             .field("heap_len", &self.heap_len)
             .field_with("heap", |f| {
                 f.debug_map()
@@ -54,6 +55,11 @@ impl Environment {
             heap_len: 0,
             sp: 0,
         }
+    }
+
+    /// Returns [`None`] on stack overflow
+    pub const fn rel_to_abs(&self, rel: EnvOffset) -> Option<EnvId> {
+        rel.into_abs(self.sp)
     }
 
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {

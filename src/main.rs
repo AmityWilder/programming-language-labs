@@ -132,9 +132,12 @@ use crate::{
         scope::{
             fmt::DisplayHir,
             hir::{self, TreeWalk as _},
-            passes::{DeclModVisitor, DeclVisitor, LitVisitor, PostDeclModPass, VarRefVisitor},
+            passes::{
+                DeclModVisitor, DeclVisitor, LitVisitor, PostDeclModPass, StackVisitor,
+                VarRefVisitor,
+            },
         },
-        static_env::{ModId, scope::ScopeEnvironment},
+        static_env::{ModId, StaticEnvironment, scope::ScopeEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, fail::Failure},
     exec::fmt::DisplayMir,
@@ -873,7 +876,7 @@ fn compile(
     config: &Cli,
     source: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
-    scope_env: &mut ScopeEnvironment,
+    static_env: &mut StaticEnvironment,
 ) -> Result<Program, CheckDiagnostics> {
     let mut queue = source.iter().map(|(id, _)| id).collect::<VecDeque<_>>();
     let mut file_mod_ids = BTreeMap::new();
@@ -892,7 +895,7 @@ fn compile(
             id,
             &mut queue,
             &mut file_mod_ids,
-            scope_env,
+            static_env.scope_env_mut(),
             diagnostics,
         ) {
             units.push(unit);
@@ -929,20 +932,26 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = DeclVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
+            let mut visitor = DeclVisitor::new(
+                source,
+                static_env.scope_env_mut(),
+                diagnostics,
+                mod_id,
+                unit.file,
+            );
             unit.walk(&mut visitor).inspect(|hir| {
                 if config.dbg_hir {
                     println!(
                         "HIR:\n{:#}",
                         DisplayHir {
                             source,
-                            env: scope_env,
+                            env: static_env.scope_env(),
                             hir,
                         }
                     );
                 }
                 #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                static_env.scope_env()[mod_id].debug_exports();
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
@@ -969,20 +978,55 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = VarRefVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
+            let mut visitor = VarRefVisitor::new(
+                source,
+                static_env.scope_env_mut(),
+                diagnostics,
+                mod_id,
+                unit.file,
+            );
             let unit = unit.walk(&mut visitor).inspect(|hir| {
                 if config.dbg_hir {
                     println!(
                         "linked HIR:\n{:#}",
                         DisplayHir {
                             source,
-                            env: scope_env,
+                            env: static_env.scope_env(),
                             hir,
                         }
                     );
                 }
                 #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                static_env.scope_env()[mod_id].debug_exports();
+            })?;
+
+            // stack
+            if cfg!(false) {
+                println!("determining parameter offsets in {:?}", unit.file);
+            }
+            let &mod_id = file_mod_ids
+                .get(&unit.file)
+                .expect("should have been defined by `analyze_module_tree`");
+            let mut visitor = StackVisitor::new(
+                source,
+                static_env.stack_env_mut(),
+                diagnostics,
+                mod_id,
+                unit.file,
+            );
+            let unit = unit.walk(&mut visitor).inspect(|hir| {
+                if config.dbg_hir {
+                    println!(
+                        "HIR:\n{:#}",
+                        DisplayHir {
+                            source,
+                            env: static_env.scope_env(),
+                            hir,
+                        }
+                    );
+                }
+                #[cfg(all(debug_assertions, false))]
+                static_env.scope_env()[mod_id].debug_exports();
             })?;
 
             // literals
@@ -992,20 +1036,26 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = LitVisitor::new(source, scope_env, diagnostics, mod_id, unit.file);
+            let mut visitor = LitVisitor::new(
+                source,
+                static_env.scope_env_mut(),
+                diagnostics,
+                mod_id,
+                unit.file,
+            );
             unit.walk(&mut visitor).inspect(|hir| {
                 if config.dbg_hir {
                     println!(
                         "HIR:\n{:#}",
                         DisplayHir {
                             source,
-                            env: scope_env,
+                            env: static_env.scope_env(),
                             hir,
                         }
                     );
                 }
                 #[cfg(all(debug_assertions, false))]
-                scope_env[mod_id].debug_exports();
+                static_env.scope_env()[mod_id].debug_exports();
             })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
@@ -1019,7 +1069,7 @@ fn compile(
     // link errors
     diagnostics.ok_or_err()?;
 
-    let prgm = finalize::finalize(units, source, scope_env, diagnostics).inspect_err(|_| {
+    let prgm = finalize::finalize(units, source, static_env, diagnostics).inspect_err(|_| {
         debug_assert!(
             diagnostics.contains_err(),
             "should have an error if output fails"
@@ -1053,7 +1103,7 @@ fn pop_trailing_newline(s: &mut String) {
 }
 
 fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut Vec<Diagnostic>) {
-    let mut scope_env = ScopeEnvironment::new();
+    let mut scope_env = StaticEnvironment::new();
     let res = compile(config, source_map, diagnostics, &mut scope_env);
     println!();
 

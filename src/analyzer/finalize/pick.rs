@@ -1,5 +1,5 @@
 use crate::{
-    analyzer::{scope::hir, static_env::scope::ScopeEnvironment},
+    analyzer::{scope::hir, static_env::StaticEnvironment},
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity, inline::CodeRef},
     exec::{FunId, mir},
     needs_review,
@@ -20,7 +20,7 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, super::FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         use hir::LinkedLiteralValue as LitVal;
@@ -139,10 +139,12 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
                         let span = env
                             .get_decl(pat.0)
                             .expect("passes should not provide an invalid decl ID")
+                            .0
                             .decl;
                         let prev_span = env
                             .get_decl(existing.0)
                             .expect("passes should not provide an invalid decl ID")
+                            .0
                             .decl;
                         diagnostics.push(Diagnostic::new(
                             span,

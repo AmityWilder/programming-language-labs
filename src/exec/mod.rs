@@ -14,7 +14,7 @@ macro_rules! invalid_id {
         panic!(
             "reference should be valid\
             \n   reference: {:?}\
-            \n environment: {:?}\
+            \n environment: {:#?}\
             \n   operation: {:?}",
             $id, $env, $self,
         )
@@ -27,7 +27,27 @@ pub struct EnvId(pub usize);
 
 impl std::fmt::Debug for EnvId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var@{:X}", self.0)
+        write!(f, "var@{:#X}", self.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct EnvOffset(pub usize);
+
+impl std::fmt::Debug for EnvOffset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "var@[sp+{:X}]", self.0)
+    }
+}
+
+impl EnvOffset {
+    /// Returns [`None`] on stack overflow
+    pub const fn into_abs(self, sp: usize) -> Option<EnvId> {
+        if let Some(id) = sp.checked_add(self.0) {
+            Some(EnvId(id))
+        } else {
+            None
+        }
     }
 }
 
@@ -36,7 +56,7 @@ pub struct FunId(pub usize);
 
 impl std::fmt::Debug for FunId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "func@{:X}", self.0)
+        write!(f, "func@{:#X}", self.0)
     }
 }
 
@@ -45,7 +65,7 @@ pub struct LblId(pub usize);
 
 impl std::fmt::Debug for LblId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, ".{:X}", self.0)
+        write!(f, ".{:#X}", self.0)
     }
 }
 

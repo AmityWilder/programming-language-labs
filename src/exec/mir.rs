@@ -4,7 +4,7 @@ use super::ControlFlow;
 pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
-    exec::{EnvId, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
+    exec::{EnvId, EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
     lex::token::{keyword::Keyword, punc::Punctuation},
     types::{byte, fail, flpt, none, sint, text, uint},
     util::InspectNone as _,
@@ -77,7 +77,7 @@ impl Stmt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Literal(Value),
-    Access(EnvId),
+    Access(EnvOffset),
     Operation(Operation),
     Block(Box<BlockExpr>),
 }
@@ -105,7 +105,9 @@ impl Expr {
         }
         let res = match self {
             Self::Literal(x) => ControlFlow::Ok(x.clone()),
-            Self::Access(x) => ControlFlow::Ok(Value::Var(*x)),
+            Self::Access(x) => ControlFlow::Ok(Value::Var(
+                env.rel_to_abs(*x).ok_or(Failure::StackOverflow)?,
+            )),
             Self::Operation(x) => x.eval(funs, env),
             Self::Block(x) => x.eval(funs, env),
         };
@@ -268,7 +270,7 @@ impl Callable {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Func {
-    pub params: Vec<EnvId>,
+    pub params: Vec<EnvOffset>,
     pub body: Block,
 }
 
@@ -288,7 +290,8 @@ impl Func {
         // this probably needs to be done in static analysis
         for (param, arg) in params.iter().copied().zip(args) {
             let val = arg.eval(funs, env).into_fun_result()?;
-            env.assign(param, val);
+            let id = param.into_abs(sp).ok_or(Failure::StackOverflow)?;
+            env.assign(id, val);
         }
         let res = body.eval(funs, env).into_fun_result();
         // copy from stack before it gets popped
@@ -362,7 +365,7 @@ impl Loop {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dfer {
     pub do_first: Block,
-    pub ret_param: Option<EnvId>,
+    pub ret_param: Option<EnvOffset>,
     pub on_pop: Block,
 }
 
@@ -381,7 +384,7 @@ impl Dfer {
                 }
                 ControlFlow::Return(x) => (ControlFlow::Return(()), x),
             };
-            env.assign(id, value);
+            env.assign(env.rel_to_abs(id).ok_or(Failure::StackOverflow)?, value);
             let value = self.on_pop.eval(funs, env)?;
             if matches!(label, ControlFlow::Skip { .. }) {
                 debug_assert_eq!(value, Value::None, "non-none dfer result in skip");
@@ -457,7 +460,7 @@ pub struct JumpTable {
     /// Converts the output of `transformer` to an index in `thens`
     pub remap: Option<JumpRemap>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
-    pub default_var: Option<EnvId>,
+    pub default_var: Option<EnvOffset>,
     pub thens: Box<[Block]>,
 }
 
@@ -503,7 +506,7 @@ impl JumpTable {
         if let Some(var) = default_var
             && thens.len().checked_sub(1) == Some(idx)
         {
-            env.assign(*var, val);
+            env.assign(env.rel_to_abs(*var).ok_or(Failure::StackOverflow)?, val);
         }
         #[expect(clippy::indexing_slicing, reason = "asserted")]
         thens[idx].eval(funs, env)

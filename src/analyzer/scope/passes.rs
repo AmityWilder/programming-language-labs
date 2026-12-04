@@ -1,7 +1,7 @@
 use crate::{
     analyzer::{
         scope::hir::{self, HirPass, TreeWalk as _, UnlinkedPass},
-        static_env::{ModId, scope::ScopeEnvironment},
+        static_env::{ModId, scope::ScopeEnvironment, stack::StackEnvironment},
     },
     error::{
         CheckDiagnostics, Diagnostic, DiagnosticCategory::StaticAnalysis, DiagnosticKind, Severity,
@@ -86,16 +86,16 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
             reason = "AST spans should be valid and file ID should match the AST"
         )]
         let subname = &self.source[self.file][decl.name];
-        match self.env.decl_submodule(self.id, subname.to_owned(), decl) {
-            Ok(subid) => {
+        self.env.decl_submodule(self.id, subname.to_owned(), decl)
+            .map(|subid| {
                 let existing = self.mapping.insert(subname.to_owned(), subid);
                 assert_eq!(
                     existing, None,
                     "mapping should be a subset of env submodules, error should have been produced by decl_submodule"
                 );
-                return Ok(hir::LinkedMod(subid));
-            }
-            Err(e) => {
+                hir::LinkedMod(subid)
+            })
+            .map_err(|e| {
                 use crate::analyzer::static_env::scope::CreateSubmoduleError;
                 self.diagnostics.push(Diagnostic::new(
                     decl.span().within_file(self.file),
@@ -123,22 +123,21 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
                             CreateSubmoduleError::DuplicateChild(_) => "try renaming the submodule of this declaration, or delete the declaration if it is a duplicate".to_owned(),
                         }),
                     },
-                ))
-            }
-        }
-        Err(CheckDiagnostics)
+                ));
+                CheckDiagnostics
+            })
     }
 }
 
-// impl hir::IgnoreModDcl<<UnlinkedPass as HirPass>::ModDcl> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreItemDcl<<UnlinkedPass as HirPass>::ItemDcl> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreItemRef<<UnlinkedPass as HirPass>::ItemRef> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreVarDcl<<UnlinkedPass as HirPass>::VarDcl> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreVarRef<<UnlinkedPass as HirPass>::VarRef> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreTypeRef<<UnlinkedPass as HirPass>::TypeRef> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelDcl<<UnlinkedPass as HirPass>::LabelDcl> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelRef<<UnlinkedPass as HirPass>::LabelRef> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreLiteral<<UnlinkedPass as HirPass>::Literal> for DeclModVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreModDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreVarDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreVarRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreTypeRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLiteral<T> for DeclModVisitor<'_, '_, '_> {}
 impl hir::IgnoreScope for DeclModVisitor<'_, '_, '_> {}
 
 #[derive(Debug)]
@@ -219,12 +218,11 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
     fn visit_item_dcl(&mut self, x: hir::UnlinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedDecl { kind, ident } = x;
         let ident = ident.within_file(self.file);
-        match self
+        self
             .env
             .decl_item(self.mod_id, self.source[ident].to_owned(), kind, ident)
-        {
-            Ok(id) => Ok(hir::LinkedDecl(id)),
-            Err(e) => {
+            .map(hir::LinkedDecl)
+            .map_err(|e| {
                 self.diagnostics.push(Diagnostic::new(
                     ident,
                     DiagnosticKind::Other {
@@ -240,9 +238,8 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
                         help: Some("try renaming the item in this declaration, or remove it if it is a mistake".to_owned()),
                     },
                 ));
-                Err(CheckDiagnostics)
-            }
-        }
+                CheckDiagnostics
+            })
     }
 }
 
@@ -261,15 +258,15 @@ impl hir::VarDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::IgnoreModDcl<<PostDeclModPass as HirPass>::ModDcl> for DeclVisitor<'_, '_, '_> {}
-// impl hir::IgnoreItemDcl<<PostDeclModPass as HirPass>::ItemDcl> for DeclVisitor<'_, '_, '_, > {}
-impl hir::IgnoreItemRef<<PostDeclModPass as HirPass>::ItemRef> for DeclVisitor<'_, '_, '_> {}
-// impl hir::IgnoreVarDcl<<PostDeclModPass as HirPass>::VarDcl> for DeclVisitor<'_, '_, '_, > {}
-impl hir::IgnoreVarRef<<PostDeclModPass as HirPass>::VarRef> for DeclVisitor<'_, '_, '_> {}
-impl hir::IgnoreTypeRef<<PostDeclModPass as HirPass>::TypeRef> for DeclVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelDcl<<PostDeclModPass as HirPass>::LabelDcl> for DeclVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelRef<<PostDeclModPass as HirPass>::LabelRef> for DeclVisitor<'_, '_, '_> {}
-impl hir::IgnoreLiteral<<PostDeclModPass as HirPass>::Literal> for DeclVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreModDcl<T> for DeclVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreItemDcl<T> for DeclVisitor<'_, '_, '_, > {}
+impl<T> hir::IgnoreItemRef<T> for DeclVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreVarDcl<T> for DeclVisitor<'_, '_, '_, > {}
+impl<T> hir::IgnoreVarRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreTypeRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelDcl<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLiteral<T> for DeclVisitor<'_, '_, '_> {}
 // impl hir::IgnoreScope for DeclVisitor<'_, '_, '_> {}
 
 #[derive(Debug)]
@@ -615,16 +612,84 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::IgnoreModDcl<<PostDeclPass as HirPass>::ModDcl> for VarRefVisitor<'_, '_, '_> {}
-// impl hir::IgnoreItemDcl<<PostDeclPass as HirPass>::ItemDcl> for VarRefVisitor<'_, '_, '_, > {}
-// impl hir::IgnoreItemRef<<PostDeclPass as HirPass>::ItemRef> for VarRefVisitor<'_, '_, '_, > {}
-// impl hir::IgnoreVarDcl<<PostDeclPass as HirPass>::VarDcl> for VarRefVisitor<'_, '_, '_, > {}
-// impl hir::IgnoreVarRef<<PostDeclPass as HirPass>::VarRef> for VarRefVisitor<'_, '_, '_, > {}
-// impl hir::IgnoreTypeRef<<PostDeclPass as HirPass>::TypeRef> for VarRefVisitor<'_, '_, '_, > {}
-// impl hir::IgnoreLabelDcl<<PostDeclPass as HirPass>::LabelDcl> for VarRefVisitor<'_, '_, '_> {}
-// impl hir::IgnoreLabelRef<<PostDeclPass as HirPass>::LabelRef> for VarRefVisitor<'_, '_, '_> {}
-impl hir::IgnoreLiteral<<PostDeclPass as HirPass>::Literal> for VarRefVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreModDcl<T> for VarRefVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreItemDcl<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> hir::IgnoreItemRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> hir::IgnoreVarDcl<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> hir::IgnoreVarRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> hir::IgnoreTypeRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> hir::IgnoreLabelDcl<T> for VarRefVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreLabelRef<T> for VarRefVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLiteral<T> for VarRefVisitor<'_, '_, '_> {}
 // impl hir::IgnoreScope for VarRefVisitor<'_, '_, '_> {}
+
+impl<'env, 'src, 'err> StackVisitor<'env, 'src, 'err> {
+    pub const fn new(
+        source: &'src SourceMap,
+        env: &'env mut StackEnvironment,
+        diagnostics: &'err mut Vec<Diagnostic>,
+        mod_id: ModId,
+        file: FileId,
+    ) -> Self {
+        Self {
+            source,
+            env,
+            diagnostics,
+            mod_id,
+            file,
+        }
+    }
+}
+
+impl hir::Visitor<PostVarRefPass> for StackVisitor<'_, '_, '_> {
+    type Output = PostVarRefPass;
+}
+
+impl<T> hir::IgnoreModDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemRef<T> for StackVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreVarDcl<T> for StackVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreVarRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreTypeRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLiteral<T> for StackVisitor<'_, '_, '_> {}
+// impl hir::IgnoreScope for StackVisitor<'_, '_, '_> {}
+
+impl hir::VarDclVisitor<hir::LinkedDecl> for StackVisitor<'_, '_, '_> {
+    type Value = hir::LinkedDecl;
+
+    fn visit_var_dcl(&mut self, x: hir::LinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
+        self.env.decl_item(x.0);
+        Ok(x)
+    }
+}
+
+impl hir::VarRefVisitor<hir::LinkedVar> for StackVisitor<'_, '_, '_> {
+    type Value = hir::LinkedVar;
+
+    fn visit_var_ref(&mut self, x: hir::LinkedVar) -> Result<Self::Value, CheckDiagnostics> {
+        Ok(x)
+    }
+}
+
+impl hir::ScopeVisitor for StackVisitor<'_, '_, '_> {
+    fn push_layer(&mut self) {
+        self.env.push_layer();
+    }
+
+    fn pop_layer(&mut self) {
+        self.env.pop_layer();
+    }
+
+    fn push_scope(&mut self) {}
+
+    fn pop_scope(&mut self) {}
+
+    fn clear_scopes(&mut self) {
+        needs_review!((), "should this pop layers?");
+    }
+}
 
 pub struct LitVisitor<'env, 'src, 'err> {
     source: &'src SourceMap,
@@ -762,13 +827,21 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::IgnoreModDcl<<PostVarRefPass as HirPass>::ModDcl> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreItemDcl<<PostVarRefPass as HirPass>::ItemDcl> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreItemRef<<PostVarRefPass as HirPass>::ItemRef> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreVarDcl<<PostVarRefPass as HirPass>::VarDcl> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreVarRef<<PostVarRefPass as HirPass>::VarRef> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreTypeRef<<PostVarRefPass as HirPass>::TypeRef> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelDcl<<PostVarRefPass as HirPass>::LabelDcl> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreLabelRef<<PostVarRefPass as HirPass>::LabelRef> for LitVisitor<'_, '_, '_> {}
-// impl hir::IgnoreLiteral<<PostVarRefPass as HirPass>::Literal> for LiteralVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreModDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreItemRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreVarDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreVarRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreTypeRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreLabelRef<T> for LitVisitor<'_, '_, '_> {}
+// impl<T> hir::IgnoreLiteral<T> for LitVisitor<'_, '_, '_> {}
 impl hir::IgnoreScope for LitVisitor<'_, '_, '_> {}
+
+pub struct StackVisitor<'env, 'src, 'err> {
+    source: &'src SourceMap,
+    env: &'env mut StackEnvironment,
+    diagnostics: &'err mut Vec<Diagnostic>,
+    mod_id: ModId,
+    file: FileId,
+}

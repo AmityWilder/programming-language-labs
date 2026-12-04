@@ -1,6 +1,6 @@
 use crate::{
     Cli,
-    analyzer::static_env::scope::ScopeEnvironment,
+    analyzer::static_env::StaticEnvironment,
     compile,
     src_code::{
         code::{SourceCode, SourceLoc},
@@ -18,7 +18,7 @@ macro_rules! integration_test {
                 .expect("should be valid size"),
         );
         let mut diagnostics = Vec::new();
-        let mut scope_env = ScopeEnvironment::new();
+        let mut scope_env = StaticEnvironment::new();
         let res = compile(
             &Cli::default(),
             &mut source,

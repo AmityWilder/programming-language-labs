@@ -1,10 +1,10 @@
 use crate::{
     analyzer::{
         scope::hir,
-        static_env::{LabelId, VarId, scope::ScopeEnvironment},
+        static_env::{LabelId, StaticEnvironment, VarId},
     },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
-    exec::{EnvId, FunId, LblId, Value, funcs::FuncTable, mir},
+    exec::{EnvOffset, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
     needs_review,
     src_code::{
@@ -18,9 +18,14 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 // TODO: this skips a lot of passes
 
 #[expect(clippy::unused_self, reason = "will be used in the future")]
-impl ScopeEnvironment {
-    const fn get_env_id(&self, id: VarId) -> EnvId {
-        EnvId(id.get())
+impl StaticEnvironment {
+    fn get_env_id(&self, id: VarId) -> EnvOffset {
+        EnvOffset(
+            self.get_decl(id)
+                .and_then(|(_, rel)| rel)
+                .unwrap_or_else(|| panic!("expected a variable ID: {id:?}"))
+                .get(),
+        )
     }
 
     const fn get_lbl_id(&self, id: LabelId) -> LblId {
@@ -48,7 +53,7 @@ impl Default for FuncIntent {
 pub fn finalize(
     hir: Vec<hir::HirUnit<hir::FinalPass>>,
     source: &SourceMap,
-    env: &mut ScopeEnvironment,
+    env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<mir::Program, CheckDiagnostics> {
     let units = hir.into_iter();
@@ -105,7 +110,7 @@ fn finalize_decls<I, A>(
     funcs: &mut BTreeMap<FunId, FuncIntent>,
     source: &SourceMap,
     file: FileId,
-    env: &mut ScopeEnvironment,
+    env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(A, Option<mir::Expr>), CheckDiagnostics>
 where
@@ -161,7 +166,7 @@ trait Finalize {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics>;
 }
@@ -174,7 +179,7 @@ impl Finalize for hir::Decl<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
@@ -215,7 +220,7 @@ impl Finalize for hir::DeclOn<hir::FinalPass> {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         todo!()
@@ -230,7 +235,7 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         // TODO: everything else
@@ -276,7 +281,7 @@ impl Finalize for hir::DeclCat<hir::FinalPass> {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         todo!("evaluate discriminants(?)")
@@ -291,7 +296,7 @@ impl Finalize for hir::DeclUni<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
@@ -316,7 +321,7 @@ impl Finalize for hir::DeclLet<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
@@ -341,7 +346,7 @@ impl Finalize for hir::DeclPvt<hir::FinalPass> {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         // may be converted to an immutable `uni` if large
@@ -357,7 +362,7 @@ impl Finalize for hir::Stmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
@@ -411,7 +416,7 @@ impl Finalize for hir::ExprStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(expr) = self;
@@ -427,7 +432,7 @@ impl Finalize for hir::Expr<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
@@ -489,7 +494,7 @@ impl Finalize for hir::BlockExpr<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
@@ -528,7 +533,7 @@ impl Finalize for hir::Binary<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::lex::token::Operator;
@@ -596,7 +601,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::{
@@ -697,7 +702,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         use crate::lex::token::Operator;
@@ -735,7 +740,7 @@ impl Finalize for hir::Subscript<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { arr, idx } = self;
@@ -757,7 +762,7 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { fun, args } = self;
@@ -804,7 +809,7 @@ impl Finalize for hir::Directive {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { span: _, kind } = self;
@@ -825,7 +830,7 @@ impl Finalize for hir::LinkedLiteralValue {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(match self {
@@ -849,7 +854,7 @@ impl Finalize for hir::LinkedLiteral {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.val.finalize(funcs, source, file, env, diagnostics)
@@ -864,7 +869,7 @@ impl Finalize for hir::Sequence<hir::FinalPass> {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        _env: &mut ScopeEnvironment,
+        _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { items } = self;
@@ -880,7 +885,7 @@ impl Finalize for hir::LinkedDecl {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(id) = self;
@@ -896,7 +901,7 @@ impl Finalize for hir::LinkedVar {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { span: _, id } = self;
@@ -967,7 +972,7 @@ impl Finalize for hir::IfStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let mut cases = Vec::new();
@@ -1002,7 +1007,7 @@ impl Finalize for hir::LoopStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, body } = self;
@@ -1020,7 +1025,7 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, mut body } = self;
@@ -1045,7 +1050,7 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
@@ -1084,7 +1089,7 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
@@ -1117,6 +1122,7 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                                 span: env
                                     .get_decl(id)
                                     .expect("earlier pass should have declared")
+                                    .0
                                     .decl
                                     .rel,
                                 id,
@@ -1149,7 +1155,7 @@ impl Finalize for hir::GiveStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(mir::Give {
@@ -1170,7 +1176,7 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         Ok(mir::Fail {
@@ -1191,7 +1197,7 @@ impl Finalize for hir::SkipStmt<hir::FinalPass> {
         _funcs: &mut BTreeMap<FunId, FuncIntent>,
         _source: &SourceMap,
         _file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label } = self;
@@ -1209,7 +1215,7 @@ impl Finalize for hir::DoneStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, expr } = self;
@@ -1231,7 +1237,7 @@ impl Finalize for hir::BlockStmt<hir::FinalPass> {
         funcs: &mut BTreeMap<FunId, FuncIntent>,
         source: &SourceMap,
         file: FileId,
-        env: &mut ScopeEnvironment,
+        env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { decls, out } = self;

@@ -15,7 +15,6 @@ use crate::{
         },
         token::{TokenKind, esc::Escapes},
     },
-    needs_review,
     src_code::span::uspan_to_usize,
 };
 use std::range::Range;
@@ -158,7 +157,7 @@ fn escaped_text_literal(
             .map(|(r, _, data)| {
                 let r = remap_subtoken_range(r);
                 let ansi = data.and_then(|res| {
-                    needs_review!(res.ok(), "use the error").map(|len| {
+                    res.ok(/* TODO: use the error */).map(|len| {
                         let start = r.end;
                         let end = start + len;
                         (Range { start, end }, Syntax::AnsiEscape)
