@@ -1,5 +1,5 @@
 use crate::exec::{EnvId, Value};
-use std::mem::MaybeUninit;
+use std::collections::VecDeque;
 
 // TODO: push down automata
 
@@ -8,7 +8,7 @@ const DATA_MASK: usize = !HEAP_FLAG;
 
 /// Runtime environment
 pub struct Environment {
-    memory: Vec<MaybeUninit<Value>>,
+    memory: VecDeque<Value>,
     stack_len: usize,
     heap_len: usize,
     sp: usize,
@@ -41,14 +41,14 @@ impl std::fmt::Debug for Environment {
 impl Environment {
     pub const fn new() -> Self {
         Self {
-            memory: Vec::new(),
+            memory: VecDeque::new(),
             stack_len: 0,
             heap_len: 0,
             sp: 0,
         }
     }
 
-    fn stack(&self) -> &[Value] {
+    fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
         let memory_len = self.memory.len();
         let stack_len = self.stack_len;
         debug_assert!(
@@ -73,7 +73,7 @@ impl Environment {
         debug_assert!((stack_len & HEAP_FLAG) == 0, "heap overrun");
         assert!(stack_len <= memory_len);
         // SAFETY: `stack_len` is defined as the number of valid elements at the start of `memory`
-        unsafe { self.memory[..stack_len].assume_init_mut() }
+        unsafe { self.memory.as_slices()[..stack_len].assume_init_mut() }
     }
 
     fn heap(&self) -> &[Value] {
@@ -113,33 +113,43 @@ impl Environment {
     /// Create a new variable and assign it with the value
     pub fn insert(&mut self, id: EnvId, value: Value) -> &mut Value {
         if let Some(var) = self.get_mut(id) {
+            // reuse
             *var = value;
             var
         } else {
-            // need to grow
-            if self
+            let total_len = self
                 .heap_len
                 .checked_add(self.stack_len)
-                .expect("memory overrun")
-                == self.memory.capacity()
-            {
-                self.memory
-                    .resize_with(self.memory.capacity().max(1) * 2, MaybeUninit::uninit);
+                .expect("memory overrun");
+            debug_assert!(total_len <= self.memory.len(), "heap overrun");
+            if total_len == self.memory.len() {
+                // need to grow
+                let new_cap = self.memory.len().max(1).saturating_mul(2);
+                let required_len = total_len
+                    .checked_add(1)
+                    .expect("cannot fit any more elements");
+                assert!(new_cap >= required_len);
+                self.memory.resize_with(new_cap, MaybeUninit::uninit);
+                debug_assert_eq!(
+                    self.memory.len(),
+                    self.memory.capacity(),
+                    "we want the middle to be unused, not the end"
+                );
             }
             let id = id.0;
             if (id & HEAP_FLAG) == 0 {
+                let stack_len = self.stack_len;
                 let idx = id & DATA_MASK;
-                self.stack().get(idx)
+                assert!(idx <= stack_len);
+                assert!(idx < self.memory.len());
+                self.memory[idx];
             } else {
+                let heap_len = self.heap_len;
                 let heap = self.heap();
                 let idx = heap.len() - (id & DATA_MASK);
+                assert!(idx <= stack_len);
                 heap.get(idx)
             }
-
-            if id > self.stack.len() {
-                self.stack.resize_with(id, Value::default);
-            }
-            self.stack.push_mut(value)
         }
     }
 
