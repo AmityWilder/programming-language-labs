@@ -1,15 +1,20 @@
 use crate::exec::{EnvId, Value};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, range::Range};
 
 // TODO: push down automata
 
 const HEAP_FLAG: usize = 1 << (usize::BITS - 1);
 const DATA_MASK: usize = !HEAP_FLAG;
 
+type BlockSpan = crate::src_code::span::RelSpan<usize>;
+
 /// Runtime environment
 pub struct Environment {
     /// Heap is at the front (backward), stack is at the back (forward)
     memory: VecDeque<Value>,
+    /// Memory blocks on the heap that are no longer in use and may be recycled.
+    /// Sorted by value and merge when continueous.
+    freed: Vec<BlockSpan>,
     stack_len: usize,
     heap_len: usize,
     sp: usize,
@@ -44,6 +49,7 @@ impl Environment {
     pub const fn new() -> Self {
         Self {
             memory: VecDeque::new(),
+            freed: Vec::new(),
             stack_len: 0,
             heap_len: 0,
             sp: 0,
@@ -139,6 +145,59 @@ impl Environment {
                 self.memory
                     .extend_front(std::iter::repeat_n(Value::default(), additional));
                 self.memory.push_back_mut(value)
+            }
+        }
+    }
+
+    pub fn alloc(&mut self, _size: usize) -> Range<EnvId> {
+        todo!()
+    }
+
+    pub fn realloc(&mut self, block: Range<EnvId>, _new_size: usize) -> Range<EnvId> {
+        // TODO: turn these into errors
+        assert!(
+            (block.start.0 & HEAP_FLAG) != 0,
+            "error: tried to realloc stack memory"
+        );
+        assert!(
+            (block.end.0 & HEAP_FLAG) != 0,
+            "error: tried to realloc stack memory"
+        );
+        todo!()
+    }
+
+    pub fn dealloc(&mut self, block: Range<EnvId>) {
+        // TODO: turn these into errors
+        assert!(
+            (block.start.0 & HEAP_FLAG) != 0,
+            "error: tried to free stack memory"
+        );
+        assert!(
+            (block.end.0 & HEAP_FLAG) != 0,
+            "error: tried to free stack memory"
+        );
+        let seek = BlockSpan::from(Range {
+            start: block.start.0 & DATA_MASK,
+            end: block.end.0 & DATA_MASK,
+        });
+        match self.freed.binary_search_by(|probe| {
+            if probe.start == seek.end || probe.end == seek.start {
+                std::cmp::Ordering::Equal
+            } else {
+                assert!(!probe.overlaps(seek), "error: tried to double-free memory");
+                probe.start.cmp(&seek.start)
+            }
+        }) {
+            Ok(idx) => {
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "binary_search_by should return a valid index on Ok"
+                )]
+                let block = &mut self.freed[idx];
+                *block = block.union(seek).expect("guarded by search condition");
+            }
+            Err(idx) => {
+                self.freed.insert(idx, seek);
             }
         }
     }
