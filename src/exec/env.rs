@@ -1,11 +1,16 @@
 use crate::exec::{EnvId, Value};
+use std::mem::MaybeUninit;
 
 // TODO: push down automata
 
+const HEAP_FLAG: usize = 1 << (usize::BITS - 1);
+const DATA_MASK: usize = !HEAP_FLAG;
+
 /// Runtime environment
 pub struct Environment {
-    stack: Vec<Value>,
-    heap: Vec<Box<[Value]>>,
+    memory: Vec<MaybeUninit<Value>>,
+    stack_len: usize,
+    heap_len: usize,
     sp: usize,
 }
 
@@ -14,10 +19,20 @@ impl std::fmt::Debug for Environment {
         f.debug_struct("Environment")
             .field_with("stack", |f| {
                 f.debug_map()
-                    .entries(self.stack.iter().enumerate().map(|(i, x)| (EnvId(i), x)))
+                    .entries(self.stack().iter().enumerate().map(|(i, x)| (EnvId(i), x)))
                     .finish()
             })
-            .field("heap", &self.heap)
+            .field_with("heap", |f| {
+                f.debug_map()
+                    .entries(
+                        self.heap()
+                            .iter()
+                            .rev()
+                            .enumerate()
+                            .map(|(i, x)| (EnvId(HEAP_FLAG | i), x)),
+                    )
+                    .finish()
+            })
             .field("sp", &self.sp)
             .finish()
     }
@@ -26,31 +41,101 @@ impl std::fmt::Debug for Environment {
 impl Environment {
     pub const fn new() -> Self {
         Self {
-            stack: Vec::new(),
-            heap: Vec::new(),
+            memory: Vec::new(),
+            stack_len: 0,
+            heap_len: 0,
             sp: 0,
         }
     }
 
+    fn stack(&self) -> &[Value] {
+        let memory_len = self.memory.len();
+        let stack_len = self.stack_len;
+        debug_assert!(
+            stack_len.checked_add(self.heap_len).expect(
+                "stack_len + heap_len should be at most memory.len(), and thus fit in usize"
+            ) <= memory_len
+        );
+        debug_assert!((stack_len & HEAP_FLAG) == 0, "heap overrun");
+        assert!(stack_len <= memory_len);
+        // SAFETY: `stack_len` is defined as the number of valid elements at the start of `memory`
+        unsafe { self.memory[..stack_len].assume_init_ref() }
+    }
+
+    fn stack_mut(&mut self) -> &mut [Value] {
+        let memory_len = self.memory.len();
+        let stack_len = self.stack_len;
+        debug_assert!(
+            stack_len.checked_add(self.heap_len).expect(
+                "stack_len + heap_len should be at most memory.len(), and thus fit in usize"
+            ) <= memory_len
+        );
+        debug_assert!((stack_len & HEAP_FLAG) == 0, "heap overrun");
+        assert!(stack_len <= memory_len);
+        // SAFETY: `stack_len` is defined as the number of valid elements at the start of `memory`
+        unsafe { self.memory[..stack_len].assume_init_mut() }
+    }
+
+    fn heap(&self) -> &[Value] {
+        let memory_len = self.memory.len();
+        let heap_len = self.heap_len;
+        debug_assert!((heap_len & HEAP_FLAG) == 0, "heap overrun");
+        assert!(heap_len <= memory_len);
+        // SAFETY: `heap_len` is defined as the number of valid elements at the end of `memory`
+        unsafe { self.memory[memory_len - heap_len..].assume_init_ref() }
+    }
+
+    fn heap_mut(&mut self) -> &mut [Value] {
+        let memory_len = self.memory.len();
+        let heap_len = self.heap_len;
+        debug_assert!((heap_len & HEAP_FLAG) == 0, "heap overrun");
+        assert!(heap_len <= memory_len);
+        // SAFETY: `heap_len` is defined as the number of valid elements at the end of `memory`
+        unsafe { self.memory[memory_len - heap_len..].assume_init_mut() }
+    }
+
     /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
     pub const fn stack_ptr(&mut self) -> usize {
-        self.sp = self.stack.len();
+        self.sp = self.stack_len;
         self.sp
     }
 
     /// Pop all variables off the stack until only IDs lower than `end` remain
     pub fn pop_stack_to(&mut self, end: usize) {
+        debug_assert!(end <= self.sp);
+        let stack_len = self.stack_len;
+        assert!(end <= stack_len);
+        unsafe { self.memory[end..stack_len].assume_init_drop() };
+        self.stack_len = end;
         self.sp = end;
-        self.stack.truncate(self.sp);
     }
 
     /// Create a new variable and assign it with the value
     pub fn insert(&mut self, id: EnvId, value: Value) -> &mut Value {
-        let EnvId(id) = id;
-        if let Some(var) = self.stack.get_mut(id) {
+        if let Some(var) = self.get_mut(id) {
             *var = value;
             var
         } else {
+            // need to grow
+            if self
+                .heap_len
+                .checked_add(self.stack_len)
+                .expect("memory overrun")
+                == self.memory.capacity()
+            {
+                self.memory
+                    .resize_with(self.memory.capacity().max(1) * 2, MaybeUninit::uninit);
+            }
+            let id = id.0;
+            if (id & HEAP_FLAG) == 0 {
+                let idx = id & DATA_MASK;
+                self.stack().get(idx)
+            } else {
+                let heap = self.heap();
+                let idx = heap.len() - (id & DATA_MASK);
+                heap.get(idx)
+            }
+
             if id > self.stack.len() {
                 self.stack.resize_with(id, Value::default);
             }
@@ -59,11 +144,27 @@ impl Environment {
     }
 
     pub fn get(&self, id: EnvId) -> Option<&Value> {
-        self.stack.get(id.0)
+        let id = id.0;
+        if (id & HEAP_FLAG) == 0 {
+            let idx = id & DATA_MASK;
+            self.stack().get(idx)
+        } else {
+            let heap = self.heap();
+            let idx = heap.len() - (id & DATA_MASK);
+            heap.get(idx)
+        }
     }
 
     pub fn get_mut(&mut self, id: EnvId) -> Option<&mut Value> {
-        self.stack.get_mut(id.0)
+        let id = id.0;
+        if (id & HEAP_FLAG) == 0 {
+            let idx = id & DATA_MASK;
+            self.stack_mut().get_mut(idx)
+        } else {
+            let heap = self.heap_mut();
+            let idx = heap.len() - (id & DATA_MASK);
+            heap.get_mut(idx)
+        }
     }
 
     /// Recursively dereferences until a non-[`Value::Var`] is found.
@@ -117,18 +218,6 @@ impl Environment {
         } else {
             Ok(value)
         }
-    }
-
-    pub fn slice(&self, start: EnvId, count: usize) -> Option<&[Value]> {
-        let start = start.0;
-        let end = start + count;
-        self.stack.get(start..end)
-    }
-
-    pub fn slice_mut(&mut self, start: EnvId, count: usize) -> Option<&mut [Value]> {
-        let start = start.0;
-        let end = start + count;
-        self.stack.get_mut(start..end)
     }
 }
 
