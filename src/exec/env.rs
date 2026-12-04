@@ -58,8 +58,16 @@ impl Environment {
     }
 
     /// Returns [`None`] on stack overflow
-    pub const fn rel_to_abs(&self, rel: EnvOffset) -> Option<EnvId> {
-        rel.into_abs(self.sp)
+    pub fn rel_to_abs(&self, rel: EnvOffset) -> Option<EnvId> {
+        let sp = self.sp;
+        if let Some(id) = sp.checked_add(rel.0) {
+            let id = EnvId(id);
+            #[cfg(all(debug_assertions, false))]
+            println!("{rel:?} + {sp} -> {id:?} ({:?})", self.get(id));
+            Some(id)
+        } else {
+            None
+        }
     }
 
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
@@ -99,7 +107,7 @@ impl Environment {
     }
 
     /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
-    pub const fn stack_ptr(&mut self) -> usize {
+    pub const fn track_sp(&mut self) -> usize {
         self.sp = self.stack_len;
         self.sp
     }

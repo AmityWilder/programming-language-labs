@@ -8,6 +8,7 @@ pub mod env;
 pub mod fmt;
 pub mod funcs;
 pub mod mir;
+pub mod trace;
 
 macro_rules! invalid_id {
     ($id:expr, $env:expr, $self:expr) => {
@@ -37,17 +38,6 @@ pub struct EnvOffset(pub usize);
 impl std::fmt::Debug for EnvOffset {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "var@[sp+{:X}]", self.0)
-    }
-}
-
-impl EnvOffset {
-    /// Returns [`None`] on stack overflow
-    pub const fn into_abs(self, sp: usize) -> Option<EnvId> {
-        if let Some(id) = sp.checked_add(self.0) {
-            Some(EnvId(id))
-        } else {
-            None
-        }
     }
 }
 

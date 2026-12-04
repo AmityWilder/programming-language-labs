@@ -284,13 +284,20 @@ impl Func {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} Func::eval({self:?}, {args:?})", file!(), line!());
         let Self { params, body } = self;
-        let sp = env.stack_ptr();
+        // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
+        let args = args
+            .iter()
+            .map(|arg| arg.eval(funs, env).into_fun_result())
+            .collect::<Result<Vec<_>, _>>()?;
+        let sp = env.track_sp();
         // TODO: offsets
         // TODO: declarations within the body need to be offset too, somehow;
         // this probably needs to be done in static analysis
-        for (param, arg) in params.iter().copied().zip(args) {
-            let val = arg.eval(funs, env).into_fun_result()?;
-            let id = param.into_abs(sp).ok_or(Failure::StackOverflow)?;
+        for (param, val) in params.iter().copied().zip(args) {
+            let id = env
+                .rel_to_abs(param)
+                .ok_or(Failure::StackOverflow)
+                .inspect_err(|_| env.pop_stack_to(sp))?;
             env.assign(id, val);
         }
         let res = body.eval(funs, env).into_fun_result();
@@ -1006,14 +1013,14 @@ impl JumpLookup {
 
             Self::Bools => match val {
                 Value::Bool(x) => *x,
-                _ => panic!("{STATIC_GUARANTEE}"),
+                val => panic!("expected a bool; {STATIC_GUARANTEE}\n actual: {val:?}"),
             }
             .into(),
 
             Self::Bytes(map) => {
                 let val = match val {
                     Value::Byte(x) => x,
-                    _ => panic!("{STATIC_GUARANTEE}"),
+                    val => panic!("expected a byte; {STATIC_GUARANTEE}\n actual: {val:?}"),
                 };
                 map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::from(val - x.values.start)
@@ -1022,7 +1029,7 @@ impl JumpLookup {
             Self::Uints(map) => {
                 let val = match val {
                     Value::Uint(x) => x,
-                    _ => panic!("{STATIC_GUARANTEE}"),
+                    val => panic!("expected a uint; {STATIC_GUARANTEE}\n actual: {val:?}"),
                 };
                 map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::from(val - x.values.start)
@@ -1031,7 +1038,7 @@ impl JumpLookup {
             Self::Sints(map) => {
                 let val = match val {
                     Value::Sint(x) => x,
-                    _ => panic!("{STATIC_GUARANTEE}"),
+                    val => panic!("expected a sint; {STATIC_GUARANTEE}\n actual: {val:?}"),
                 };
                 map.find(val).map_or(map.default_offset, |x| {
                     x.offset + usize::try_from(val - x.values.start).expect(STATIC_GUARANTEE)
@@ -1040,7 +1047,7 @@ impl JumpLookup {
             Self::Chars(map) => {
                 let val = match val {
                     Value::Char(x) => x,
-                    _ => panic!("{STATIC_GUARANTEE}"),
+                    val => panic!("expected a char; {STATIC_GUARANTEE}\n actual: {val:?}"),
                 }
                 .to_u32();
                 map.find(&val).map_or(map.default_offset, |x| {
@@ -1051,7 +1058,7 @@ impl JumpLookup {
             Self::Strings(map) => map.find(
                 match val {
                     Value::Text(x) => x,
-                    _ => panic!("{STATIC_GUARANTEE}"),
+                    val => panic!("expected text; {STATIC_GUARANTEE}\n actual: {val:?}"),
                 }
                 .as_bytes(),
             ),
