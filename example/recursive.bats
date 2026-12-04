@@ -1,7 +1,8 @@
-fun factorial(x: uint) -> uint {
-    pick x {
-        0u | 1u => { 1u }
-        or n => { n * factorial(n - 1u) }
+fun factorial(n: uint) -> uint {
+    if n <= 1u {
+        1u
+    } or {
+        factorial(n - 1u) * n
     }
 }
 

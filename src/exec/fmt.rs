@@ -148,13 +148,11 @@ impl<T: ?Sized + MirDisplay> MirDisplay for &T {
 }
 
 #[derive(Clone, Copy)]
-pub struct DisplayMir<'mir> {
-    pub mir: &'mir mir::Program,
-}
+pub struct DisplayMir<'mir, T: ?Sized>(pub &'mir T);
 
-impl fmt::Display for DisplayMir<'_> {
+impl<T: ?Sized + MirDisplay> fmt::Display for DisplayMir<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.mir.fmt(f)
+        self.0.fmt(f)
     }
 }
 
@@ -170,39 +168,49 @@ impl MirDisplay for mir::Program {
             }
             stmt.fmt(f)?;
         }
-        for (id, mir::Func { params, body }) in funs {
+        for (id, fun) in funs {
             if has_prev {
                 writeln!(f)?;
             } else {
                 has_prev = true;
             }
-            write!(
-                f,
-                "{} ",
-                SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Fun)
-            )?;
-            id.fmt(f)?;
-            f.write_str("(")?;
-            let mut has_prev = false;
-            for param in params {
-                if has_prev {
-                    f.write_str(", ")?;
-                } else {
-                    has_prev = true;
-                }
-                param.fmt(f)?;
-            }
-            write!(
-                f,
-                ") -> {} ",
-                SYNTAX_STYLE_ANSI
-                    .read()
-                    .typename
-                    .style("{the MIR does not concern itself with return types}")
-            )?;
-            body.fmt(f)?;
+            (Some(*id), fun).fmt(f)?;
         }
         Ok(())
+    }
+}
+
+impl MirDisplay for (Option<FunId>, &mir::Func) {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (id, mir::Func { params, body }) = self;
+        write!(
+            f,
+            "{}",
+            SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Fun)
+        )?;
+        if let Some(id) = id {
+            f.write_str(" ")?;
+            id.fmt(f)?;
+        }
+        f.write_str("(")?;
+        let mut has_prev = false;
+        for param in params {
+            if has_prev {
+                f.write_str(", ")?;
+            } else {
+                has_prev = true;
+            }
+            param.fmt(f)?;
+        }
+        write!(
+            f,
+            ") -> {} ",
+            SYNTAX_STYLE_ANSI
+                .read()
+                .typename
+                .style("{the MIR does not concern itself with return types}")
+        )?;
+        body.fmt(f)
     }
 }
 

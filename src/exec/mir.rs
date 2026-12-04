@@ -7,7 +7,7 @@ use crate::{
     exec::{EnvId, EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
     lex::token::{keyword::Keyword, punc::Punctuation},
     types::{byte, fail, flpt, none, sint, text, uint},
-    util::InspectNone as _,
+    util::{InspectAlways as _, InspectNone as _},
 };
 use std::{collections::BTreeSet, range::RangeInclusive};
 
@@ -60,7 +60,7 @@ pub enum Stmt {
 impl Stmt {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Stmt::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         match self {
             Self::Expr(x) => x.eval(funs, env),
             Self::Loop(x) => x.eval(funs, env),
@@ -241,7 +241,7 @@ pub struct Operation {
 impl Operation {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Operation::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         self.what.eval(funs, env, &self.args)
     }
 }
@@ -259,8 +259,6 @@ impl Callable {
         env: &mut Environment,
         args: &[Expr],
     ) -> ControlFlow<Failure, Value> {
-        #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Callable::eval({self:?})", file!(), line!());
         match self {
             Callable::Builtin(op) => op.eval(funs, env, args),
             Callable::UserDefined(id) => funs[*id].eval(funs, env, args).into(),
@@ -282,37 +280,53 @@ impl Func {
         args: &[Expr],
     ) -> Result<Value, Failure> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Func::eval({self:?}, {args:?})", file!(), line!());
+        println!(
+            "{}:{} {:#}",
+            file!(),
+            line!(),
+            super::fmt::DisplayMir(&(None, self))
+        );
         let Self { params, body } = self;
+        #[cfg(all(debug_assertions, true))]
+        println!("pre args: {:#?}", env.stack_dbg());
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
         let args = args
             .iter()
             .map(|arg| arg.eval(funs, env).into_fun_result())
             .collect::<Result<Vec<_>, _>>()?;
-        let sp = env.track_sp();
-        // TODO: offsets
-        // TODO: declarations within the body need to be offset too, somehow;
-        // this probably needs to be done in static analysis
-        for (param, val) in params.iter().copied().zip(args) {
-            let id = env
-                .rel_to_abs(param)
-                .ok_or(Failure::StackOverflow)
-                .inspect_err(|_| env.pop_stack_to(sp))?;
-            env.assign(id, val);
-        }
-        let res = body.eval(funs, env).into_fun_result();
-        // copy from stack before it gets popped
-        let res = res.map(|x| {
-            if let Value::Var(id) = x {
-                env.get(id)
-                    .unwrap_or_else(|| invalid_id!(id, env, self))
-                    .clone()
-            } else {
-                x
-            }
-        });
-        env.pop_stack_to(sp);
-        res
+        #[cfg(all(debug_assertions, true))]
+        println!("post args: {:#?}", env.stack_dbg());
+        env.with_frame(move |env| {
+            params
+                .iter()
+                .copied()
+                .zip(args)
+                .try_for_each(|(param, val)| {
+                    env.rel_to_abs(param)
+                        .map(|id| env.assign(id, val))
+                        .ok_or(Failure::StackOverflow)
+                })
+                .and_then(|()| {
+                    #[cfg(all(debug_assertions, true))]
+                    println!("post params: {:#?}", env.stack_dbg());
+                    body.eval(funs, env)
+                        .into_fun_result()
+                        // copy before it gets popped
+                        .map(|x| {
+                            if let Value::Var(id) = x {
+                                env.get(id)
+                                    .unwrap_or_else(|| invalid_id!(id, env, self))
+                                    .clone()
+                            } else {
+                                x
+                            }
+                        })
+                })
+                .inspect_always(|res| {
+                    #[cfg(all(debug_assertions, true))]
+                    println!("return: {res:?}");
+                })
+        })
     }
 }
 
@@ -326,7 +340,7 @@ pub enum BlockExpr {
 impl BlockExpr {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} BlockExpr::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         match self {
             Self::Loop(x) => x.eval(funs, env),
             Self::Branch(x) => x.eval(funs, env),
@@ -344,7 +358,7 @@ pub struct Loop {
 impl Loop {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Loop::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { label, block } = self;
         loop {
             match block.eval(funs, env) {
@@ -379,7 +393,7 @@ pub struct Dfer {
 impl Dfer {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Dfer::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let res = self.do_first.eval(funs, env);
         if let Some(id) = self.ret_param {
             let (label, value) = match res {
@@ -425,7 +439,7 @@ pub enum Branch {
 impl Branch {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Branch::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         match self {
             Self::Cases(x) => x.eval(funs, env),
             Self::Table(x) => x.eval(funs, env),
@@ -442,7 +456,7 @@ pub struct Cases {
 impl Cases {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Cases::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { cases } = self;
         for Case { pred, then } in cases {
             if pred.eval_bool(funs, env)? {
@@ -474,7 +488,7 @@ pub struct JumpTable {
 impl JumpTable {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} JumpTable::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self {
             expr,
             transformer,
@@ -894,12 +908,6 @@ impl TextJumpNode {
     }
 
     fn find(&self, seek: &[u8]) -> Option<usize> {
-        #[cfg(all(debug_assertions, false))]
-        println!(
-        {}:{}             "matching {:?} against {:?}, file!(), line!()",
-                    str::from_utf8(seek).expect("should not split UTF-8 in examples"),
-                    str::from_utf8(&self.shared).expect("should not split UTF-8 in examples")
-                );
         let rest = seek.strip_prefix(&*self.shared)?;
         let prefix = rest.first();
         #[cfg(all(debug_assertions, false))]
@@ -1076,7 +1084,7 @@ impl Block {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         let Self { stmts, out } = self;
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Block::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         for stmt in stmts {
             stmt.eval(funs, env)?;
         }
@@ -1093,7 +1101,7 @@ pub struct Give {
 impl Give {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Give::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { value } = self;
         ControlFlow::Return(value.eval(funs, env)?)
     }
@@ -1107,7 +1115,7 @@ pub struct Fail {
 impl Fail {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Fail::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         ControlFlow::Err(Failure::Other(self.value.eval_text(funs, env)?))
     }
 }
@@ -1118,9 +1126,9 @@ pub struct Skip {
 }
 
 impl Skip {
-    const fn eval(&self, _funs: &FuncTable, _env: &mut Environment) -> ControlFlow<Failure, Value> {
+    fn eval(&self, _funs: &FuncTable, _env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Skip::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { label } = self;
         ControlFlow::Skip { label: *label }
     }
@@ -1135,7 +1143,7 @@ pub struct Done {
 impl Done {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
-        println!("{}:{} Done::eval({self:?})", file!(), line!());
+        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { label, value } = self;
         ControlFlow::Break {
             label: *label,

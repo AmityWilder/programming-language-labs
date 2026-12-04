@@ -1080,7 +1080,7 @@ fn compile(
     diagnostics.ok_or_err()?;
 
     if config.dbg_mir {
-        println!("MIR:\n{:#}", DisplayMir { mir: &prgm });
+        println!("MIR:\n{:#}", DisplayMir(&prgm));
     }
 
     // any remaining errors

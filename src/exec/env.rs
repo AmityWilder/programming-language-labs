@@ -20,27 +20,41 @@ pub struct Environment {
     sp: usize,
 }
 
+#[repr(transparent)]
+pub struct StackDbg(Environment);
+
+impl std::fmt::Debug for StackDbg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(self.0.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
+            .finish()
+    }
+}
+
+pub struct HeapDbg(Environment);
+
+impl std::fmt::Debug for HeapDbg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map()
+            .entries(
+                self.0
+                    .heap()
+                    .enumerate()
+                    .map(|(i, x)| (EnvId(HEAP_FLAG | i), x)),
+            )
+            .finish()
+    }
+}
+
 impl std::fmt::Debug for Environment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Environment")
             .field("memory", &self.memory)
             .field("stack_len", &self.stack_len)
-            .field_with("stack", |f| {
-                f.debug_map()
-                    .entries(self.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
-                    .finish()
-            })
+            .field("stack", self.stack_dbg())
             .field("freed", &self.freed)
             .field("heap_len", &self.heap_len)
-            .field_with("heap", |f| {
-                f.debug_map()
-                    .entries(
-                        self.heap()
-                            .enumerate()
-                            .map(|(i, x)| (EnvId(HEAP_FLAG | i), x)),
-                    )
-                    .finish()
-            })
+            .field("heap", self.heap_dbg())
             .field("sp", &self.sp)
             .finish()
     }
@@ -62,8 +76,16 @@ impl Environment {
         let sp = self.sp;
         if let Some(id) = sp.checked_add(rel.0) {
             let id = EnvId(id);
-            #[cfg(all(debug_assertions, false))]
-            println!("{rel:?} + {sp} -> {id:?} ({:?})", self.get(id));
+            #[cfg(all(debug_assertions, true))]
+            {
+                print!("{rel:?} + sp={sp:#X} -> {id:?} (");
+                if let Some(val) = self.get(id) {
+                    print!("{val:?}");
+                } else {
+                    print!("uninitialized");
+                }
+                println!(")");
+            }
             Some(id)
         } else {
             None
@@ -106,14 +128,37 @@ impl Environment {
         self.memory.range_mut(..heap_len).rev()
     }
 
+    pub const fn stack_dbg(&self) -> &StackDbg {
+        // SAFETY: StackDbg is a transparent wrapper for Environment
+        unsafe { std::mem::transmute::<&Environment, &StackDbg>(self) }
+    }
+
+    pub const fn heap_dbg(&self) -> &HeapDbg {
+        // SAFETY: HeapDbg is a transparent wrapper for Environment
+        unsafe { std::mem::transmute::<&Environment, &HeapDbg>(self) }
+    }
+
+    /// Pushes a new stack frame that will pop when the closure returns
+    pub fn with_frame<R, F>(&mut self, f: F) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        let sp = self.track_sp();
+        let res = f(self);
+        self.pop_stack_to(sp);
+        res
+    }
+
     /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
-    pub const fn track_sp(&mut self) -> usize {
+    fn track_sp(&mut self) -> usize {
         self.sp = self.stack_len;
+        #[cfg(all(debug_assertions, true))]
+        println!("stack pointer pushed: {:#X}", self.sp);
         self.sp
     }
 
     /// Pop all variables off the stack until only IDs lower than `end` remain
-    pub fn pop_stack_to(&mut self, end: usize) {
+    fn pop_stack_to(&mut self, end: usize) {
         debug_assert!(end <= self.sp, "should not pop forward");
         let stack_len = self.stack_len;
         let heap_len = self.heap_len;
@@ -121,6 +166,8 @@ impl Environment {
         self.memory.truncate_to_range(..heap_len + end);
         self.stack_len = end;
         self.sp = end;
+        #[cfg(all(debug_assertions, true))]
+        println!("stack pointer popped: {:#X}", self.sp);
     }
 
     pub fn assign(&mut self, id: EnvId, value: Value) {

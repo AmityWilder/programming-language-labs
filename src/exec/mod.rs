@@ -28,7 +28,7 @@ pub struct EnvId(pub usize);
 
 impl std::fmt::Debug for EnvId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var@{:#X}", self.0)
+        write!(f, "var[{:#X}]", self.0)
     }
 }
 
@@ -37,7 +37,7 @@ pub struct EnvOffset(pub usize);
 
 impl std::fmt::Debug for EnvOffset {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var@[sp+{:X}]", self.0)
+        write!(f, "var[sp+{:#X}]", self.0)
     }
 }
 
@@ -46,7 +46,7 @@ pub struct FunId(pub usize);
 
 impl std::fmt::Debug for FunId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "func@{:#X}", self.0)
+        write!(f, "func[{:#X}]", self.0)
     }
 }
 
@@ -55,7 +55,7 @@ pub struct LblId(pub usize);
 
 impl std::fmt::Debug for LblId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, ".{:#X}", self.0)
+        write!(f, "lbl[{:#X}]", self.0)
     }
 }
 
@@ -214,7 +214,7 @@ impl<T: Default, U, E, L> Default for ControlFlow<E, T, U, L> {
 
 // TODO: make distinct types for literal vs runtime values
 
-#[derive(Debug, Clone, PartialEq, PartialOrd, Default)]
+#[derive(Clone, PartialEq, PartialOrd, Default)]
 pub enum Value {
     #[default]
     None,
@@ -235,6 +235,41 @@ pub enum Value {
         start: EnvId,
         count: usize,
     },
+}
+
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => write!(f, "none"),
+            Self::Fail(x) => write!(f, "fail({x:?})"),
+            Self::Bool(x) => write!(f, "bool({x:?})"),
+            Self::Byte(x) => write!(f, "byte({x:?})"),
+            Self::Uint(x) => write!(f, "uint({x:?})"),
+            Self::Sint(x) => write!(f, "sint({x:?})"),
+            Self::Flpt(x) => write!(f, "flpt({x:?})"),
+            Self::Char(x) => write!(f, "char({x:?})"),
+            Self::Text(x) => write!(f, "text({x:?})"),
+            Self::Var(id) => write!(f, "ref@({id:?})"),
+            &Self::View { start, count } => {
+                const OVERFLOW_ELIPSIS: usize = 4;
+                let mut f = f.debug_list();
+                if count <= OVERFLOW_ELIPSIS {
+                    f.entries(
+                        (0..count)
+                            .map(|i| EnvId(start.0.checked_add(i).expect("invalid view length"))),
+                    );
+                } else {
+                    f.entry(&start);
+                    f.entry(&EnvId(start.0.checked_add(1).expect("invalid view length")));
+                    f.entry(&std::range::RangeFull);
+                    f.entry(&EnvId(
+                        start.0.checked_add(count).expect("invalid view length"),
+                    ));
+                }
+                f.finish()
+            }
+        }
+    }
 }
 
 impl From<none> for Value {
