@@ -80,8 +80,13 @@ impl Environment {
         self.sp = end;
     }
 
+    pub fn assign(&mut self, id: EnvId, value: Value) {
+        _ = self.assign_mut(id, value);
+    }
+
     /// Create a new variable and assign it with the value
-    pub fn insert(&mut self, id: EnvId, value: Value) -> &mut Value {
+    #[must_use = "use `Environment::assign` if not using the return"]
+    pub fn assign_mut(&mut self, id: EnvId, value: Value) -> &mut Value {
         if let Some(var) = self.get_mut(id) {
             // reassign
             *var = value;

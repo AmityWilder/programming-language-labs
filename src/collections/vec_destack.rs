@@ -1,6 +1,6 @@
 //! UNDER CONSTRUCTION
 
-#![cfg(false)]
+#![cfg(predicate)]
 
 use std::{
     alloc::{Allocator, Global, Layout},

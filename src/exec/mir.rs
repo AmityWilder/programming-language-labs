@@ -288,7 +288,7 @@ impl Func {
         // this probably needs to be done in static analysis
         for (param, arg) in params.iter().copied().zip(args) {
             let val = arg.eval(funs, env).into_fun_result()?;
-            env.insert(param, val);
+            env.assign(param, val);
         }
         let res = body.eval(funs, env).into_fun_result();
         // copy from stack before it gets popped
@@ -381,7 +381,7 @@ impl Dfer {
                 }
                 ControlFlow::Return(x) => (ControlFlow::Return(()), x),
             };
-            env.insert(id, value);
+            env.assign(id, value);
             let value = self.on_pop.eval(funs, env)?;
             if matches!(label, ControlFlow::Skip { .. }) {
                 debug_assert_eq!(value, Value::None, "non-none dfer result in skip");
@@ -503,7 +503,7 @@ impl JumpTable {
         if let Some(var) = default_var
             && thens.len().checked_sub(1) == Some(idx)
         {
-            env.insert(*var, val);
+            env.assign(*var, val);
         }
         #[expect(clippy::indexing_slicing, reason = "asserted")]
         thens[idx].eval(funs, env)

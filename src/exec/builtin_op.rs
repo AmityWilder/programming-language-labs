@@ -159,7 +159,7 @@ mod inner {
                             value = env
                                 .get_read(value)
                                 .unwrap_or_else(|id| invalid_id!(id, env, self));
-                            env.insert(var, value);
+                            env.assign_mut(var, value);
                             Value::None
                         }
 
