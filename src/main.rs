@@ -34,6 +34,7 @@
     sync_nonpoison,
     nonpoison_rwlock,
     char_to_u32,
+    vec_deque_retain_range,
 )]
 #![forbid(
     clippy::missing_safety_doc,

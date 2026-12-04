@@ -1,5 +1,7 @@
 //! UNDER CONSTRUCTION
 
+#![cfg(false)]
+
 use std::{
     alloc::{Allocator, Global, Layout},
     ptr::NonNull,

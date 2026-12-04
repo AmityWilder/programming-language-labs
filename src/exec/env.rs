@@ -8,6 +8,7 @@ const DATA_MASK: usize = !HEAP_FLAG;
 
 /// Runtime environment
 pub struct Environment {
+    /// Heap is at the front (backward), stack is at the back (forward)
     memory: VecDeque<Value>,
     stack_len: usize,
     heap_len: usize,
@@ -19,15 +20,13 @@ impl std::fmt::Debug for Environment {
         f.debug_struct("Environment")
             .field_with("stack", |f| {
                 f.debug_map()
-                    .entries(self.stack().iter().enumerate().map(|(i, x)| (EnvId(i), x)))
+                    .entries(self.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
                     .finish()
             })
             .field_with("heap", |f| {
                 f.debug_map()
                     .entries(
                         self.heap()
-                            .iter()
-                            .rev()
                             .enumerate()
                             .map(|(i, x)| (EnvId(HEAP_FLAG | i), x)),
                     )
@@ -49,49 +48,19 @@ impl Environment {
     }
 
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
-        let memory_len = self.memory.len();
-        let stack_len = self.stack_len;
-        debug_assert!(
-            stack_len.checked_add(self.heap_len).expect(
-                "stack_len + heap_len should be at most memory.len(), and thus fit in usize"
-            ) <= memory_len
-        );
-        debug_assert!((stack_len & HEAP_FLAG) == 0, "heap overrun");
-        assert!(stack_len <= memory_len);
-        // SAFETY: `stack_len` is defined as the number of valid elements at the start of `memory`
-        unsafe { self.memory[..stack_len].assume_init_ref() }
+        self.memory.range(self.memory.len() - self.stack_len..)
     }
 
-    fn stack_mut(&mut self) -> &mut [Value] {
-        let memory_len = self.memory.len();
-        let stack_len = self.stack_len;
-        debug_assert!(
-            stack_len.checked_add(self.heap_len).expect(
-                "stack_len + heap_len should be at most memory.len(), and thus fit in usize"
-            ) <= memory_len
-        );
-        debug_assert!((stack_len & HEAP_FLAG) == 0, "heap overrun");
-        assert!(stack_len <= memory_len);
-        // SAFETY: `stack_len` is defined as the number of valid elements at the start of `memory`
-        unsafe { self.memory.as_slices()[..stack_len].assume_init_mut() }
+    fn stack_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
+        self.memory.range_mut(self.memory.len() - self.stack_len..)
     }
 
-    fn heap(&self) -> &[Value] {
-        let memory_len = self.memory.len();
-        let heap_len = self.heap_len;
-        debug_assert!((heap_len & HEAP_FLAG) == 0, "heap overrun");
-        assert!(heap_len <= memory_len);
-        // SAFETY: `heap_len` is defined as the number of valid elements at the end of `memory`
-        unsafe { self.memory[memory_len - heap_len..].assume_init_ref() }
+    fn heap(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
+        self.memory.range(..self.heap_len).rev()
     }
 
-    fn heap_mut(&mut self) -> &mut [Value] {
-        let memory_len = self.memory.len();
-        let heap_len = self.heap_len;
-        debug_assert!((heap_len & HEAP_FLAG) == 0, "heap overrun");
-        assert!(heap_len <= memory_len);
-        // SAFETY: `heap_len` is defined as the number of valid elements at the end of `memory`
-        unsafe { self.memory[memory_len - heap_len..].assume_init_mut() }
+    fn heap_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
+        self.memory.range_mut(..self.heap_len).rev()
     }
 
     /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
@@ -102,10 +71,11 @@ impl Environment {
 
     /// Pop all variables off the stack until only IDs lower than `end` remain
     pub fn pop_stack_to(&mut self, end: usize) {
-        debug_assert!(end <= self.sp);
+        debug_assert!(end <= self.sp, "should not pop forward");
         let stack_len = self.stack_len;
-        assert!(end <= stack_len);
-        unsafe { self.memory[end..stack_len].assume_init_drop() };
+        let heap_len = self.heap_len;
+        assert!(self.sp <= stack_len, "sp should be a position in the stack");
+        self.memory.truncate_to_range(..heap_len + end);
         self.stack_len = end;
         self.sp = end;
     }
@@ -113,67 +83,57 @@ impl Environment {
     /// Create a new variable and assign it with the value
     pub fn insert(&mut self, id: EnvId, value: Value) -> &mut Value {
         if let Some(var) = self.get_mut(id) {
-            // reuse
+            // reassign
             *var = value;
             var
         } else {
-            let total_len = self
-                .heap_len
-                .checked_add(self.stack_len)
-                .expect("memory overrun");
-            debug_assert!(total_len <= self.memory.len(), "heap overrun");
-            if total_len == self.memory.len() {
-                // need to grow
-                let new_cap = self.memory.len().max(1).saturating_mul(2);
-                let required_len = total_len
-                    .checked_add(1)
-                    .expect("cannot fit any more elements");
-                assert!(new_cap >= required_len);
-                self.memory.resize_with(new_cap, MaybeUninit::uninit);
-                debug_assert_eq!(
-                    self.memory.len(),
-                    self.memory.capacity(),
-                    "we want the middle to be unused, not the end"
-                );
-            }
             let id = id.0;
+            let idx = id & DATA_MASK;
             if (id & HEAP_FLAG) == 0 {
-                let stack_len = self.stack_len;
-                let idx = id & DATA_MASK;
-                assert!(idx <= stack_len);
-                assert!(idx < self.memory.len());
-                self.memory[idx];
+                // stack
+                self.memory.resize_with(idx, Value::default);
+                self.memory.push_back_mut(value)
             } else {
-                let heap_len = self.heap_len;
-                let heap = self.heap();
-                let idx = heap.len() - (id & DATA_MASK);
-                assert!(idx <= stack_len);
-                heap.get(idx)
+                // heap
+                debug_assert!(
+                    idx >= self.heap_len,
+                    "already tried to get_mut, so idx must not be within the heap"
+                );
+                #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
+                let additional = idx - self.heap_len;
+                // no `resize_front` :c
+                self.memory
+                    .extend_front(std::iter::repeat_n(Value::default(), additional));
+                self.memory.push_back_mut(value)
             }
         }
     }
 
     pub fn get(&self, id: EnvId) -> Option<&Value> {
         let id = id.0;
+        let idx = id & DATA_MASK;
         if (id & HEAP_FLAG) == 0 {
-            let idx = id & DATA_MASK;
-            self.stack().get(idx)
+            // stack
+            self.stack().nth(idx)
         } else {
-            let heap = self.heap();
-            let idx = heap.len() - (id & DATA_MASK);
-            heap.get(idx)
+            // heap
+            let mut heap = self.heap();
+            let heap_len = heap.len();
+            heap.nth(heap_len.checked_sub(idx)?)
         }
     }
 
     pub fn get_mut(&mut self, id: EnvId) -> Option<&mut Value> {
         let id = id.0;
+        let idx = id & DATA_MASK;
         if (id & HEAP_FLAG) == 0 {
-            let idx = id & DATA_MASK;
-            self.stack_mut().get_mut(idx)
+            // stack
+            self.stack_mut().nth(idx)
         } else {
-            let heap = self.heap_mut();
-            let idx = heap.len() - (id & DATA_MASK);
-            heap.get_mut(idx)
+            // heap
+            let mut heap = self.heap_mut();
+            let heap_len = heap.len();
+            heap.nth(heap_len.checked_sub(idx)?)
         }
     }
 
