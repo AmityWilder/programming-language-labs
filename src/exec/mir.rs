@@ -325,6 +325,8 @@ impl Func {
                 .inspect_always(|res| {
                     #[cfg(all(debug_assertions, true))]
                     println!("return: {res:?}");
+                    #[cfg(all(debug_assertions, true))]
+                    println!("post return: {:#?}", env.stack_dbg());
                 })
         })
     }
