@@ -261,7 +261,15 @@ impl Callable {
     ) -> ControlFlow<Failure, Value> {
         match self {
             Callable::Builtin(op) => op.eval(funs, env, args),
-            Callable::UserDefined(id) => funs[*id].eval(funs, env, args).into(),
+            Callable::UserDefined(id) => funs[*id]
+                .eval(
+                    #[cfg(debug_assertions)]
+                    *id,
+                    funs,
+                    env,
+                    args,
+                )
+                .into(),
         }
     }
 }
@@ -275,59 +283,81 @@ pub struct Func {
 impl Func {
     pub fn eval(
         &self,
+        #[cfg(debug_assertions)] id: FunId,
         funs: &FuncTable,
         env: &mut Environment,
         args: &[Expr],
     ) -> Result<Value, Failure> {
-        #[cfg(all(debug_assertions, false))]
+        #[cfg(all(debug_assertions, true))]
         println!(
-            "{}:{} {:#}",
+            "{}:{} ({:#})({args:?})",
             file!(),
             line!(),
-            super::fmt::DisplayMir(&(None, self))
+            super::fmt::DisplayMir(&(
+                cfg_select! {
+                    debug_assertions => Some(id),
+                    _ => None,
+                },
+                self
+            ))
         );
         let Self { params, body } = self;
         #[cfg(all(debug_assertions, true))]
         println!("pre args: {:#?}", env.stack_dbg());
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
-        let args = args
-            .iter()
-            .map(|arg| arg.eval(funs, env).into_fun_result())
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut arg_values = Vec::with_capacity(args.len());
+        for arg in args {
+            let arg = arg.eval(funs, env).into_fun_result()?;
+            let arg = env
+                .get_read(arg)
+                .unwrap_or_else(|id| invalid_id!(id, env, self));
+            debug_assert!(
+                !matches!(arg, Value::Var(_)),
+                "should not return a temporary" // TODO: lifetime check
+            );
+            arg_values.push(arg);
+        }
+        #[cfg(all(debug_assertions, true))]
+        println!("{}:{} {args:?} -> {arg_values:?}", file!(), line!());
         #[cfg(all(debug_assertions, true))]
         println!("post args: {:#?}", env.stack_dbg());
-        env.with_frame(move |env| {
-            params
-                .iter()
-                .copied()
-                .zip(args)
-                .try_for_each(|(param, val)| {
-                    env.rel_to_abs(param)
-                        .map(|id| env.assign(id, val))
-                        .ok_or(Failure::StackOverflow)
-                })
-                .and_then(|()| {
-                    #[cfg(all(debug_assertions, true))]
-                    println!("post params: {:#?}", env.stack_dbg());
-                    body.eval(funs, env)
-                        .into_fun_result()
-                        // copy before it gets popped
-                        .map(|x| {
-                            if let Value::Var(id) = x {
-                                env.get(id)
-                                    .unwrap_or_else(|| invalid_id!(id, env, self))
-                                    .clone()
-                            } else {
-                                x
-                            }
-                        })
-                })
-                .inspect_always(|res| {
-                    #[cfg(all(debug_assertions, true))]
-                    println!("return: {res:?}");
-                    #[cfg(all(debug_assertions, true))]
-                    println!("post return: {:#?}", env.stack_dbg());
-                })
+        env.with_frame(
+            #[cfg(debug_assertions)]
+            id,
+            move |env| {
+                params
+                    .iter()
+                    .copied()
+                    .zip(arg_values)
+                    .try_for_each(|(param, val)| {
+                        env.rel_to_abs(param)
+                            .map(|id| env.assign(id, val))
+                            .ok_or(Failure::StackOverflow)
+                    })
+                    .and_then(|()| {
+                        #[cfg(all(debug_assertions, true))]
+                        println!("post params: {:#?}", env.stack_dbg());
+                        body.eval(funs, env)
+                            .into_fun_result()
+                            // copy before it gets popped
+                            .map(|val| {
+                                env.get_read(val)
+                                    .unwrap_or_else(|id| invalid_id!(id, env, self))
+                            })
+                    })
+                    .inspect_always(|res| {
+                        #[cfg(all(debug_assertions, true))]
+                        println!("inner return: {res:?}");
+                        #[cfg(all(debug_assertions, true))]
+                        println!("post inner return: {:#?}", env.stack_dbg());
+                    })
+            },
+        )
+        .inspect_always(|res| {
+            #[cfg(all(debug_assertions, true))]
+            println!("outer return: {res:?}");
+            #[cfg(all(debug_assertions, true))]
+            println!("post outer return: {:#?}", env.stack_dbg());
         })
     }
 }

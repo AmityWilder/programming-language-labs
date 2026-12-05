@@ -59,17 +59,30 @@ impl std::fmt::Debug for LblId {
     }
 }
 
+/// `U` is distinguished from `T` since `Ok` having its value converted
+/// should not require the same from operations routing their output elsewhere.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ControlFlow<E, T, U = T, L = LblId> {
+pub enum ControlFlow<E, T, U = T> {
+    /// Operation completed successfully, proceed.
     Ok(T),
+
+    /// Operation failed, unwind to program exit or error handler.
     Err(E),
-    Skip { label: Option<L> },
-    Break { label: Option<L>, value: U },
+
+    /// End the current iteration of the loop described by `label` (or the current loop if `label` is [`None`]).
+    Skip { label: Option<LblId> },
+
+    /// Exit the loop described by `label` (or the current loop if `label` is [`None`]) and yeild `value` as the loop's output.
+    Break { label: Option<LblId>, value: U },
+
+    /// Exit the current function and yeild the inner value as the function's output.
     Return(U),
 }
 
-impl<E, T, L> ControlFlow<E, T, T, L> {
+impl<E, T> ControlFlow<E, T> {
+    /// Converts `self` into a result that can act as the return of a function.
+    ///
     /// Asserts that [`Self::Skip`] and [`Self::Break`] are invalid and merges [`Self::Return`] into [`Ok`]
     #[inline]
     pub fn into_fun_result(self) -> Result<T, E> {
@@ -91,7 +104,9 @@ impl<E, T, L> ControlFlow<E, T, T, L> {
     }
 }
 
-impl<E, T, U, L: std::fmt::Debug> ControlFlow<E, T, U, L> {
+impl<E, T, U> ControlFlow<E, T, U> {
+    /// Converts `self` into a result that can act as the output of a top-level statement.
+    ///
     /// Asserts that [`Self::Skip`], [`Self::Break`] and [`Self::Return`] are invalid
     #[inline]
     pub fn into_result(self) -> Result<T, E> {
@@ -125,8 +140,9 @@ impl<E, T, U, L: std::fmt::Debug> ControlFlow<E, T, U, L> {
         }
     }
 
+    /// Convert [`Self::Ok`] into [`Ok`] and anything else into [`Err`]
     #[inline]
-    pub fn ok(self) -> Result<T, ControlFlow<E, !, U, L>> {
+    pub fn ok(self) -> Result<T, ControlFlow<E, !, U>> {
         match self {
             Self::Ok(x) => Ok(x),
             Self::Err(e) => Err(ControlFlow::Err(e)),
@@ -136,8 +152,9 @@ impl<E, T, U, L: std::fmt::Debug> ControlFlow<E, T, U, L> {
         }
     }
 
+    /// Convert the value of [`Self::Ok`].
     #[inline]
-    pub fn map<F, O>(self, f: F) -> ControlFlow<E, O, U, L>
+    pub fn map<F, O>(self, f: F) -> ControlFlow<E, O, U>
     where
         F: FnOnce(T) -> O,
     {
@@ -151,11 +168,11 @@ impl<E, T, U, L: std::fmt::Debug> ControlFlow<E, T, U, L> {
     }
 }
 
-impl<E, T, U, L> std::ops::Residual<T> for ControlFlow<E, !, U, L> {
-    type TryType = ControlFlow<E, T, U, L>;
+impl<E, T, U> std::ops::Residual<T> for ControlFlow<E, !, U> {
+    type TryType = ControlFlow<E, T, U>;
 }
 
-impl<E, T, U, L> From<Result<T, E>> for ControlFlow<E, T, U, L> {
+impl<E, T, U> From<Result<T, E>> for ControlFlow<E, T, U> {
     fn from(res: Result<T, E>) -> Self {
         match res {
             Ok(x) => Self::Ok(x),
@@ -164,9 +181,9 @@ impl<E, T, U, L> From<Result<T, E>> for ControlFlow<E, T, U, L> {
     }
 }
 
-impl<E, T, U, L> std::ops::FromResidual<ControlFlow<E, !, U, L>> for ControlFlow<E, T, U, L> {
+impl<E, T, U> std::ops::FromResidual<ControlFlow<E, !, U>> for ControlFlow<E, T, U> {
     #[inline]
-    fn from_residual(residual: ControlFlow<E, !, U, L>) -> Self {
+    fn from_residual(residual: ControlFlow<E, !, U>) -> Self {
         match residual {
             ControlFlow::Ok(_) => unreachable!(),
             ControlFlow::Err(e) => Self::Err(e),
@@ -177,16 +194,16 @@ impl<E, T, U, L> std::ops::FromResidual<ControlFlow<E, !, U, L>> for ControlFlow
     }
 }
 
-impl<E, T, U, L> std::ops::FromResidual<Result<!, E>> for ControlFlow<E, T, U, L> {
+impl<E, T, U> std::ops::FromResidual<Result<!, E>> for ControlFlow<E, T, U> {
     #[inline]
     fn from_residual(residual: Result<!, E>) -> Self {
         Self::Err(residual.into_err())
     }
 }
 
-impl<E, T, U, L> std::ops::Try for ControlFlow<E, T, U, L> {
+impl<E, T, U> std::ops::Try for ControlFlow<E, T, U> {
     type Output = T;
-    type Residual = ControlFlow<E, !, U, L>;
+    type Residual = ControlFlow<E, !, U>;
 
     #[inline]
     fn from_output(output: Self::Output) -> Self {
@@ -206,7 +223,7 @@ impl<E, T, U, L> std::ops::Try for ControlFlow<E, T, U, L> {
     }
 }
 
-impl<T: Default, U, E, L> Default for ControlFlow<E, T, U, L> {
+impl<T: Default, U, E> Default for ControlFlow<E, T, U> {
     fn default() -> Self {
         Self::Ok(T::default())
     }

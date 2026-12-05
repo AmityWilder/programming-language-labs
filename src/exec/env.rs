@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::exec::FunId;
 use crate::exec::{EnvId, EnvOffset, Value};
 use std::{collections::VecDeque, range::Range};
 
@@ -18,6 +20,10 @@ pub struct Environment {
     stack_len: usize,
     heap_len: usize,
     sp: usize,
+
+    #[cfg(debug_assertions)]
+    /// The `sp` stored by different stack frames
+    call_stack: Vec<(FunId, usize)>,
 }
 
 #[repr(transparent)]
@@ -25,9 +31,18 @@ pub struct StackDbg(Environment);
 
 impl std::fmt::Debug for StackDbg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map()
-            .entries(self.0.stack().enumerate().map(|(i, x)| (EnvId(i), x)))
-            .finish()
+        let mut f = f.debug_map();
+        #[cfg(debug_assertions)]
+        let mut frames = self.0.call_stack.iter().copied().peekable();
+        for (i, x) in self.0.stack().enumerate() {
+            #[cfg(debug_assertions)]
+            if let Some((fun, sp)) = frames.next_if(|(_, sp)| *sp == i) {
+                f.key_with(|f| write!(f, "sp={sp:#X}"));
+                f.value_with(|f| write!(f, "--- {fun:?} ---"));
+            }
+            f.entry(&EnvId(i), x);
+        }
+        f.finish()
     }
 }
 
@@ -48,15 +63,17 @@ impl std::fmt::Debug for HeapDbg {
 
 impl std::fmt::Debug for Environment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Environment")
-            .field("memory", &self.memory)
+        let mut f = f.debug_struct("Environment");
+        f.field("memory", &self.memory)
             .field("stack_len", &self.stack_len)
             .field("stack", self.stack_dbg())
             .field("freed", &self.freed)
             .field("heap_len", &self.heap_len)
             .field("heap", self.heap_dbg())
-            .field("sp", &self.sp)
-            .finish()
+            .field("sp", &self.sp);
+        #[cfg(debug_assertions)]
+        f.field("call_stack", &self.call_stack);
+        f.finish()
     }
 }
 
@@ -68,6 +85,9 @@ impl Environment {
             stack_len: 0,
             heap_len: 0,
             sp: 0,
+
+            #[cfg(debug_assertions)]
+            call_stack: Vec::new(),
         }
     }
 
@@ -139,35 +159,44 @@ impl Environment {
     }
 
     /// Pushes a new stack frame that will pop when the closure returns
-    pub fn with_frame<R, F>(&mut self, f: F) -> R
+    pub fn with_frame<R, F>(&mut self, #[cfg(debug_assertions)] id: FunId, f: F) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
-        let sp = self.track_sp();
-        let res = f(self);
-        self.pop_stack_to(sp);
-        res
-    }
+        // ------ push stack frame ------
 
-    /// Store the current position of the stack, so that a function can remember where to rewind to when it ends
-    fn track_sp(&mut self) -> usize {
-        self.sp = self.stack_len;
+        let old_sp = self.sp;
+        let new_sp = self.stack_len;
+        self.sp = new_sp;
+
+        #[cfg(debug_assertions)]
+        self.call_stack.push((id, self.sp));
+
         #[cfg(all(debug_assertions, true))]
-        println!("stack pointer pushed: {:#X}", self.sp);
-        self.sp
-    }
+        println!("pushing stack pointer: {old_sp:#X} -> {:#X}", self.sp);
 
-    /// Pop all variables off the stack until only IDs lower than `end` remain
-    fn pop_stack_to(&mut self, end: usize) {
-        debug_assert!(end <= self.sp, "should not pop forward");
+        // ------ execute frame ------
+
+        let res = f(self);
+        debug_assert!(new_sp <= self.sp, "frame stack push/pop should be balanced");
+
+        // ------ pop stack frame ------
+
         let stack_len = self.stack_len;
         let heap_len = self.heap_len;
         assert!(self.sp <= stack_len, "sp should be a position in the stack");
-        self.memory.truncate_to_range(..heap_len + end);
-        self.stack_len = end;
-        self.sp = end;
+        self.memory.truncate_to_range(..heap_len + new_sp);
+        self.stack_len = new_sp;
         #[cfg(all(debug_assertions, true))]
-        println!("stack pointer popped: {:#X}", self.sp);
+        println!("popping stack pointer: {:#X} -> {old_sp:#X}", self.sp);
+        self.sp = old_sp;
+
+        #[cfg(debug_assertions)]
+        self.call_stack.pop();
+
+        // ------ frame output ------
+
+        res
     }
 
     pub fn assign(&mut self, id: EnvId, value: Value) {
@@ -294,7 +323,6 @@ impl Environment {
     /// Recursively dereferences until a non-[`Value::Var`] is found.
     ///
     /// If an ID is invalid, returns the invalid ID
-    #[deprecated = "variables should not store other variables"]
     pub fn get_deref<'a>(&'a self, mut value: &'a Value) -> Result<&'a Value, EnvId> {
         #[cfg(debug_assertions)]
         let mut visited = std::collections::BTreeSet::new();
@@ -314,7 +342,6 @@ impl Environment {
     /// Recursively dereferences until a non-[`Value::Var`] is found.
     ///
     /// If an ID is invalid, returns the invalid ID
-    #[deprecated = "variables should not store other variables"]
     pub fn get_deref_mut(&mut self, id: EnvId) -> Result<&mut Value, EnvId> {
         #[cfg(debug_assertions)]
         let mut visited = std::collections::BTreeSet::new();
@@ -335,7 +362,6 @@ impl Environment {
     /// Recursively dereferences until a non-[`Value::Var`] is found.
     ///
     /// If an ID is invalid, returns the invalid ID
-    #[deprecated = "variables should not store other variables"]
     pub fn get_read(&mut self, value: Value) -> Result<Value, EnvId> {
         if matches!(value, Value::Var(_)) {
             self.get_deref(&value).cloned()
