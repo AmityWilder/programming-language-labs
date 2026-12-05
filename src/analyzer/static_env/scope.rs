@@ -499,7 +499,7 @@ pub struct Module {
     global: Layer,
     layers: Vec<Layer>,
 
-    #[cfg(debug_assertions)]
+    /// Items exported by the module, or declared later in the module
     exports: Layer,
 }
 
@@ -529,8 +529,6 @@ impl Module {
             submodules: BTreeMap::new(),
             global: Layer::new(),
             layers: Vec::new(),
-
-            #[cfg(debug_assertions)]
             exports: Layer::new(),
         }
     }
@@ -636,7 +634,9 @@ impl Module {
         println!("looking for item `{name}`...");
 
         let res = self
+            .exports
             .scope_iter()
+            .chain(self.scope_iter())
             .rev()
             .find_map(|scope| {
                 #[cfg(all(debug_assertions, false))]
@@ -649,16 +649,6 @@ impl Module {
             println!("  found: `{res}`");
         } else {
             println!("  no match found");
-        }
-        #[cfg(debug_assertions)]
-        if res.is_none() {
-            debug_assert_eq!(
-                self.exports
-                    .scope_iter()
-                    .find_map(|scope| scope.items.get(name)),
-                None,
-                "item missing from current module, but present before last clear"
-            );
         }
         res
     }
