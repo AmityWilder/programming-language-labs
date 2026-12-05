@@ -82,6 +82,7 @@ mod inner {
         Slice,
         Incr,
         Decr,
+        Coalesce,
         Not,
         And,
         Or,
@@ -857,6 +858,14 @@ mod inner {
 
                         // what index type?
                         Self::Slice => todo!("exec Slice"),
+
+                        Self::Coalesce => {
+                            let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
+                            if matches!(x, Value::None | Value::Fail(_)) {
+                                return ControlFlow::Return(x);
+                            }
+                            x
+                        }
 
                         Self::Szof => {
                             let [x] = <[_; 1]>::try_from(args).expect("bad argcount");

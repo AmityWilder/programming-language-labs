@@ -10,11 +10,18 @@
 use super::{EnvId, Value, mir};
 use crate::{
     SYNTAX_STYLE_ANSI,
-    exec::{EnvOffset, FunId, LblId},
-    highlight::{style::StyleWrapper as _, syntax::Syntax, write_highlight},
+    exec::{
+        EnvOffset, FunId, LblId,
+        builtin_op::{BuiltinConversion, ErrorHandle, TransmuteTarget},
+    },
+    highlight::{
+        style::StyleWrapper as _,
+        syntax::{GetSyntax as _, Syntax},
+        write_highlight,
+    },
     lex::{
         symbols::{BYTE_SUFFIX, SIGNED_SUFFIX, UNSIGNED_SUFFIX},
-        token::{keyword::Keyword, punc::Punctuation},
+        token::{TokenEq, keyword::Keyword, punc::Punctuation},
     },
     types::{byte, fail, flpt, none, sint, text, uint},
 };
@@ -209,7 +216,7 @@ impl MirDisplay for (Option<FunId>, &mir::Func) {
             SYNTAX_STYLE_ANSI
                 .read()
                 .typename
-                .style("{the MIR does not concern itself with return types}")
+                .style("{the MIR is unaware of types}")
         )?;
         body.fmt(f)
     }
@@ -387,7 +394,7 @@ impl MirDisplay for mir::Operation {
                     Subscript,
                     Call,
                 }
-                let nary = match op {
+                let arity = match op {
                     mir::BuiltinOp::Inpt => Nary::Nullary,
 
                     mir::BuiltinOp::Exists
@@ -397,6 +404,7 @@ impl MirDisplay for mir::Operation {
 
                     mir::BuiltinOp::Incr
                     | mir::BuiltinOp::Decr
+                    | mir::BuiltinOp::Coalesce
                     | mir::BuiltinOp::Convert(_, _)
                     | mir::BuiltinOp::Transmute(_) => Nary::UnaryPost,
 
@@ -475,6 +483,7 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Index | mir::BuiltinOp::Slice => "",
                     mir::BuiltinOp::Incr => Punctuation::Incr.as_str(),
                     mir::BuiltinOp::Decr => Punctuation::Decr.as_str(),
+                    mir::BuiltinOp::Coalesce => Punctuation::Coalesce.as_str(),
                     mir::BuiltinOp::Not => Punctuation::Not.as_str(),
                     mir::BuiltinOp::And => Punctuation::And.as_str(),
                     mir::BuiltinOp::Or => Punctuation::Or.as_str(),
@@ -499,14 +508,78 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
                     mir::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
                 };
-                match nary {
+                let sym_syn = 'style: {
+                    match op {
+                        mir::BuiltinOp::Convert(_, _) => TokenEq::Punctuation(Punctuation::Convert),
+                        mir::BuiltinOp::Transmute(_) => {
+                            TokenEq::Punctuation(Punctuation::Transmute)
+                        }
+                        mir::BuiltinOp::Assign => TokenEq::Punctuation(Punctuation::Assign),
+                        mir::BuiltinOp::AndAssign => TokenEq::Punctuation(Punctuation::AndAssign),
+                        mir::BuiltinOp::OrAssign => TokenEq::Punctuation(Punctuation::OrAssign),
+                        mir::BuiltinOp::XorAssign => TokenEq::Punctuation(Punctuation::XorAssign),
+                        mir::BuiltinOp::NandAssign => TokenEq::Punctuation(Punctuation::NandAssign),
+                        mir::BuiltinOp::NorAssign => TokenEq::Punctuation(Punctuation::NorAssign),
+                        mir::BuiltinOp::XnorAssign => TokenEq::Punctuation(Punctuation::XnorAssign),
+                        mir::BuiltinOp::AddAssign => TokenEq::Punctuation(Punctuation::AddAssign),
+                        mir::BuiltinOp::SubAssign => TokenEq::Punctuation(Punctuation::SubAssign),
+                        mir::BuiltinOp::MulAssign => TokenEq::Punctuation(Punctuation::MulAssign),
+                        mir::BuiltinOp::PowAssign => TokenEq::Punctuation(Punctuation::PowAssign),
+                        mir::BuiltinOp::DivAssign => TokenEq::Punctuation(Punctuation::DivAssign),
+                        mir::BuiltinOp::RemAssign => TokenEq::Punctuation(Punctuation::RemAssign),
+                        mir::BuiltinOp::ShlAssign => TokenEq::Punctuation(Punctuation::ShlAssign),
+                        mir::BuiltinOp::ShrAssign => TokenEq::Punctuation(Punctuation::ShrAssign),
+                        mir::BuiltinOp::RotlAssign => TokenEq::Punctuation(Punctuation::RotlAssign),
+                        mir::BuiltinOp::RotrAssign => TokenEq::Punctuation(Punctuation::RotrAssign),
+                        mir::BuiltinOp::Inpt => TokenEq::Keyword(Keyword::Inpt),
+                        mir::BuiltinOp::Prnt => TokenEq::Keyword(Keyword::Prnt),
+                        mir::BuiltinOp::Read => TokenEq::Keyword(Keyword::Read),
+                        mir::BuiltinOp::Wrte => TokenEq::Keyword(Keyword::Wrte),
+                        mir::BuiltinOp::Szof => TokenEq::Keyword(Keyword::Szof),
+                        mir::BuiltinOp::Exists => TokenEq::Punctuation(Punctuation::Exists),
+                        mir::BuiltinOp::Index | mir::BuiltinOp::Slice => {
+                            break 'style Default::default();
+                        }
+                        mir::BuiltinOp::Incr => TokenEq::Punctuation(Punctuation::Incr),
+                        mir::BuiltinOp::Decr => TokenEq::Punctuation(Punctuation::Decr),
+                        mir::BuiltinOp::Coalesce => TokenEq::Punctuation(Punctuation::Coalesce),
+                        mir::BuiltinOp::Not => TokenEq::Punctuation(Punctuation::Not),
+                        mir::BuiltinOp::And => TokenEq::Punctuation(Punctuation::And),
+                        mir::BuiltinOp::Or => TokenEq::Punctuation(Punctuation::Or),
+                        mir::BuiltinOp::Xor => TokenEq::Punctuation(Punctuation::Xor),
+                        mir::BuiltinOp::Nand => TokenEq::Punctuation(Punctuation::Nand),
+                        mir::BuiltinOp::Nor => TokenEq::Punctuation(Punctuation::Nor),
+                        mir::BuiltinOp::Xnor => TokenEq::Punctuation(Punctuation::Xnor),
+                        mir::BuiltinOp::Eq => TokenEq::Punctuation(Punctuation::Eq),
+                        mir::BuiltinOp::Ne => TokenEq::Punctuation(Punctuation::Ne),
+                        mir::BuiltinOp::Lt => TokenEq::Punctuation(Punctuation::Lt),
+                        mir::BuiltinOp::Gt => TokenEq::Punctuation(Punctuation::Gt),
+                        mir::BuiltinOp::Le => TokenEq::Punctuation(Punctuation::Le),
+                        mir::BuiltinOp::Ge => TokenEq::Punctuation(Punctuation::Ge),
+                        mir::BuiltinOp::Add => TokenEq::Punctuation(Punctuation::Add),
+                        mir::BuiltinOp::Sub | mir::BuiltinOp::Neg => {
+                            TokenEq::Punctuation(Punctuation::SubNeg)
+                        }
+                        mir::BuiltinOp::Mul => TokenEq::Punctuation(Punctuation::Mul),
+                        mir::BuiltinOp::Div => TokenEq::Punctuation(Punctuation::Div),
+                        mir::BuiltinOp::Rem => TokenEq::Punctuation(Punctuation::Rem),
+                        mir::BuiltinOp::Pow => TokenEq::Punctuation(Punctuation::Pow),
+                        mir::BuiltinOp::Shl => TokenEq::Punctuation(Punctuation::Shl),
+                        mir::BuiltinOp::Shr => TokenEq::Punctuation(Punctuation::Shr),
+                        mir::BuiltinOp::Rotl => TokenEq::Punctuation(Punctuation::Rotl),
+                        mir::BuiltinOp::Rotr => TokenEq::Punctuation(Punctuation::Rotr),
+                    }
+                    .syntax()
+                };
+                let sym_style = &SYNTAX_STYLE_ANSI.read()[sym_syn];
+                match arity {
                     Nary::Nullary => {
                         let [] = args else { return Err(fmt::Error) };
-                        write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(sym))
+                        write!(f, "{}", sym_style.style(sym))
                     }
                     Nary::UnaryPre => {
                         let [x] = args else { return Err(fmt::Error) };
-                        f.write_str(sym)?;
+                        write!(f, "{}", sym_style.style(sym))?;
                         f.write_char('(')?;
                         x.fmt(f)?;
                         f.write_char(')')
@@ -516,14 +589,61 @@ impl MirDisplay for mir::Operation {
                         f.write_char('(')?;
                         x.fmt(f)?;
                         f.write_char(')')?;
-                        f.write_str(sym)
+                        write!(
+                            f,
+                            "{0}{1}{0}",
+                            match op {
+                                mir::BuiltinOp::Convert(_, _) | mir::BuiltinOp::Transmute(_) => " ",
+                                _ => "",
+                            },
+                            sym_style.style(sym)
+                        )?;
+                        match op {
+                            mir::BuiltinOp::Convert(target, on_err) => write!(
+                                f,
+                                "{} {} {}",
+                                SYNTAX_STYLE_ANSI.read().typename.style(match target {
+                                    BuiltinConversion::Bool => "bool",
+                                    BuiltinConversion::Byte => "byte",
+                                    BuiltinConversion::Uint => "uint",
+                                    BuiltinConversion::Sint => "sint",
+                                    BuiltinConversion::Flpt => "flpt",
+                                    BuiltinConversion::Char => "char",
+                                    BuiltinConversion::Text => "text",
+                                }),
+                                SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
+                                SYNTAX_STYLE_ANSI.read().typename.style(match on_err {
+                                    ErrorHandle::Empty => "none",
+                                    ErrorHandle::Error => "fail",
+                                    ErrorHandle::Panic => "nevr",
+                                }),
+                            ),
+                            mir::BuiltinOp::Transmute(target) => {
+                                write!(
+                                    f,
+                                    "{}",
+                                    SYNTAX_STYLE_ANSI.read().typename.style(match target {
+                                        TransmuteTarget::None => "none",
+                                        TransmuteTarget::Fail => "fail",
+                                        TransmuteTarget::Bool => "bool",
+                                        TransmuteTarget::Byte => "byte",
+                                        TransmuteTarget::Uint => "uint",
+                                        TransmuteTarget::Sint => "sint",
+                                        TransmuteTarget::Flpt => "flpt",
+                                        TransmuteTarget::Char => "char",
+                                        TransmuteTarget::Text => "text",
+                                    }),
+                                )
+                            }
+                            _ => Ok(()),
+                        }
                     }
                     Nary::Binary => {
                         let [a, b] = args else { return Err(fmt::Error) };
                         f.write_char('(')?;
                         a.fmt(f)?;
                         f.write_char(')')?;
-                        f.write_str(sym)?;
+                        write!(f, " {} ", sym_style.style(sym))?;
                         f.write_char('(')?;
                         b.fmt(f)?;
                         f.write_char(')')
@@ -727,9 +847,11 @@ impl MirDisplay for mir::JumpTable {
                 expr.fmt(f)?;
                 write!(
                     f,
-                    ")) {} {}",
+                    ")) {} {} {} {}",
                     SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
-                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Nevr),
                 )?;
             }
 
@@ -738,9 +860,11 @@ impl MirDisplay for mir::JumpTable {
                 expr.fmt(f)?;
                 write!(
                     f,
-                    ") {} {}",
+                    ") {} {} {} {}",
                     SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
-                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint)
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
+                    SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
+                    SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Nevr),
                 )?;
             }
 

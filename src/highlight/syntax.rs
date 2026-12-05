@@ -2,7 +2,7 @@
 
 use crate::{
     highlight::style::Style,
-    lex::token::{IdentCase, TokenKind, keyword::Keyword, punc::Punctuation},
+    lex::token::{IdentCase, Operator, TokenEq, TokenKind, keyword::Keyword, punc::Punctuation},
 };
 
 /// Syntactic element category for highlighting
@@ -248,96 +248,230 @@ pub trait GetSyntax {
     fn syntax(&self) -> Syntax;
 }
 
-impl GetSyntax for (&str, TokenKind) {
+impl GetSyntax for Operator {
     fn syntax(&self) -> Syntax {
-        match self.1 {
-            TokenKind::Invalid => Syntax::Invalid,
-            TokenKind::Comment => Syntax::Comment,
-            TokenKind::WSpace => Syntax::Dimmed,
-            TokenKind::NumberLit => Syntax::NumberLiteral,
-            TokenKind::CharLit => Syntax::CharLiteral,
-            TokenKind::TextLit => Syntax::TextLiteral,
-            TokenKind::Macro => Syntax::MacroName,
-            TokenKind::MParam => Syntax::MacroParam,
-
-            TokenKind::Ident => {
-                let case = IdentCase::str_case(self.0).unwrap_or(IdentCase::Other);
-                match case {
-                    IdentCase::Pascal => Syntax::Typename,
-                    IdentCase::Screaming => Syntax::Constant,
-                    IdentCase::Other | IdentCase::Snake | IdentCase::Camel => Syntax::Variable,
-                }
+        match self {
+            Self::MacroConcat | Self::MacroStringify | Self::MacroConst | Self::Coalesce => {
+                Syntax::FlowKeyword
             }
 
-            TokenKind::Keyword(kw) => match kw {
-                Keyword::True | Keyword::Fals | Keyword::None => Syntax::LanguageDefined,
+            Self::Exists
+            | Self::Convert
+            | Self::Transmute
+            | Self::Incr
+            | Self::Decr
+            | Self::Szof => Syntax::Keyword,
 
-                Keyword::Me => Syntax::LanguageVariable,
+            Self::Assign
+            | Self::And
+            | Self::Or
+            | Self::Nand
+            | Self::Nor
+            | Self::Xor
+            | Self::Xnor
+            | Self::AndAssign
+            | Self::OrAssign
+            | Self::XorAssign
+            | Self::NandAssign
+            | Self::NorAssign
+            | Self::XnorAssign
+            | Self::Not
+            | Self::Add
+            | Self::SubNeg
+            | Self::Mul
+            | Self::Pow
+            | Self::Div
+            | Self::Rem
+            | Self::AddAssign
+            | Self::SubAssign
+            | Self::MulAssign
+            | Self::PowAssign
+            | Self::DivAssign
+            | Self::RemAssign
+            | Self::Shl
+            | Self::Shr
+            | Self::Rotl
+            | Self::Rotr
+            | Self::ShlAssign
+            | Self::ShrAssign
+            | Self::RotlAssign
+            | Self::RotrAssign
+            | Self::Lt
+            | Self::Gt
+            | Self::Ne
+            | Self::Le
+            | Self::Eq
+            | Self::Ge
+            | Self::Ref
+            | Self::Dot => Syntax::Normal,
+        }
+    }
+}
 
-                Keyword::If
-                | Keyword::Or
-                | Keyword::Tor
-                | Keyword::Pick
-                | Keyword::Rep
-                | Keyword::For
-                | Keyword::In
-                | Keyword::Loop
-                | Keyword::Cord
-                | Keyword::Dfer
-                | Keyword::Done
-                | Keyword::Skip
-                | Keyword::Give
-                | Keyword::Fail
-                | Keyword::Emit
-                | Keyword::Def
-                | Keyword::Rot => Syntax::FlowKeyword,
+impl GetSyntax for TokenEq {
+    fn syntax(&self) -> Syntax {
+        if let Some(x) = self.to_operator() {
+            x.syntax()
+        } else {
+            match self {
+                Self::Keyword(kw) => match kw {
+                    Keyword::True | Keyword::Fals | Keyword::None => Syntax::LanguageDefined,
 
-                Keyword::Nevr
-                | Keyword::Bool
-                | Keyword::Byte
-                | Keyword::Uint
-                | Keyword::Sint
-                | Keyword::Flpt
-                | Keyword::Char
-                | Keyword::Text => Syntax::Typename,
+                    Keyword::Me => Syntax::LanguageVariable,
 
-                Keyword::Mod
-                | Keyword::Rec
-                | Keyword::Sup
-                | Keyword::Cat
-                | Keyword::Alt
-                | Keyword::Sub
-                | Keyword::Fun
-                | Keyword::On
-                | Keyword::Let
-                | Keyword::Uni
-                | Keyword::Pvt
-                | Keyword::Has
-                | Keyword::Only
-                | Keyword::Szof
-                | Keyword::Prnt
-                | Keyword::Inpt
-                | Keyword::Read
-                | Keyword::Wrte => Syntax::Keyword,
-            },
+                    Keyword::If
+                    | Keyword::Or
+                    | Keyword::Tor
+                    | Keyword::Pick
+                    | Keyword::Rep
+                    | Keyword::For
+                    | Keyword::In
+                    | Keyword::Loop
+                    | Keyword::Cord
+                    | Keyword::Dfer
+                    | Keyword::Done
+                    | Keyword::Skip
+                    | Keyword::Give
+                    | Keyword::Fail
+                    | Keyword::Emit
+                    | Keyword::Def
+                    | Keyword::Rot => Syntax::FlowKeyword,
 
-            TokenKind::Punc(
-                Punctuation::MacroConcat
-                | Punctuation::MacroStringify
-                | Punctuation::MacroConst
-                | Punctuation::Coalesce,
-            ) => Syntax::FlowKeyword,
+                    Keyword::Nevr
+                    | Keyword::Bool
+                    | Keyword::Byte
+                    | Keyword::Uint
+                    | Keyword::Sint
+                    | Keyword::Flpt
+                    | Keyword::Char
+                    | Keyword::Text => Syntax::Typename,
 
-            TokenKind::Punc(
-                Punctuation::Exists
-                | Punctuation::Convert
-                | Punctuation::Transmute
-                | Punctuation::Incr
-                | Punctuation::Decr
-                | Punctuation::Iff,
-            ) => Syntax::Keyword,
+                    Keyword::Mod
+                    | Keyword::Rec
+                    | Keyword::Sup
+                    | Keyword::Cat
+                    | Keyword::Alt
+                    | Keyword::Sub
+                    | Keyword::Fun
+                    | Keyword::On
+                    | Keyword::Let
+                    | Keyword::Uni
+                    | Keyword::Pvt
+                    | Keyword::Has
+                    | Keyword::Only
+                    | Keyword::Prnt
+                    | Keyword::Inpt
+                    | Keyword::Read
+                    | Keyword::Wrte => Syntax::Keyword,
 
-            TokenKind::Punc(_) => Syntax::Normal,
+                    Keyword::Szof => unreachable!("operator"),
+                },
+
+                Self::Punctuation(Punctuation::Iff) => Syntax::Keyword,
+
+                Self::Punctuation(
+                    Punctuation::MacroConcat
+                    | Punctuation::MacroStringify
+                    | Punctuation::MacroConst
+                    | Punctuation::Coalesce
+                    | Punctuation::Exists
+                    | Punctuation::Convert
+                    | Punctuation::Transmute
+                    | Punctuation::Incr
+                    | Punctuation::Decr
+                    | Punctuation::Assign
+                    | Punctuation::And
+                    | Punctuation::Or
+                    | Punctuation::Nand
+                    | Punctuation::Nor
+                    | Punctuation::Xor
+                    | Punctuation::Xnor
+                    | Punctuation::AndAssign
+                    | Punctuation::OrAssign
+                    | Punctuation::XorAssign
+                    | Punctuation::NandAssign
+                    | Punctuation::NorAssign
+                    | Punctuation::XnorAssign
+                    | Punctuation::Not
+                    | Punctuation::Add
+                    | Punctuation::SubNeg
+                    | Punctuation::Mul
+                    | Punctuation::Pow
+                    | Punctuation::Div
+                    | Punctuation::Rem
+                    | Punctuation::AddAssign
+                    | Punctuation::SubAssign
+                    | Punctuation::MulAssign
+                    | Punctuation::PowAssign
+                    | Punctuation::DivAssign
+                    | Punctuation::RemAssign
+                    | Punctuation::Shl
+                    | Punctuation::Shr
+                    | Punctuation::Rotl
+                    | Punctuation::Rotr
+                    | Punctuation::ShlAssign
+                    | Punctuation::ShrAssign
+                    | Punctuation::RotlAssign
+                    | Punctuation::RotrAssign
+                    | Punctuation::Lt
+                    | Punctuation::Gt
+                    | Punctuation::Ne
+                    | Punctuation::Le
+                    | Punctuation::Eq
+                    | Punctuation::Ge
+                    | Punctuation::Ref
+                    | Punctuation::Dot,
+                ) => unreachable!("operator"),
+
+                Self::Punctuation(
+                    Punctuation::LBrace
+                    | Punctuation::RBrace
+                    | Punctuation::LParen
+                    | Punctuation::RParen
+                    | Punctuation::LBrack
+                    | Punctuation::RBrack
+                    | Punctuation::Comma
+                    | Punctuation::Semi
+                    | Punctuation::Arrow
+                    | Punctuation::FatArrow
+                    | Punctuation::SquigArrow
+                    | Punctuation::DotDot
+                    | Punctuation::Ellipsis
+                    | Punctuation::PathSep
+                    | Punctuation::ColonEq
+                    | Punctuation::Colon,
+                ) => Syntax::Normal,
+            }
+        }
+    }
+}
+
+impl GetSyntax for (&str, TokenKind) {
+    fn syntax(&self) -> Syntax {
+        if let Some(x) = self.1.to_token_eq() {
+            x.syntax()
+        } else {
+            match self.1 {
+                TokenKind::Invalid => Syntax::Invalid,
+                TokenKind::Comment => Syntax::Comment,
+                TokenKind::WSpace => Syntax::Dimmed,
+                TokenKind::NumberLit => Syntax::NumberLiteral,
+                TokenKind::CharLit => Syntax::CharLiteral,
+                TokenKind::TextLit => Syntax::TextLiteral,
+                TokenKind::Macro => Syntax::MacroName,
+                TokenKind::MParam => Syntax::MacroParam,
+
+                TokenKind::Ident => {
+                    let case = IdentCase::str_case(self.0).unwrap_or(IdentCase::Other);
+                    match case {
+                        IdentCase::Pascal => Syntax::Typename,
+                        IdentCase::Screaming => Syntax::Constant,
+                        IdentCase::Other | IdentCase::Snake | IdentCase::Camel => Syntax::Variable,
+                    }
+                }
+
+                TokenKind::Keyword(_) | TokenKind::Punc(_) => unreachable!("should be TokenEq"),
+            }
         }
     }
 }

@@ -485,11 +485,9 @@ impl Finalize for hir::Stmt<hir::FinalPass> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
-            Self::Expr(x) => {
-                return x
-                    .finalize(funcs, source, file, env, diagnostics)
-                    .map(|x| x.map(mir::Stmt::Expr));
-            }
+            Self::Expr(x) => x
+                .finalize(funcs, source, file, env, diagnostics)
+                .map(|x| x.map(mir::Stmt::Expr)),
 
             Self::If(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -572,11 +570,9 @@ impl Finalize for hir::Expr<hir::FinalPass> {
             hir::Expr::Unary(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Index(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Call(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Literal(x) => {
-                return x
-                    .finalize(funcs, source, file, env, diagnostics)
-                    .map(|res| res.map(mir::Expr::Literal));
-            }
+            hir::Expr::Literal(x) => x
+                .finalize(funcs, source, file, env, diagnostics)
+                .map(|res| res.map(mir::Expr::Literal)),
             hir::Expr::Sequence(x) => x.finalize(funcs, source, file, env, diagnostics),
             hir::Expr::Variable(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -726,7 +722,25 @@ impl Finalize for hir::Binary<hir::FinalPass> {
             Reachable(x) => x,
         };
         let rhs = match rhs.finalize(funcs, source, file, env, diagnostics)? {
-            Unreachable => return Ok(Unreachable),
+            Unreachable => {
+                // short-circuit interaction with `nevr`
+                // TODO: once static type analysis can identify boolean operations, `nevr` should have special boolean algebra:
+                // - `x | nevr`: `nevr` proclaims it is unreachable, so it must short circuit, therefore `x` is a tautology, so the entire predicate is `true`.
+                // - `a | b | nevr`: logical "or" is associative, therefore `a | b | nevr` -> `a | (b | nevr)` -> `a | true`.
+                // - `x & nevr`: `nevr` proclaims it is unreachable, so it must short circuit, therefore `x` is a contradiction, so the entire predicate is `fals`.
+                // - `a & b & nevr`: logical "and" is associative, therefore `a & b & nevr` -> `a & (b & nevr)` -> `a & fals` -> `fals`.
+                if matches!(
+                    op,
+                    Operator::And | Operator::Or | Operator::Nand | Operator::Nor
+                ) {
+                    needs_review!(
+                        mir::Expr::Literal(Value::None),
+                        "logical should have special boolean algebra, bitwise should bubble up to the entire expression"
+                    )
+                } else {
+                    return Ok(Unreachable);
+                }
+            }
             Reachable(x) => x,
         };
         let args = Box::from([lhs, rhs]);
@@ -874,7 +888,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
             Operator::Incr => mir::BuiltinOp::Incr,
             Operator::Neg => mir::BuiltinOp::Neg,
             Operator::Decr => mir::BuiltinOp::Decr,
-            Operator::Coalesce => todo!("mir Coalesce operator"),
+            Operator::Coalesce => mir::BuiltinOp::Coalesce,
             Operator::Ref => todo!("mir Ref operator"),
             Operator::Dot => todo!("mir Dot operator"),
             Operator::Szof => mir::BuiltinOp::Szof,

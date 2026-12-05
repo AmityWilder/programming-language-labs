@@ -640,7 +640,7 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                     f.write_str(" => ")?;
                     write!(
                         f,
-                        "{} + ({} - {}) {} {},",
+                        "{} + ({} - {}) {} {} {} {},",
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal
@@ -655,6 +655,8 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                             .style(&pattern.values.start),
                         SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
                         SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
+                        SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
+                        SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Nevr),
                     )
                 });
             }
@@ -713,10 +715,12 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
             .finish()?;
         write!(
             f,
-            " */{}) {} {}",
+            " */{}) {} {} {} {}",
             comment_style.end(),
             SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
             SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
+            SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
+            SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Nevr),
         )
     }
 }
