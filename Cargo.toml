@@ -4,3 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+[features]
+# Display the conversion of EnvOffset -> EnvId at runtime
+debug_var_offsets = []
+# Track the stack frames of function calls for debugging the environment
+stack_frame_track = []

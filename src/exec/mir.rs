@@ -7,7 +7,7 @@ use crate::{
     exec::{EnvId, EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
     lex::token::{keyword::Keyword, punc::Punctuation},
     types::{byte, fail, flpt, none, sint, text, uint},
-    util::{InspectAlways as _, InspectNone as _},
+    util::InspectNone as _,
 };
 use std::{collections::BTreeSet, range::RangeInclusive};
 
@@ -263,7 +263,7 @@ impl Callable {
             Callable::Builtin(op) => op.eval(funs, env, args),
             Callable::UserDefined(id) => funs[*id]
                 .eval(
-                    #[cfg(debug_assertions)]
+                    #[cfg(feature = "stack_frame_track")]
                     *id,
                     funs,
                     env,
@@ -283,12 +283,12 @@ pub struct Func {
 impl Func {
     pub fn eval(
         &self,
-        #[cfg(debug_assertions)] id: FunId,
+        #[cfg(feature = "stack_frame_track")] id: FunId,
         funs: &FuncTable,
         env: &mut Environment,
         args: &[Expr],
     ) -> Result<Value, Failure> {
-        #[cfg(all(debug_assertions, true))]
+        #[cfg(all(debug_assertions, false))]
         println!(
             "{}:{} ({:#})({args:?})",
             file!(),
@@ -302,8 +302,6 @@ impl Func {
             ))
         );
         let Self { params, body } = self;
-        #[cfg(all(debug_assertions, true))]
-        println!("pre args: {:#?}", env.stack_dbg());
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
         let mut arg_values = Vec::with_capacity(args.len());
         for arg in args {
@@ -317,48 +315,22 @@ impl Func {
             );
             arg_values.push(arg);
         }
-        #[cfg(all(debug_assertions, true))]
-        println!("{}:{} {args:?} -> {arg_values:?}", file!(), line!());
-        #[cfg(all(debug_assertions, true))]
-        println!("post args: {:#?}", env.stack_dbg());
         env.with_frame(
-            #[cfg(debug_assertions)]
+            #[cfg(feature = "stack_frame_track")]
             id,
             move |env| {
-                params
-                    .iter()
-                    .copied()
-                    .zip(arg_values)
-                    .try_for_each(|(param, val)| {
-                        env.rel_to_abs(param)
-                            .map(|id| env.assign(id, val))
-                            .ok_or(Failure::StackOverflow)
-                    })
-                    .and_then(|()| {
-                        #[cfg(all(debug_assertions, true))]
-                        println!("post params: {:#?}", env.stack_dbg());
-                        body.eval(funs, env)
-                            .into_fun_result()
-                            // copy before it gets popped
-                            .map(|val| {
-                                env.get_read(val)
-                                    .unwrap_or_else(|id| invalid_id!(id, env, self))
-                            })
-                    })
-                    .inspect_always(|res| {
-                        #[cfg(all(debug_assertions, true))]
-                        println!("inner return: {res:?}");
-                        #[cfg(all(debug_assertions, true))]
-                        println!("post inner return: {:#?}", env.stack_dbg());
-                    })
+                for (param, val) in params.iter().copied().zip(arg_values) {
+                    env.rel_to_abs(param)
+                        .map(|id| env.assign(id, val))
+                        .ok_or(Failure::StackOverflow)?;
+                }
+                body.eval(funs, env).into_fun_result().map(|val| {
+                    // copy before it gets popped
+                    env.get_read(val)
+                        .unwrap_or_else(|id| invalid_id!(id, env, self))
+                })
             },
         )
-        .inspect_always(|res| {
-            #[cfg(all(debug_assertions, true))]
-            println!("outer return: {res:?}");
-            #[cfg(all(debug_assertions, true))]
-            println!("post outer return: {:#?}", env.stack_dbg());
-        })
     }
 }
 

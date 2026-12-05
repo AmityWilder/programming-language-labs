@@ -1,4 +1,4 @@
-#[cfg(debug_assertions)]
+#[cfg(feature = "stack_frame_track")]
 use crate::exec::FunId;
 use crate::exec::{EnvId, EnvOffset, Value};
 use std::{collections::VecDeque, range::Range};
@@ -21,7 +21,7 @@ pub struct Environment {
     heap_len: usize,
     sp: usize,
 
-    #[cfg(debug_assertions)]
+    #[cfg(feature = "stack_frame_track")]
     /// The `sp` stored by different stack frames
     call_stack: Vec<(FunId, usize)>,
 }
@@ -32,10 +32,10 @@ pub struct StackDbg(Environment);
 impl std::fmt::Debug for StackDbg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut f = f.debug_map();
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "stack_frame_track")]
         let mut frames = self.0.call_stack.iter().copied().peekable();
         for (i, x) in self.0.stack().enumerate() {
-            #[cfg(debug_assertions)]
+            #[cfg(feature = "stack_frame_track")]
             if let Some((fun, sp)) = frames.next_if(|(_, sp)| *sp == i) {
                 f.key_with(|f| write!(f, "sp={sp:#X}"));
                 f.value_with(|f| write!(f, "--- {fun:?} ---"));
@@ -71,7 +71,7 @@ impl std::fmt::Debug for Environment {
             .field("heap_len", &self.heap_len)
             .field("heap", self.heap_dbg())
             .field("sp", &self.sp);
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "stack_frame_track")]
         f.field("call_stack", &self.call_stack);
         f.finish()
     }
@@ -86,7 +86,7 @@ impl Environment {
             heap_len: 0,
             sp: 0,
 
-            #[cfg(debug_assertions)]
+            #[cfg(feature = "stack_frame_track")]
             call_stack: Vec::new(),
         }
     }
@@ -96,8 +96,7 @@ impl Environment {
         let sp = self.sp;
         if let Some(id) = sp.checked_add(rel.0) {
             let id = EnvId(id);
-            #[cfg(all(debug_assertions, true))]
-            {
+            if cfg!(feature = "debug_var_offsets") {
                 print!("{rel:?} + sp={sp:#X} -> {id:?} (");
                 if let Some(val) = self.get(id) {
                     print!("{val:?}");
@@ -159,7 +158,7 @@ impl Environment {
     }
 
     /// Pushes a new stack frame that will pop when the closure returns
-    pub fn with_frame<R, F>(&mut self, #[cfg(debug_assertions)] id: FunId, f: F) -> R
+    pub fn with_frame<R, F>(&mut self, #[cfg(feature = "stack_frame_track")] id: FunId, f: F) -> R
     where
         F: FnOnce(&mut Self) -> R,
     {
@@ -169,10 +168,10 @@ impl Environment {
         let new_sp = self.stack_len;
         self.sp = new_sp;
 
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "stack_frame_track")]
         self.call_stack.push((id, self.sp));
 
-        #[cfg(all(debug_assertions, true))]
+        #[cfg(all(debug_assertions, false))]
         println!("pushing stack pointer: {old_sp:#X} -> {:#X}", self.sp);
 
         // ------ execute frame ------
@@ -187,11 +186,11 @@ impl Environment {
         assert!(self.sp <= stack_len, "sp should be a position in the stack");
         self.memory.truncate_to_range(..heap_len + new_sp);
         self.stack_len = new_sp;
-        #[cfg(all(debug_assertions, true))]
+        #[cfg(all(debug_assertions, false))]
         println!("popping stack pointer: {:#X} -> {old_sp:#X}", self.sp);
         self.sp = old_sp;
 
-        #[cfg(debug_assertions)]
+        #[cfg(feature = "stack_frame_track")]
         self.call_stack.pop();
 
         // ------ frame output ------
