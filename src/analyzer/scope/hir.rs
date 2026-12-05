@@ -1969,6 +1969,7 @@ impl From<ast::Literal> for UnlinkedLiteral {
 pub enum LinkedLiteralValue {
     #[default]
     None,
+    Nevr,
     Bool(bool),
     Byte(byte),
     Uint(uint),

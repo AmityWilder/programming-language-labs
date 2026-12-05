@@ -1734,7 +1734,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "non_me_variable", x))
     }
 
-    /// `literal -> "true" | "fals" | "none" | BYTE | ( "-" )? NUM | CHAR | TEXT | MACRO`
+    /// `literal -> "true" | "fals" | "none" | "nevr" | BYTE | ( "-" )? NUM | CHAR | TEXT | MACRO`
     fn literal(&mut self) -> Option<Result<ast::Literal>> {
         push_parse_call!(self, "literal");
         // we are already looking for a literal, not an expression.

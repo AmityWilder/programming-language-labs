@@ -171,6 +171,7 @@ impl MirDisplay for mir::Program {
         for (id, fun) in funs {
             if has_prev {
                 writeln!(f)?;
+                writeln!(f)?;
             } else {
                 has_prev = true;
             }

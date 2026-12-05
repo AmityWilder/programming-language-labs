@@ -1,7 +1,12 @@
 use crate::{
-    analyzer::{scope::hir, static_env::StaticEnvironment},
+    analyzer::{
+        finalize::Reach::{self, Reachable, Unreachable},
+        scope::hir,
+        static_env::StaticEnvironment,
+    },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity, inline::CodeRef},
     exec::{FunId, mir},
+    lex::token::keyword::Keyword,
     needs_review,
     src_code::{map::SourceMap, span::FileId},
     types::{byte, sint, uint},
@@ -12,7 +17,8 @@ use std::{
 };
 
 impl super::Finalize for hir::PickExpr<hir::FinalPass> {
-    type Output = mir::Branch;
+    /// [`Unreachable`] if the expression being matched is.
+    type Output = Reach<mir::Branch>;
 
     // TODO: this is huge and extremely complex
     fn finalize(
@@ -25,7 +31,10 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         use hir::LinkedLiteralValue as LitVal;
         let Self { expr, arms } = self;
-        let expr = expr.finalize(funcs, source, file, env, diagnostics)?;
+        let expr = match expr.finalize(funcs, source, file, env, diagnostics)? {
+            Unreachable => return Ok(Unreachable),
+            Reachable(x) => x,
+        };
         // the `usize` is index into `thens`
         let mut pats: Vec<(hir::PickPatternValue<hir::FinalPass>, usize)> = Vec::new();
         let mut thens: Vec<mir::Block> = Vec::new();
@@ -33,7 +42,7 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
         // simultaneously sorts, flattens, and deduplicates patterns
         for arm in arms {
             let hir::PickArm { pat, expr } = arm;
-            let expr = expr.finalize(funcs, source, file, env, diagnostics)?;
+            let (expr, _) = expr.finalize(funcs, source, file, env, diagnostics)?;
             match pat {
                 hir::PickPattern::Values(hir::OrPattern { options }) => {
                     let id = thens.len(); // the position of the to-be-pushed `then`; not a valid index yet!
@@ -58,6 +67,8 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
                                                     "is this actually useful? we negate the `!!` elsewhere..."
                                                 )
                                             }
+
+                                            (LitVal::Nevr, _) | (_, LitVal::Nevr) => todo!("error: cannot use `{}` as a `{}` pattern", Keyword::Nevr, Keyword::Pick),
 
                                             (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
                                             (LitVal::Byte(a), LitVal::Byte(b)) => a.cmp(b),
@@ -460,17 +471,23 @@ impl super::Finalize for hir::PickExpr<hir::FinalPass> {
                 )),
 
                 LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
+
+                LitVal::Nevr => unimplemented!(
+                    "cannot use `{}` as a `{}` pattern",
+                    Keyword::Nevr,
+                    Keyword::Pick
+                ),
             },
 
             hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
         };
 
-        Ok(mir::Branch::Table(mir::JumpTable {
+        Ok(Reachable(mir::Branch::Table(mir::JumpTable {
             expr,
             transformer,
             remap,
             default_var: default_param,
             thens: thens.into_boxed_slice(),
-        }))
+        })))
     }
 }

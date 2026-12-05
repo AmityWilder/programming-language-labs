@@ -4,7 +4,6 @@ use crate::{
         symbols::{BYTE_SUFFIX, CHAR_DELIM, SIGNED_SUFFIX, TEXT_DELIM, UNSIGNED_SUFFIX},
         token::{keyword::Keyword, punc::Punctuation},
     },
-    needs_review,
     parse::ast::ExprPrecedence,
     src_code::{
         code::{LineContentSpans, SourceCode},
@@ -286,7 +285,8 @@ impl std::str::FromStr for NumberLiteral {
     type Err = NumberLiteralError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let s = needs_review!(s.replace('_', ""), "surely this can be optimized?");
+        // TODO: surely this can be optimized?
+        let s = s.replace('_', "");
         if s.contains(['.', 'e', 'E']) {
             // float
             s.parse()

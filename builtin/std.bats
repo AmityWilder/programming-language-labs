@@ -1,3 +1,22 @@
+def \min_fun($name $type)
+{// TODO: make this generic
+fun $name(a: $type, b: $type) -> $type { if a < b { a } or { b } }}
+
+def \max_fun($name $type)
+{// TODO: make this generic
+fun $name(a: $type, b: $type) -> $type { if b < a { a } or { b } }}
+
+\min_fun{min_byte}{byte}
+\max_fun{max_byte}{byte}
+\min_fun{min_uint}{uint}
+\max_fun{max_uint}{uint}
+\min_fun{min_sint}{sint}
+\max_fun{max_sint}{sint}
+\min_fun{min_flpt}{flpt}
+\max_fun{max_flpt}{flpt}
+\min_fun{min_char}{char}
+\max_fun{max_char}{char}
+
 fun starts_with_char(s: text, pat: char) -> bool {
     s[0u] == pat
 }

@@ -731,6 +731,8 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
         let val = match kind {
             ast::LiteralKind::None => hir::LinkedLiteralValue::None,
 
+            ast::LiteralKind::Nevr => hir::LinkedLiteralValue::Nevr,
+
             ast::LiteralKind::Bool(x) => hir::LinkedLiteralValue::Bool(x),
 
             ast::LiteralKind::Number(neg) => {

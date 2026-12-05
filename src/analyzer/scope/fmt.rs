@@ -1298,6 +1298,7 @@ impl HirDisplay for hir::LinkedLiteralValue {
     ) -> fmt::Result {
         match *self {
             Self::None => f.write_str(Keyword::None.as_str()),
+            Self::Nevr => f.write_str(Keyword::Nevr.as_str()),
             Self::Bool(x) => f.write_str(if x { Keyword::True } else { Keyword::Fals }.as_str()),
             Self::Byte(x) => write!(f, "{x}{BYTE_SUFFIX}"),
             Self::Uint(x) => write!(f, "{x}{UNSIGNED_SUFFIX}"),

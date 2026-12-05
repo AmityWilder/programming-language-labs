@@ -1237,6 +1237,7 @@ impl Expectable for TypeBound {
 pub enum LiteralKind {
     #[default]
     None,
+    Nevr,
     Bool(bool),
     /// Span is [`Punctuation::SubNeg`]
     Number(Option<RelSpan>),
@@ -1249,6 +1250,7 @@ impl LiteralKind {
     pub const fn new(value: TokenKind) -> Option<Self> {
         Some(match value {
             TokenKind::Keyword(Keyword::None) => Self::None,
+            TokenKind::Keyword(Keyword::Nevr) => Self::Nevr,
             TokenKind::Keyword(Keyword::True) => Self::Bool(true),
             TokenKind::Keyword(Keyword::Fals) => Self::Bool(false),
             TokenKind::NumberLit => Self::Number(None),
@@ -1262,6 +1264,7 @@ impl LiteralKind {
     pub const fn to_token_kind(self) -> TokenKind {
         match self {
             Self::None => TokenKind::Keyword(Keyword::None),
+            Self::Nevr => TokenKind::Keyword(Keyword::Nevr),
             Self::Bool(b) => TokenKind::Keyword(if b { Keyword::True } else { Keyword::Fals }),
             Self::Number(_) => TokenKind::NumberLit,
             Self::Char => TokenKind::CharLit,
@@ -1305,7 +1308,9 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
         visit(
             self.span,
             match self.kind {
-                LiteralKind::None | LiteralKind::Bool(_) => Syntax::LanguageDefined,
+                LiteralKind::None | LiteralKind::Nevr | LiteralKind::Bool(_) => {
+                    Syntax::LanguageDefined
+                }
                 LiteralKind::Number(_) => Syntax::NumberLiteral,
                 LiteralKind::Char => Syntax::CharLiteral,
                 LiteralKind::Text => Syntax::TextLiteral,
