@@ -40,12 +40,16 @@ impl<T> Reach<T> {
     }
 
     #[inline]
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "no actually, it can't. the `From` impl can't be made const because for some friggin reason it calls `T`'s destructor."
+    )]
     pub fn reachable(self) -> Option<T> {
         self.into()
     }
 
     #[inline]
-    pub fn is_unreachable(&self) -> bool {
+    pub const fn is_unreachable(&self) -> bool {
         matches!(self, Unreachable)
     }
 }

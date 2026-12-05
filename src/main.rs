@@ -29,12 +29,12 @@
     try_entry,
     try_trait_v2,
     try_trait_v2_residual,
-    titlecase,
     option_into_flat_iter,
     sync_nonpoison,
     nonpoison_rwlock,
     char_to_u32,
     vec_deque_retain_range,
+    char_case,
 )]
 #![forbid(
     clippy::missing_safety_doc,
