@@ -296,41 +296,91 @@ mod inner {
 
                 // short circuiting
                 Self::And | Self::Or | Self::Nand | Self::Nor => {
-                    let [a, b] = args else { unimplemented!() };
-                    let x = a.eval(funs, env)?;
-                    // TODO: make other arguments use get_read
-                    match env
-                        .get_read(x)
-                        .unwrap_or_else(|id| invalid_id!(id, env, self))
-                    {
+                    assert_eq!(args.len(), 2, "should be binary");
+                    let mut args = args.iter().map(|arg| {
+                        let val = arg.eval(funs, env)?;
+                        ControlFlow::Ok(
+                            env.get_read(val)
+                                .unwrap_or_else(|id| invalid_id!(id, env, self)),
+                        )
+                    });
+                    match args.next().expect("should have at least two arguments")? {
                         Value::Bool(a) => {
                             let res = match self {
-                                Self::And | Self::Nand => a && b.eval_bool(funs, env)?,
-                                Self::Or | Self::Nor => a || b.eval_bool(funs, env)?,
+                                Self::And | Self::Nand => {
+                                    a && match args
+                                        .next()
+                                        .expect("should have at least two arguments")?
+                                    {
+                                        Value::Bool(b) => b,
+                                        actual => panic!(
+                                            "expected bool, found {actual:?}; should be guaranteed by static analysis"
+                                        ),
+                                    }
+                                }
+                                Self::Or | Self::Nor => {
+                                    a || match args
+                                        .next()
+                                        .expect("should have at least two arguments")?
+                                    {
+                                        Value::Bool(b) => b,
+                                        actual => panic!(
+                                            "expected bool, found {actual:?}; should be guaranteed by static analysis"
+                                        ),
+                                    }
+                                }
                                 _ => unreachable!(),
                             };
                             let is_neg = matches!(self, Self::Nand | Self::Nor);
                             Value::Bool(res ^ is_neg)
                         }
 
-                        Value::Byte(a) => Value::Byte(match self {
-                            Self::And | Self::Nand => a & b.eval_byte(funs, env)?,
-                            Self::Or | Self::Nor => a | b.eval_byte(funs, env)?,
-                            _ => unreachable!(),
-                        }),
-                        Value::Uint(a) => Value::Uint(match self {
-                            Self::And | Self::Nand => a & b.eval_uint(funs, env)?,
-                            Self::Or | Self::Nor => a | b.eval_uint(funs, env)?,
-                            _ => unreachable!(),
-                        }),
-                        Value::Sint(a) => Value::Sint(match self {
-                            Self::And | Self::Nand => a & b.eval_sint(funs, env)?,
-                            Self::Or | Self::Nor => a | b.eval_sint(funs, env)?,
-                            _ => unreachable!(),
-                        }),
+                        // non-short circuiting
+                        a @ (Value::Byte(_) | Value::Uint(_) | Value::Sint(_)) => {
+                            let b = args.next().expect("should have at least two arguments")?;
+                            match a {
+                                Value::Byte(a) => match b {
+                                    Value::Byte(b) => Value::Byte(match self {
+                                        Self::And => a & b,
+                                        Self::Nand => !(a & b),
+                                        Self::Or => a | b,
+                                        Self::Nor => !(a | b),
+                                        _ => unreachable!(),
+                                    }),
+                                    actual => panic!(
+                                        "expected byte, found {actual:?}; should be guaranteed by static analysis"
+                                    ),
+                                },
+                                Value::Uint(a) => match b {
+                                    Value::Uint(b) => Value::Uint(match self {
+                                        Self::And => a & b,
+                                        Self::Nand => !(a & b),
+                                        Self::Or => a | b,
+                                        Self::Nor => !(a | b),
+                                        _ => unreachable!(),
+                                    }),
+                                    actual => panic!(
+                                        "expected uint, found {actual:?}; should be guaranteed by static analysis"
+                                    ),
+                                },
+                                Value::Sint(a) => match b {
+                                    Value::Sint(b) => Value::Sint(match self {
+                                        Self::And => a & b,
+                                        Self::Nand => !(a & b),
+                                        Self::Or => a | b,
+                                        Self::Nor => !(a | b),
+                                        _ => unreachable!(),
+                                    }),
+                                    actual => panic!(
+                                        "expected sint, found {actual:?}; should be guaranteed by static analysis"
+                                    ),
+                                },
+                                _ => unreachable!(),
+                            }
+                        }
 
                         a => todo!(
-                            "error: incompatible: {a:?} {} {b:?}",
+                            "error: incompatible: {a:?} {} _",
                             match self {
                                 Self::And => Punctuation::And,
                                 Self::Or => Punctuation::Or,

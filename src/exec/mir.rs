@@ -4,9 +4,9 @@ use super::ControlFlow;
 pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
-    exec::{EnvId, EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
+    exec::{EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
     lex::token::{keyword::Keyword, punc::Punctuation},
-    types::{byte, fail, flpt, none, sint, text, uint},
+    types::{byte, sint, text, uint},
     util::InspectNone as _,
 };
 use std::{collections::BTreeSet, range::RangeInclusive};
@@ -119,116 +119,6 @@ impl Expr {
             println!("{}:{}  <result: {res:?}>", file!(), line!());
         }
         res
-    }
-
-    pub fn eval_none(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, none, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::None => (),
-            x => panic!("expected none, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_fail(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, fail, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Fail(x) => x,
-            x => panic!("expected fail, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_bool(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, bool, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Bool(x) => x,
-            x => panic!("expected bool, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_byte(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, byte, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Byte(x) => x,
-            x => panic!("expected byte, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_uint(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, uint, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Uint(x) => x,
-            x => panic!("expected uint, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_sint(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, sint, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Sint(x) => x,
-            x => panic!("expected sint, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_flpt(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, flpt, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Flpt(x) => x,
-            x => panic!("expected flpt, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_char(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, char, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Char(x) => x,
-            x => panic!("expected char, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_text(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, text, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Text(x) => x,
-            x => panic!("expected text, found {x:?}. {STATIC_GUARANTEE}"),
-        })
-    }
-
-    pub fn eval_var(
-        &self,
-        funs: &FuncTable,
-        env: &mut Environment,
-    ) -> ControlFlow<Failure, EnvId, Value> {
-        self.eval(funs, env).map(|x| match x {
-            Value::Var(x) => x,
-            x => panic!("expected var, found {x:?}. {STATIC_GUARANTEE}"),
-        })
     }
 }
 
@@ -463,9 +353,18 @@ impl Cases {
         println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
         let Self { cases } = self;
         for Case { pred, then } in cases {
-            if pred.eval_bool(funs, env)? {
-                return then.eval(funs, env);
-            }
+            let pred = pred.eval(funs, env)?;
+            match env
+                .get_read(pred)
+                .unwrap_or_else(|id| invalid_id!(id, env, self))
+            {
+                Value::Bool(pred) => {
+                    if pred {
+                        return then.eval(funs, env);
+                    }
+                }
+                actual => panic!("expected bool, found {actual:?}; {STATIC_GUARANTEE}"),
+            };
         }
         ControlFlow::Ok(Value::None)
     }
@@ -1120,7 +1019,11 @@ impl Fail {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
-        ControlFlow::Err(Failure::Other(self.value.eval_text(funs, env)?))
+        let msg = self.value.eval(funs, env)?;
+        let msg = env
+            .get_read(msg)
+            .unwrap_or_else(|id| invalid_id!(id, env, self));
+        ControlFlow::Err(Failure::Other(format!("{msg:?}")))
     }
 }
 
