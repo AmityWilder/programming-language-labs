@@ -1,5 +1,7 @@
 //! Type Intermediate Representation
 
+// TODO: leaving the spans out of the HIR has proven to be a huge mistake.
+
 #![deny(
     clippy::rest_pat_in_fully_bound_structs,
     clippy::rest_pattern_accessible_field,

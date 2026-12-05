@@ -776,7 +776,6 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                     then_ty: hir::TypeExpr::Primitive(_),
                     ty: _,
                 })) => {
-                    needs_review!((), "check"); // ???
                     let (t, or) = match x {
                         hir::TypeExpr::Primitive(t) => (t, None),
 
@@ -788,9 +787,48 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                         _ => unreachable!(),
                     };
                     let target = match t {
-                        hir::PrimitiveType::None => todo!("error: cannot convert to `none`"),
-                        hir::PrimitiveType::Nevr => todo!("error: cannot convert to `nevr`"),
-                        hir::PrimitiveType::Fail => todo!("error: cannot convert to `fail`"),
+                        hir::PrimitiveType::None
+                        | hir::PrimitiveType::Nevr
+                        | hir::PrimitiveType::Fail => {
+                            let kind = DiagnosticKind::Other {
+                                severity: Severity::Error,
+                                category: crate::error::DiagnosticCategory::StaticAnalysis,
+                                msg: format!(
+                                    "cannot convert to `{}`",
+                                    match t {
+                                        hir::PrimitiveType::None => "none",
+                                        hir::PrimitiveType::Nevr => "nevr",
+                                        hir::PrimitiveType::Fail => "fail",
+                                        _ => unreachable!(),
+                                    }
+                                ),
+                                inline: None,
+                                refs: Vec::new(),
+                                help: Some(format!(
+                                    "`{}` is an or-type, meaning it can be used in the failure case and can spawn from nothing.\n\
+                                    therefore, conversion to it is meaningless. instead, consider {}.\n\
+                                    otherwise, check if you may have forgotten to provide the type desired for the success case.",
+                                    match t {
+                                        hir::PrimitiveType::None => "none",
+                                        hir::PrimitiveType::Nevr => "nevr",
+                                        hir::PrimitiveType::Fail => "fail",
+                                        _ => unreachable!(),
+                                    },
+                                    match t {
+                                        hir::PrimitiveType::None => "replacing the conversion with a semicolon or using a `none` literal",
+                                        hir::PrimitiveType::Nevr => "using a `nevr` literal",
+                                        hir::PrimitiveType::Fail => "using the `fail` keyword to throw an error explicitly",
+                                        _ => unreachable!(),
+                                    }
+                                    .to_owned(),
+                                )),
+                            };
+                            diagnostics.push(Diagnostic::new(
+                                todo!("get the span for the target type\n error: {kind:?}"),
+                                kind,
+                            ));
+                            return Err(CheckDiagnostics);
+                        }
                         hir::PrimitiveType::Bool => BuiltinConversion::Bool,
                         hir::PrimitiveType::Byte => BuiltinConversion::Byte,
                         hir::PrimitiveType::Uint => BuiltinConversion::Uint,
@@ -802,14 +840,16 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
 
                     mir::BuiltinOp::Convert(
                         target,
-                        needs_review!(
-                            or.map_or(ErrorHandle::Panic, |t| match t {
-                                hir::OrType::None => ErrorHandle::Empty,
-                                hir::OrType::Fail => ErrorHandle::Error,
-                                hir::OrType::Nevr => ErrorHandle::Panic,
-                            },),
-                            "static analysis should error if this isn't explicit"
-                        ),
+                        or.map_or_else(|| {
+                            needs_review!(
+                                ErrorHandle::Panic,
+                                "static analysis should error if this isn't either explicit or infallible"
+                            )
+                        }, |t| match t {
+                            hir::OrType::None => ErrorHandle::Empty,
+                            hir::OrType::Fail => ErrorHandle::Error,
+                            hir::OrType::Nevr => ErrorHandle::Panic,
+                        }),
                     )
                 }
                 hir::TypeExpr::Instance(_) => todo!("conversion to Instance"),
