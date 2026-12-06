@@ -12,32 +12,37 @@ pub struct Heap {
 
 impl std::fmt::Debug for Heap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map()
-            .key(&"data")
-            .value_with(|f| {
-                let mut f = f.debug_map();
-                let mut data = self.data.iter().enumerate();
-                let mut freed = self.freed.iter().peekable();
-                while let Some((i, x)) = data.next() {
-                    let (i, x) = if let Some(block) = freed.next_if(|block| block.0.start == i) {
-                        f.key_with(|f| f.write_str("freed")).value(block);
-                        if let Some(item) = std::iter::once((i, x))
-                            .chain(data.by_ref())
-                            .find(|(i, _)| *i == block.0.end)
-                        {
-                            item
-                        } else {
-                            break;
-                        }
-                    } else {
-                        (i, x)
-                    };
-                    f.entry(&super::EnvId(super::HEAP_FLAG | i), x);
+        use super::{EnvId, HEAP_FLAG};
+        let mut f = f.debug_map();
+        let mut data = self.data.iter().enumerate();
+        let mut freed = self.freed.iter().peekable();
+        while let Some((i, x)) = data.next() {
+            let (i, x) = if let Some(block) = freed.next_if(|block| block.start == i) {
+                f.key_with(|f| f.write_str("freed")).value(&Range {
+                    start: EnvId(HEAP_FLAG | block.start),
+                    end: EnvId(HEAP_FLAG | block.end),
+                });
+                if let Some(item) = std::iter::once((i, x))
+                    .chain(data.by_ref())
+                    .find(|(i, _)| *i == block.end)
+                {
+                    item
+                } else {
+                    break;
                 }
-                f.finish()
-            })
-            .entry(&"freed", &self.freed)
-            .finish()
+            } else {
+                (i, x)
+            };
+            f.entry(&EnvId(HEAP_FLAG | i), x);
+        }
+        // remaining
+        for block in freed {
+            f.key_with(|f| f.write_str("freed")).value(&Range {
+                start: EnvId(HEAP_FLAG | block.start),
+                end: EnvId(HEAP_FLAG | block.end),
+            });
+        }
+        f.finish()
     }
 }
 
@@ -150,23 +155,28 @@ impl Heap {
         );
         #[expect(clippy::indexing_slicing, reason = "see assertion")]
         let block = &mut freed[block_id];
-        debug_assert!(block.contains(part), "should not call recyle on a superset");
-        if part.start == block.start {
-            // truncate front
+        let part = part
+            .intersection(*block)
+            .expect("cannot recycle a non-intesecting part of a block");
+        if part == *block {
+            // entirely reuse
+            freed.remove(block_id);
+        } else if part.start == block.start {
+            // truncate front (pop end)
             block.start = part.end;
             debug_assert!(block.start <= block.end, "range should be ordered");
             if block.is_empty() {
                 freed.remove(block_id);
             }
         } else if part.end == block.end {
-            // truncate end
+            // truncate end (pop front)
             block.end = part.start;
             debug_assert!(block.start <= block.end, "range should be ordered");
             if block.is_empty() {
                 freed.remove(block_id);
             }
         } else {
-            // split
+            // split (pop middle)
             let start = std::mem::replace(&mut block.start, part.end);
             let partner = BlockSpan::from(Range {
                 start,
@@ -282,7 +292,11 @@ impl Heap {
             .checked_add(additional)
             .expect("error: overflow calculating allocation size");
         let (pos, freed_block) = self.mark_freed(block);
+        #[cfg(all(debug_assertions, false))]
+        println!("freed: {freed_block:?}");
         if freed_block.len() >= new_len {
+            #[cfg(all(debug_assertions, false))]
+            println!("growing within adjacent space");
             if let mut grown = freed_block
                 .intersection(BlockSpan::from(Range {
                     start: curr_start,
@@ -291,64 +305,55 @@ impl Heap {
                 .expect("freed block should be a union involving the original block")
                 && grown.len() >= new_len
             {
+                #[cfg(all(debug_assertions, false))]
+                println!("pinned growth");
                 #[expect(
                     clippy::arithmetic_side_effects,
                     reason = "just confirmed `grown.len() >= new_len`, so `grown.start + new_len` is at most `grown.end`"
                 )]
                 (grown.end = grown.start + new_len);
                 // expand into adjacent, free block at tail (no copying!)
-                self.recycle(
-                    pos,
-                    grown
-                        .intersection(freed_block)
-                        .expect("grown is a subset of freed_block"),
-                );
-                Range {
-                    start: grown.start,
-                    end: grown.end,
-                }
+                self.recycle(pos, grown);
+                *grown
             } else {
+                #[cfg(all(debug_assertions, false))]
+                println!("shifting headward");
                 // expand into adjacent, free block at head (memmove to new front)
-                let mut freed_block = freed_block;
-                #[expect(
-                    clippy::arithmetic_side_effects,
-                    reason = "confirmed `freed_block.len() >= new_len`, so `freed_block.start + new_len` is at most `freed_block.end`"
-                )]
-                (freed_block.end = freed_block.start + new_len);
-                self.recycle(pos, freed_block);
-                debug_assert!(freed_block.start < block.start, "should be moving left");
+                let new_start = freed_block.start;
+                let new_block = BlockSpan::from(Range {
+                    start: new_start,
+                    #[expect(
+                        clippy::arithmetic_side_effects,
+                        reason = "confirmed `freed_block.len() >= new_len`, so `freed_block.start + new_len` is at most `freed_block.end`"
+                    )]
+                    end: new_start + new_len,
+                });
+                self.recycle(pos, new_block);
+                debug_assert!(new_block.start < block.start, "should be moving left");
                 #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
-                let offset = block.start - freed_block.start;
+                let offset = block.start - new_block.start;
                 // possibly overlapping
                 // TODO: find out if Rust has a memmove im not seeing
-                for i in freed_block.0 {
+                for i in block {
                     // TODO: figure out safety
-                    self.data[i] = std::mem::take(&mut self.data[i + offset]);
+                    self.data[i - offset] = std::mem::take(&mut self.data[i]);
                 }
-                Range {
-                    start: freed_block.start,
-                    end: freed_block.end,
-                }
+                *new_block
             }
         } else if block.end == self.data.len() {
+            #[cfg(all(debug_assertions, false))]
+            println!("pinned growth of heap");
             // simply grow the heap (no copying!)
             let new_end = curr_start
                 .checked_add(new_len)
                 .expect("error: overflow calculating allocation range");
-            let to_recycle = BlockSpan::from(Range {
-                start: curr_start,
-                end: new_end,
-            });
-            self.recycle(
-                pos,
-                to_recycle
-                    .intersection(freed_block)
-                    .expect("to_recycle should be a superset of freed_block"),
-            );
-            self.data.resize_with(new_end, Value::default);
             block.end = new_end;
+            self.recycle(pos, block.into());
+            self.data.resize_with(new_end, Value::default);
             block
         } else {
+            #[cfg(all(debug_assertions, false))]
+            println!("transfer to new block");
             // move to a new block
             let new_block = self.alloc(new_len);
             let dst_range = Range {
