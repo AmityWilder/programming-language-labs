@@ -370,6 +370,7 @@ impl Environment {
             }
         }) {
             Ok(idx) => {
+                // TODO: what if this block joins two freed blocks?
                 #[expect(
                     clippy::indexing_slicing,
                     reason = "binary_search_by should return a valid index on Ok"
@@ -380,6 +381,23 @@ impl Environment {
             Err(idx) => {
                 self.freed.insert(idx, seek);
             }
+        }
+        debug_assert_eq!(
+            self.freed.iter().find(|block| block.end > self.heap_len),
+            None,
+            "freed blocks should be removed when absolved"
+        );
+        // absolve
+        // TODO: change this to `if` once freed blocks union perfectly
+        while let Some(last) = self.freed.pop_if(|block| block.end == self.heap_len) {
+            let new_end = last.start;
+            debug_assert!(new_end <= last.end, "ranges should be ordered");
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "stack and heaps are subsets of memory, and new_end is at most the size of the heap"
+            )]
+            self.memory.truncate_to_range(self.stack_len + new_end..);
+            self.heap_len = new_end;
         }
     }
 
