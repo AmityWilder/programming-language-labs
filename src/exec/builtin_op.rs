@@ -106,6 +106,11 @@ pub enum BuiltinOp {
     Shr,
     Rotl,
     Rotr,
+
+    // std-only
+    __DbgHeap,
+    __DbgStack,
+    __DbgEnv,
 }
 
 impl BuiltinOp {
@@ -1318,6 +1323,19 @@ impl BuiltinOp {
 
             // what index type?
             Self::Slice => todo!("exec Slice"),
+
+            Self::__DbgEnv => {
+                println!("{env:#?}");
+                Value::None
+            }
+            Self::__DbgStack => {
+                env.debug_stack();
+                Value::None
+            }
+            Self::__DbgHeap => {
+                env.debug_heap();
+                Value::None
+            }
 
             Self::Coalesce
             | Self::Szof

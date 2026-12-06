@@ -46,6 +46,14 @@ impl Environment {
         }
     }
 
+    pub fn debug_stack(&self) {
+        println!("stack: {:#?}", self.stack);
+    }
+
+    pub fn debug_heap(&self) {
+        println!("heap: {:#?}", self.heap);
+    }
+
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
         self.stack.data.iter()
     }

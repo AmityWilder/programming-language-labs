@@ -13,12 +13,30 @@ pub struct Heap {
 impl std::fmt::Debug for Heap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_map()
-            .entries(
-                self.data
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| (super::EnvId(super::HEAP_FLAG | i), x)),
-            )
+            .key(&"data")
+            .value_with(|f| {
+                let mut f = f.debug_map();
+                let mut data = self.data.iter().enumerate();
+                let mut freed = self.freed.iter().peekable();
+                while let Some((i, x)) = data.next() {
+                    let (i, x) = if let Some(block) = freed.next_if(|block| block.0.start == i) {
+                        f.key_with(|f| f.write_str("freed")).value(block);
+                        if let Some(item) = std::iter::once((i, x))
+                            .chain(data.by_ref())
+                            .find(|(i, _)| *i == block.0.end)
+                        {
+                            item
+                        } else {
+                            break;
+                        }
+                    } else {
+                        (i, x)
+                    };
+                    f.entry(&super::EnvId(super::HEAP_FLAG | i), x);
+                }
+                f.finish()
+            })
+            .entry(&"freed", &self.freed)
             .finish()
     }
 }
@@ -38,6 +56,7 @@ impl Heap {
         let seek = BlockSpan::from(block);
         let freed = &mut self.freed;
         match freed.binary_search_by(|probe| {
+            debug_assert!(probe.start <= probe.end, "range should be ordered");
             if probe.start == seek.end || probe.end == seek.start {
                 std::cmp::Ordering::Equal
             } else {
@@ -61,6 +80,7 @@ impl Heap {
                     )]
                     let adj = &mut freed[adj_idx];
                     *adj = adj.super_union(block);
+                    debug_assert!(adj.start <= adj.end, "range should be ordered");
                     debug_assert!(adj.overlaps(seek), "bad merge");
                     (adj_idx, *adj)
                 } else if let Some(adj_idx) = idx.checked_add(1)
@@ -74,11 +94,14 @@ impl Heap {
                     )]
                     let block = &mut freed[idx];
                     *block = block.super_union(adj);
+                    debug_assert!(block.start <= block.end, "range should be ordered");
                     debug_assert!(block.overlaps(seek), "bad merge");
                     (idx, *block)
                 } else {
                     let block = &mut freed[idx];
                     *block = block.union(seek).expect("guarded by search condition");
+                    debug_assert!(block.start <= block.end, "range should be ordered");
+                    debug_assert!(block.overlaps(seek), "bad merge");
                     (idx, *block)
                 }
             }
@@ -109,6 +132,7 @@ impl Heap {
     /// Warning: may insert into `freed` at `block_id`
     #[track_caller]
     fn recycle(&mut self, block_id: usize, part: BlockSpan) {
+        debug_assert!(part.start <= part.end, "range should be ordered");
         let freed = &mut self.freed;
         debug_assert!(
             block_id < freed.len(),
@@ -119,22 +143,24 @@ impl Heap {
         );
         #[expect(clippy::indexing_slicing, reason = "see assertion")]
         let block = &mut freed[block_id];
+        debug_assert!(block.contains(part), "should not call recyle on a superset");
         if part.start == block.start {
             // truncate front
             block.start = part.end;
+            debug_assert!(block.start <= block.end, "range should be ordered");
         } else if part.end == block.end {
             // truncate end
             block.end = part.start;
+            debug_assert!(block.start <= block.end, "range should be ordered");
         } else {
             // split
             let start = std::mem::replace(&mut block.start, part.end);
-            freed.insert(
-                block_id,
-                BlockSpan::from(Range {
-                    start,
-                    end: part.start,
-                }),
-            );
+            let partner = BlockSpan::from(Range {
+                start,
+                end: part.start,
+            });
+            debug_assert!(partner.start <= partner.end, "range should be ordered");
+            freed.insert(block_id, partner);
         }
     }
 
@@ -156,7 +182,7 @@ impl Heap {
                 reason = "`size <= (block.end - block.start)` so `(block.start + size) <= block.end`, and `block.end` is valid"
             )]
             let end = start + size;
-            block.start = end;
+            block.end = end;
             self.recycle(pos, block);
             Range { start, end }
         } else {
@@ -233,7 +259,7 @@ impl Heap {
         let new_len = curr_size
             .checked_add(additional)
             .expect("error: overflow calculating allocation size");
-        let (pos, mut freed_block) = self.mark_freed(block);
+        let (pos, freed_block) = self.mark_freed(block);
         if freed_block.len() >= new_len {
             if let mut grown = freed_block
                 .intersection(BlockSpan::from(Range {
@@ -249,13 +275,19 @@ impl Heap {
                 )]
                 (grown.end = grown.start + new_len);
                 // expand into adjacent, free block at tail (no copying!)
-                self.recycle(pos, grown);
+                self.recycle(
+                    pos,
+                    grown
+                        .intersection(freed_block)
+                        .expect("grown is a subset of freed_block"),
+                );
                 Range {
                     start: grown.start,
                     end: grown.end,
                 }
             } else {
                 // expand into adjacent, free block at head (memmove to new front)
+                let mut freed_block = freed_block;
                 #[expect(
                     clippy::arithmetic_side_effects,
                     reason = "confirmed `freed_block.len() >= new_len`, so `freed_block.start + new_len` is at most `freed_block.end`"
@@ -281,12 +313,15 @@ impl Heap {
             let new_end = curr_start
                 .checked_add(new_len)
                 .expect("error: overflow calculating allocation range");
+            let to_recycle = BlockSpan::from(Range {
+                start: curr_start,
+                end: new_end,
+            });
             self.recycle(
                 pos,
-                BlockSpan::from(Range {
-                    start: curr_start,
-                    end: new_end,
-                }),
+                to_recycle
+                    .intersection(freed_block)
+                    .expect("to_recycle should be a superset of freed_block"),
             );
             self.data.resize_with(new_end, Value::default);
             block.end = new_end;

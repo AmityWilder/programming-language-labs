@@ -17,6 +17,10 @@ fun $name(a: $type, b: $type) -> $type { if b < a { a } or { b } }}
 \min_fun{min_char}{char}
 \max_fun{max_char}{char}
 
+fun debug_heap()  { /* language-defined */ }
+fun debug_stack() { /* language-defined */ }
+fun debug_env()   { /* language-defined */ }
+
 fun starts_with_char(s: text, pat: char) -> bool {
     s[0u] == pat
 }

@@ -157,10 +157,42 @@ pub fn finalize(
             .into_iter()
             .filter_map(|(id, def)| match def {
                 FuncIntent::Defined {
-                    ident: _,
-                    def,
+                    ident,
+                    mut def,
                     is_used: true,
-                } => Some(Ok((id, def))),
+                } => {
+                    match &source[ident] {
+                        "debug_env" => {
+                            def.body = mir::Block {
+                                stmts: Box::default(),
+                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgEnv),
+                                    args: Box::default()
+                                })))
+                            };
+                        },
+                        "debug_stack" => {
+                            def.body = mir::Block {
+                                stmts: Box::default(),
+                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgStack),
+                                    args: Box::default()
+                                })))
+                            };
+                        },
+                        "debug_heap" => {
+                            def.body = mir::Block {
+                                stmts: Box::default(),
+                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgHeap),
+                                    args: Box::default()
+                                })))
+                            };
+                        },
+                        _ => {}
+                    }
+                    Some(Ok((id, def)))
+                },
 
                 FuncIntent::Expecting(calls) => {
                     for span in calls {

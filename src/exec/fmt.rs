@@ -395,7 +395,10 @@ impl MirDisplay for mir::Operation {
                     Call,
                 }
                 let arity = match op {
-                    mir::BuiltinOp::Inpt => Nary::Nullary,
+                    mir::BuiltinOp::Inpt
+                    | mir::BuiltinOp::__DbgEnv
+                    | mir::BuiltinOp::__DbgStack
+                    | mir::BuiltinOp::__DbgHeap => Nary::Nullary,
 
                     mir::BuiltinOp::Exists
                     | mir::BuiltinOp::Not
@@ -515,9 +518,16 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Shr => Punctuation::Shr.as_str(),
                     mir::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
                     mir::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
+                    mir::BuiltinOp::__DbgEnv => "__dbg_env",
+                    mir::BuiltinOp::__DbgStack => "__dbg_stack",
+                    mir::BuiltinOp::__DbgHeap => "__dbg_heap",
                 };
-                let sym_syn = 'style: {
+                let sym_syn = 'syn: {
                     match op {
+                        mir::BuiltinOp::__DbgEnv
+                        | mir::BuiltinOp::__DbgStack
+                        | mir::BuiltinOp::__DbgHeap => break 'syn Syntax::LanguageDefined,
+
                         mir::BuiltinOp::Convert(_, _) => TokenEq::Punctuation(Punctuation::Convert),
                         mir::BuiltinOp::Transmute(_) => {
                             TokenEq::Punctuation(Punctuation::Transmute)
@@ -550,7 +560,7 @@ impl MirDisplay for mir::Operation {
                         mir::BuiltinOp::Szof => TokenEq::Keyword(Keyword::Szof),
                         mir::BuiltinOp::Exists => TokenEq::Punctuation(Punctuation::Exists),
                         mir::BuiltinOp::Index | mir::BuiltinOp::Slice => {
-                            break 'style Default::default();
+                            break 'syn Default::default();
                         }
                         mir::BuiltinOp::Incr => TokenEq::Punctuation(Punctuation::Incr),
                         mir::BuiltinOp::Decr => TokenEq::Punctuation(Punctuation::Decr),
