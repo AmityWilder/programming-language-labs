@@ -210,15 +210,122 @@ impl Environment {
         println!(" env: {self:#?}");
     }
 
+    /// Identifies a block as freed without [absolving](Self::absolve) it.
+    ///
+    /// Returns the freed block, which may have merged with adjacent blocks.
+    fn mark_freed(&mut self, block: Range<EnvId>) -> (usize, BlockSpan) {
+        debug_assert!(
+            (block.start.0 & HEAP_FLAG) != 0,
+            "should not free stack memory"
+        );
+        debug_assert!(
+            (block.end.0 & HEAP_FLAG) != 0,
+            "should not free stack memory"
+        );
+        let seek = BlockSpan::from(Range {
+            start: block.start.0 & DATA_MASK,
+            end: block.end.0 & DATA_MASK,
+        });
+        let freed = &mut self.freed;
+        match freed.binary_search_by(|probe| {
+            if probe.start == seek.end || probe.end == seek.start {
+                std::cmp::Ordering::Equal
+            } else {
+                assert!(!probe.overlaps(seek), "error: tried to double-free memory");
+                probe.start.cmp(&seek.start)
+            }
+        }) {
+            Ok(idx) => {
+                #[expect(
+                    clippy::indexing_slicing,
+                    reason = "binary_search_by should return a valid index on Ok"
+                )]
+                if let Some(adj_idx) = idx.checked_sub(1)
+                    && let Some(&adj) = freed.get(adj_idx)
+                    && adj.is_joint(seek)
+                {
+                    let block = freed.remove(idx);
+                    #[expect(
+                        clippy::indexing_slicing,
+                        reason = "just found this index in freed, and the removed element came later than it so it hasn't been invalidated"
+                    )]
+                    let adj = &mut freed[adj_idx];
+                    *adj = adj.super_union(block);
+                    debug_assert!(adj.overlaps(seek), "bad merge");
+                    (adj_idx, *adj)
+                } else if let Some(adj_idx) = idx.checked_add(1)
+                    && let Some(&adj) = freed.get(adj_idx)
+                    && seek.is_joint(adj)
+                {
+                    let adj = freed.remove(adj_idx);
+                    #[expect(
+                        clippy::indexing_slicing,
+                        reason = "just found this index in freed, and the removed element came later than it so it hasn't been invalidated"
+                    )]
+                    let block = &mut freed[idx];
+                    *block = block.super_union(adj);
+                    debug_assert!(block.overlaps(seek), "bad merge");
+                    (idx, *block)
+                } else {
+                    let block = &mut freed[idx];
+                    *block = block.union(seek).expect("guarded by search condition");
+                    (idx, *block)
+                }
+            }
+            Err(idx) => (idx, *freed.insert_mut(idx, seek)),
+        }
+    }
+
+    /// Pop trailing freed memory off the heap so that it doesn't need to be tracked in `freed` anymore
+    fn absolve(&mut self) {
+        debug_assert_eq!(
+            self.freed
+                .iter()
+                .rev()
+                .take_while(|block| block.end > self.heap.len())
+                .next(),
+            None,
+            "freed blocks should be removed when absolved"
+        );
+        if let Some(last) = self.freed.pop_if(|block| block.end == self.heap.len()) {
+            let new_end = last.start;
+            debug_assert!(new_end <= last.end, "ranges should be ordered");
+            self.heap.truncate(new_end);
+        }
+    }
+
+    /// Split a freed block apart for reuse
+    #[track_caller]
+    fn recycle(&mut self, block_id: usize, part: BlockSpan) {
+        let freed = &mut self.freed;
+        debug_assert!(
+            block_id < freed.len(),
+            "caller should ensure block_id is a valid index in freed\
+            \n    id: {block_id}\
+            \n freed: ({} elements) {freed:?}",
+            freed.len(),
+        );
+        #[expect(clippy::indexing_slicing, reason = "see assertion")]
+        let block = &mut freed[block_id];
+        if part.start == block.start {
+            todo!("truncate front");
+        } else if part.end == block.end {
+            todo!("truncate back");
+        } else {
+            todo!("split");
+        }
+    }
+
     // TODO: change Range to RangeInclusive. Range means a block can never include the highest ID
     pub fn alloc(&mut self, size: usize) -> Range<EnvId> {
         // prefer to recycle over resizing
         // find the smallest block that fulfills the request
-        let res = if let Some(block) = self
+        let res = if let Some((pos, &(mut block))) = self
             .freed
-            .iter_mut()
-            .filter(|block| block.len() >= size)
-            .min_by_key(|block| block.len())
+            .iter()
+            .enumerate()
+            .filter(|(_, block)| block.len() >= size)
+            .min_by_key(|(_, block)| block.len())
         {
             let start = block.start;
             debug_assert!(start <= block.end, "ranges should be ordered");
@@ -228,13 +335,16 @@ impl Environment {
             )]
             let end = start + size;
             block.start = end;
+            self.recycle(pos, block);
             Range {
                 start: EnvId(start),
                 end: EnvId(end),
             }
         } else {
             let start = self.heap.len();
-            let end = start.checked_add(size).expect("cannot grow heap");
+            let end = start
+                .checked_add(size)
+                .expect("error: overflow calculating allocation range");
             self.heap.resize_with(end, Value::default);
             Range {
                 start: EnvId(start | HEAP_FLAG),
@@ -248,7 +358,32 @@ impl Environment {
         res
     }
 
-    pub fn realloc(&mut self, block: Range<EnvId>, _new_size: usize) -> Range<EnvId> {
+    pub fn realloc(&mut self, block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
+        let Range {
+            start: EnvId(curr_start),
+            end: EnvId(curr_end),
+        } = block;
+        debug_assert!(curr_start <= curr_end, "ranges should be ordered");
+        #[expect(clippy::arithmetic_side_effects, reason = "curr_start <= curr_end")]
+        let curr_size = curr_end - curr_start;
+        match new_size.cmp(&curr_size) {
+            std::cmp::Ordering::Greater => {
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "just confirmed new_size > curr_size"
+                )]
+                let additional = new_size - curr_size;
+                self.grow(block, additional)
+            }
+
+            std::cmp::Ordering::Less => self.shrink(block, new_size),
+
+            // do nothing
+            std::cmp::Ordering::Equal => block,
+        }
+    }
+
+    pub fn shrink(&mut self, mut block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
         // TODO: turn these into errors
         assert!(
             (block.start.0 & HEAP_FLAG) != 0,
@@ -258,7 +393,130 @@ impl Environment {
             (block.end.0 & HEAP_FLAG) != 0,
             "error: tried to realloc stack memory"
         );
-        todo!("realloc")
+        let Range {
+            start: EnvId(curr_start),
+            end: EnvId(curr_end),
+        } = block;
+        debug_assert!(curr_start <= curr_end, "ranges should be ordered");
+        #[expect(clippy::arithmetic_side_effects, reason = "curr_start <= curr_end")]
+        let curr_size = curr_end - curr_start;
+        debug_assert!(new_size <= curr_size, "shrink should not grow");
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "just confirmed new_size <= curr_size, so curr_start + new_size is at most curr_end"
+        )]
+        let new_end = curr_start + new_size;
+        self.mark_freed(Range {
+            start: EnvId(new_end),
+            end: EnvId(curr_end),
+        });
+        self.absolve();
+        block.end.0 = new_end;
+        block
+    }
+
+    pub fn grow(&mut self, mut block: Range<EnvId>, additional: usize) -> Range<EnvId> {
+        // TODO: turn these into errors
+        assert!(
+            (block.start.0 & HEAP_FLAG) != 0,
+            "error: tried to realloc stack memory"
+        );
+        assert!(
+            (block.end.0 & HEAP_FLAG) != 0,
+            "error: tried to realloc stack memory"
+        );
+        let Range {
+            start: EnvId(curr_start),
+            end: EnvId(curr_end),
+        } = block;
+        debug_assert!(curr_start <= curr_end, "ranges should be ordered");
+        #[expect(clippy::arithmetic_side_effects, reason = "curr_start <= curr_end")]
+        let curr_size = curr_end - curr_start;
+        let new_len = curr_size
+            .checked_add(additional)
+            .expect("error: overflow calculating allocation size");
+        let (pos, mut freed_block) = self.mark_freed(block);
+        if freed_block.len() >= new_len {
+            if let mut grown = freed_block
+                .intersection(BlockSpan::from(Range {
+                    start: curr_start,
+                    end: !0,
+                }))
+                .expect("freed block should be a union involving the original block")
+                && grown.len() >= new_len
+            {
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "just confirmed `grown.len() >= new_len`, so `grown.start + new_len` is at most `grown.end`"
+                )]
+                (grown.end = grown.start + new_len);
+                // expand into adjacent, free block at tail (no copying!)
+                self.recycle(pos, grown);
+                Range {
+                    start: EnvId(grown.start),
+                    end: EnvId(grown.end),
+                }
+            } else {
+                // expand into adjacent, free block at head (memmove to new front)
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "confirmed `freed_block.len() >= new_len`, so `freed_block.start + new_len` is at most `freed_block.end`"
+                )]
+                (freed_block.end = freed_block.start + new_len);
+                self.recycle(pos, freed_block);
+                debug_assert!(freed_block.start < block.start.0, "should be moving left");
+                #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
+                let offset = block.start.0 - freed_block.start;
+                // possibly overlapping
+                // TODO: find out if Rust has a memmove im not seeing
+                for i in freed_block.0 {
+                    self.stack[i] = std::mem::take(&mut self.stack[i + offset]);
+                }
+                Range {
+                    start: EnvId(freed_block.start),
+                    end: EnvId(freed_block.end),
+                }
+            }
+        } else if block.end.0 == self.heap.len() {
+            // simply grow the heap (no copying!)
+            let new_end = curr_start
+                .checked_add(new_len)
+                .expect("error: overflow calculating allocation range");
+            self.recycle(
+                pos,
+                BlockSpan::from(Range {
+                    start: curr_start,
+                    end: new_end,
+                }),
+            );
+            self.heap.resize_with(new_end, Value::default);
+            block.end.0 = new_end;
+            block
+        } else {
+            // move to a new block
+            let new_block = self.alloc(new_len);
+            let [dst, src] = self
+                .heap
+                .get_disjoint_mut([
+                    Range {
+                        start: new_block.start.0,
+                        end: new_block.end.0,
+                    },
+                    Range {
+                        start: curr_start,
+                        end: curr_end,
+                    },
+                ])
+                .expect(
+                    "if an available block was overlapping the current allocation, \
+                    it should have been handled by an earlier case",
+                );
+            for (dst, src) in std::iter::zip(dst, src) {
+                *dst = std::mem::take(src);
+            }
+            self.absolve();
+            new_block
+        }
     }
 
     pub fn dealloc(&mut self, block: Range<EnvId>) {
@@ -271,43 +529,8 @@ impl Environment {
             (block.end.0 & HEAP_FLAG) != 0,
             "error: tried to free stack memory"
         );
-        let seek = BlockSpan::from(Range {
-            start: block.start.0 & DATA_MASK,
-            end: block.end.0 & DATA_MASK,
-        });
-        match self.freed.binary_search_by(|probe| {
-            if probe.start == seek.end || probe.end == seek.start {
-                std::cmp::Ordering::Equal
-            } else {
-                assert!(!probe.overlaps(seek), "error: tried to double-free memory");
-                probe.start.cmp(&seek.start)
-            }
-        }) {
-            Ok(idx) => {
-                // TODO: what if this block joins two freed blocks?
-                #[expect(
-                    clippy::indexing_slicing,
-                    reason = "binary_search_by should return a valid index on Ok"
-                )]
-                let block = &mut self.freed[idx];
-                *block = block.union(seek).expect("guarded by search condition");
-            }
-            Err(idx) => {
-                self.freed.insert(idx, seek);
-            }
-        }
-        debug_assert_eq!(
-            self.freed.iter().find(|block| block.end > self.heap.len()),
-            None,
-            "freed blocks should be removed when absolved"
-        );
-        // absolve
-        // TODO: change this to `if` once freed blocks union perfectly
-        while let Some(last) = self.freed.pop_if(|block| block.end == self.heap.len()) {
-            let new_end = last.start;
-            debug_assert!(new_end <= last.end, "ranges should be ordered");
-            self.heap.truncate(new_end);
-        }
+        self.mark_freed(block);
+        self.absolve();
     }
 
     pub fn get(&self, id: EnvId) -> Option<&Value> {

@@ -1206,25 +1206,44 @@ impl BuiltinOp {
                 Value::View { start, count }
             }
 
-            Self::Rsz | Self::Gro => {
+            Self::Rsz => {
                 let [Value::View { start, count }, Value::Uint(new_count)] =
                     <[_; 2]>::try_from(args).expect("bad argcount")
                 else {
                     unimplemented!("should be guaranteed by static analysis");
                 };
                 let Range { start, end } = env.realloc(
+                    // TODO: extract this into a method
                     Range {
                         end: EnvId(start.0.checked_add(count).expect("malformed view")),
                         start,
                     },
-                    match self {
-                        Self::Rsz => new_count,
-                        Self::Gro => {
-                            // new_count is additional
-                            count.checked_add(new_count).ok_or(Failure::OutOfMemory)?
-                        }
-                        _ => unreachable!(),
+                    new_count,
+                );
+                // HACK: copied from Self::New
+                if cfg!(debug_assertions) {
+                    debug_assert!(start <= end, "range should ordered");
+                    #[expect(clippy::arithmetic_side_effects)]
+                    let len = end.0 - start.0;
+                    debug_assert_eq!(len, count, "allocation should be the requested size");
+                }
+                Value::View { start, count }
+            }
+
+            Self::Gro => {
+                // HACK: this is mostly copied from Self::Rsz
+                let [Value::View { start, count }, Value::Uint(additional)] =
+                    <[_; 2]>::try_from(args).expect("bad argcount")
+                else {
+                    unimplemented!("should be guaranteed by static analysis");
+                };
+                let Range { start, end } = env.grow(
+                    // TODO: extract this into a method
+                    Range {
+                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                        start,
                     },
+                    additional,
                 );
                 // HACK: copied from Self::New
                 if cfg!(debug_assertions) {
