@@ -295,6 +295,8 @@ impl Environment {
     }
 
     /// Split a freed block apart for reuse
+    ///
+    /// Warning: may insert into `freed` at `block_id`
     #[track_caller]
     fn recycle(&mut self, block_id: usize, part: BlockSpan) {
         let freed = &mut self.freed;
@@ -308,11 +310,21 @@ impl Environment {
         #[expect(clippy::indexing_slicing, reason = "see assertion")]
         let block = &mut freed[block_id];
         if part.start == block.start {
-            todo!("truncate front");
+            // truncate front
+            block.start = part.end;
         } else if part.end == block.end {
-            todo!("truncate back");
+            // truncate end
+            block.end = part.start;
         } else {
-            todo!("split");
+            // split
+            let start = std::mem::replace(&mut block.start, part.end);
+            freed.insert(
+                block_id,
+                BlockSpan::from(Range {
+                    start,
+                    end: part.start,
+                }),
+            );
         }
     }
 
@@ -470,6 +482,7 @@ impl Environment {
                 // possibly overlapping
                 // TODO: find out if Rust has a memmove im not seeing
                 for i in freed_block.0 {
+                    // TODO: figure out safety
                     self.stack[i] = std::mem::take(&mut self.stack[i + offset]);
                 }
                 Range {
@@ -605,16 +618,5 @@ impl Environment {
         } else {
             Ok(value)
         }
-    }
-}
-
-/// Runtime sub-environment
-pub struct Closure {
-    data: Vec<Value>,
-}
-
-impl Closure {
-    pub const fn new() -> Self {
-        Self { data: Vec::new() }
     }
 }
