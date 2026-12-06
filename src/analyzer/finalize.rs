@@ -117,7 +117,11 @@ impl StaticEnvironment {
 #[derive(Debug, Clone)]
 enum FuncIntent {
     Expecting(HashSet<Span>),
-    Defined(mir::Func),
+    Defined {
+        ident: Span,
+        def: mir::Func,
+        is_used: bool,
+    },
 }
 
 impl Default for FuncIntent {
@@ -152,7 +156,13 @@ pub fn finalize(
     Ok(mir::Program {
         funs: funcs
             .into_iter()
-            .map(|(id, def)| match def {
+            .filter_map(|(id, def)| match def {
+                FuncIntent::Defined {
+                    ident: _,
+                    def,
+                    is_used: true,
+                } => Some(Ok((id, def))),
+
                 FuncIntent::Expecting(calls) => {
                     for span in calls {
                         diagnostics.push(Diagnostic::new(
@@ -170,9 +180,27 @@ pub fn finalize(
                             },
                         ));
                     }
-                    Err(CheckDiagnostics)
+                    Some(Err(CheckDiagnostics))
                 }
-                FuncIntent::Defined(def) => Ok((id, def)),
+
+                FuncIntent::Defined {
+                    ident,
+                    def: _,
+                    is_used: false,
+                } => {
+                    diagnostics.push(Diagnostic::new(
+                        ident,
+                        DiagnosticKind::Other {
+                            severity: Severity::Info,
+                            category: crate::error::DiagnosticCategory::StaticAnalysis,
+                            msg: "this function is never called, it will not be present in the final program".to_owned(),
+                            inline: Some("no references"),
+                            refs: Vec::new(),
+                            help: None,
+                        },
+                    ));
+                    None
+                }
             })
             .collect_or_acc_errs::<Vec<_>, _>()
             .map(FuncTable::from_iter)?,
@@ -368,19 +396,43 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
             body,
         } = self;
         if let Some(body) = body {
-            let id = env.get_fun_id(id);
+            let funcid = env.get_fun_id(id);
             let (body, _) = body.finalize(funcs, source, file, env, diagnostics)?;
+            let is_used = funcs
+                .get(&funcid)
+                .inspect(|x| {
+                    if cfg!(debug_assertions) {
+                        match x {
+                            FuncIntent::Expecting(uses) => {
+                                debug_assert!(
+                                    !uses.is_empty(),
+                                    "should not insert an empty function usage list"
+                                );
+                            }
+                            FuncIntent::Defined { .. } => unimplemented!("function redefinition"),
+                        }
+                    }
+                })
+                .is_some();
             funcs.insert(
-                id,
-                FuncIntent::Defined(mir::Func {
-                    params: self_param
-                        .map(|x| x.id)
-                        .into_iter()
-                        .chain(params.iter().map(|x| x.id))
-                        .map(|id| env.get_env_id(id.0))
-                        .collect(),
-                    body,
-                }),
+                funcid,
+                FuncIntent::Defined {
+                    ident: env
+                        .get_decl(id)
+                        .expect("should not include undeclared ID")
+                        .0
+                        .decl,
+                    def: mir::Func {
+                        params: self_param
+                            .map(|x| x.id)
+                            .into_iter()
+                            .chain(params.iter().map(|x| x.id))
+                            .map(|id| env.get_env_id(id.0))
+                            .collect(),
+                        body,
+                    },
+                    is_used,
+                },
             );
         } else {
             // abstract decl doesnt get inserted
@@ -722,7 +774,7 @@ impl Finalize for hir::Binary<hir::FinalPass> {
             Operator::Eq => mir::BuiltinOp::Eq,
             Operator::Ge => mir::BuiltinOp::Ge,
 
-            _ => todo!("not a binary operator"),
+            _ => unimplemented!("`{op}` ({op:?}) not a binary operator"),
         });
 
         let lhs = match lhs.finalize(funcs, source, file, env, diagnostics)? {
@@ -891,7 +943,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                 hir::TypeExpr::Opaque(_) => todo!("transmutation to Opaque"),
             }),
 
-            _ => todo!("not a conversion operator"),
+            _ => unimplemented!("`{op}` ({op:?}) is not a conversion operator"),
         });
 
         let value = match value.finalize(funcs, source, file, env, diagnostics)? {
@@ -941,7 +993,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
             Operator::Dot => todo!("mir Dot operator"),
             Operator::Szof => mir::BuiltinOp::Szof,
 
-            _ => todo!("not a unary operator"),
+            _ => unimplemented!("`{op}` ({op:?}) is not a unary operator"),
         });
 
         Ok(Reachable(mir::Expr::Operation(mir::Operation {
@@ -1008,8 +1060,9 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
                 let id = env.get_fun_id(id);
                 // insert [`None`] into the table (but don't overwrite if there is already something)
                 // to indicate intent to call, so we can error if it is never defined
-                if let FuncIntent::Expecting(uses) = funcs.entry(id).or_default() {
-                    uses.insert(span.within_file(file));
+                match funcs.entry(id).or_default() {
+                    FuncIntent::Expecting(uses) => _ = uses.insert(span.within_file(file)),
+                    FuncIntent::Defined { is_used, .. } => *is_used = true,
                 }
                 mir::Callable::UserDefined(id)
             }

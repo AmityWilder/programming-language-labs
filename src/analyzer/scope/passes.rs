@@ -623,6 +623,15 @@ impl<T> hir::IgnoreModDcl<T> for VarRefVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreLiteral<T> for VarRefVisitor<'_, '_, '_> {}
 // impl hir::IgnoreScope for VarRefVisitor<'_, '_, '_> {}
 
+/// Determines the positions of variable IDs relative to the current layer
+pub struct StackVisitor<'env, 'src, 'err> {
+    source: &'src SourceMap,
+    env: &'env mut StackEnvironment,
+    diagnostics: &'err mut Vec<Diagnostic>,
+    mod_id: ModId,
+    file: FileId,
+}
+
 impl<'env, 'src, 'err> StackVisitor<'env, 'src, 'err> {
     pub const fn new(
         source: &'src SourceMap,
@@ -649,7 +658,7 @@ impl<T> hir::IgnoreModDcl<T> for StackVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreItemDcl<T> for StackVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreItemRef<T> for StackVisitor<'_, '_, '_> {}
 // impl<T> hir::IgnoreVarDcl<T> for StackVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreVarRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> hir::IgnoreVarRef<T> for StackVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreTypeRef<T> for StackVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreLabelDcl<T> for StackVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreLabelRef<T> for StackVisitor<'_, '_, '_> {}
@@ -661,14 +670,6 @@ impl hir::VarDclVisitor<hir::LinkedDecl> for StackVisitor<'_, '_, '_> {
 
     fn visit_var_dcl(&mut self, x: hir::LinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
         self.env.decl_item(x.0);
-        Ok(x)
-    }
-}
-
-impl hir::VarRefVisitor<hir::LinkedVar> for StackVisitor<'_, '_, '_> {
-    type Value = hir::LinkedVar;
-
-    fn visit_var_ref(&mut self, x: hir::LinkedVar) -> Result<Self::Value, CheckDiagnostics> {
         Ok(x)
     }
 }
@@ -839,11 +840,3 @@ impl<T> hir::IgnoreLabelDcl<T> for LitVisitor<'_, '_, '_> {}
 impl<T> hir::IgnoreLabelRef<T> for LitVisitor<'_, '_, '_> {}
 // impl<T> hir::IgnoreLiteral<T> for LitVisitor<'_, '_, '_> {}
 impl hir::IgnoreScope for LitVisitor<'_, '_, '_> {}
-
-pub struct StackVisitor<'env, 'src, 'err> {
-    source: &'src SourceMap,
-    env: &'env mut StackEnvironment,
-    diagnostics: &'err mut Vec<Diagnostic>,
-    mod_id: ModId,
-    file: FileId,
-}
