@@ -659,6 +659,7 @@ fn comp_file(
     file_mod_ids: &mut BTreeMap<FileId, ModId>,
     scope_env: &mut ScopeEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
+    is_std: bool,
 ) -> Result<hir::HirUnit<PostDeclModPass>, CheckDiagnostics> {
     // scanner
     println!("scanning...");
@@ -841,7 +842,7 @@ fn comp_file(
                 let dir = parent.with_extension("");
                 for (name, submod_id) in submods {
                     println!("loading submodule {name}...");
-                    match load_module(dir.as_path(), name.as_str()) {
+                    match load_module(dir.as_path(), name.as_str(), is_std) {
                         Ok(submod) => {
                             let submod_file = source.push(submod);
                             let res = file_mod_ids.insert(submod_file, submod_id);
@@ -897,6 +898,7 @@ fn compile(
             &mut file_mod_ids,
             static_env.scope_env_mut(),
             diagnostics,
+            loc.is_std(),
         ) {
             units.push(unit);
         } else {
@@ -1194,9 +1196,9 @@ impl std::fmt::Display for LoadFileError {
     }
 }
 
-fn load_file(path: PathBuf) -> Result<SourceCode, LoadFileError> {
+fn load_file(path: PathBuf, is_std: bool) -> Result<SourceCode, LoadFileError> {
     let mut source = std::fs::read_to_string(&path).map_err(LoadFileError::Io)?;
-    let loc = SourceLoc::from_file(path).ok_or(LoadFileError::InvalidModName)?;
+    let loc = SourceLoc::from_file(path, is_std).ok_or(LoadFileError::InvalidModName)?;
     pop_trailing_newline(&mut source);
     SourceCode::new(loc, source).map_err(LoadFileError::CreateCode)
 }
@@ -1223,7 +1225,11 @@ impl std::fmt::Display for LoadModError<'_> {
     }
 }
 
-fn load_module<'name>(dir: &Path, name: &'name str) -> Result<SourceCode, LoadModError<'name>> {
+fn load_module<'name>(
+    dir: &Path,
+    name: &'name str,
+    is_std: bool,
+) -> Result<SourceCode, LoadModError<'name>> {
     debug_assert!(dir.is_dir(), "dir should be a directory");
     let dir = dir
         .read_dir()
@@ -1241,7 +1247,7 @@ fn load_module<'name>(dir: &Path, name: &'name str) -> Result<SourceCode, LoadMo
     if let Some(dupe) = it.next() {
         return Err(LoadModError::MultipleMatches(name, [path, dupe]));
     }
-    load_file(path).map_err(LoadModError::Fs)
+    load_file(path, is_std).map_err(LoadModError::Fs)
 }
 
 fn main() {
@@ -1262,6 +1268,7 @@ fn main() {
                 )
                 .join("std")
                 .with_extension("bats"),
+                true,
             )
             .expect("'std' should be a valid module name"),
             include_str!("../builtin/std.bats").to_owned(),
@@ -1293,7 +1300,7 @@ fn main() {
     } else {
         // from file
         for source_path in &config.source_paths {
-            match load_file(source_path.clone()) {
+            match load_file(source_path.clone(), false) {
                 Ok(code) => {
                     source_map.push(code);
                 }

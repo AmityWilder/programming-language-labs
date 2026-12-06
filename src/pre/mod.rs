@@ -28,10 +28,7 @@ pub fn preprocess(
 ) -> Option<SourceCode> {
     let loc = match code.loc() {
         SourceLoc::Repl | SourceLoc::PreprocRepl(_) => SourceLoc::PreprocRepl(id),
-
-        SourceLoc::File(path, name) | SourceLoc::PreprocFile(_, path, name) => {
-            SourceLoc::PreprocFile(id, path.clone(), name.clone())
-        }
+        SourceLoc::File(x) | SourceLoc::PreprocFile(_, x) => SourceLoc::PreprocFile(id, x.clone()),
     };
     let file_len = usize_to_uspan(code.content().len());
     let (src, mac) = PreProcessor::new(source, id, diagnostics).preproc();

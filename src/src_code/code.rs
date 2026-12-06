@@ -148,18 +148,25 @@ pub fn module_name(path: &Path) -> Option<Cow<'_, str>> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourcePath {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_std: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SourceLoc {
     Repl,
-    File(PathBuf, String),
+    File(SourcePath),
     PreprocRepl(FileId),
-    PreprocFile(FileId, PathBuf, String),
+    PreprocFile(FileId, SourcePath),
 }
 
 impl SourceLoc {
-    pub fn from_file(path: PathBuf) -> Option<Self> {
+    pub fn from_file(path: PathBuf, is_std: bool) -> Option<Self> {
         module_name(path.as_path())
             .map(std::borrow::Cow::into_owned)
-            .map(|name| Self::File(path, name))
+            .map(|name| Self::File(SourcePath { path, name, is_std }))
     }
 
     pub const fn is_repl(&self) -> bool {
@@ -167,31 +174,36 @@ impl SourceLoc {
     }
 
     pub const fn is_preprocessed(&self) -> bool {
-        matches!(self, Self::PreprocRepl(_) | Self::PreprocFile(_, _, _))
+        matches!(self, Self::PreprocRepl(_) | Self::PreprocFile(_, _,))
     }
 
     /// The un-preprocessed version of the file; [`None`] if this is not preprocessed
     pub const fn original(&self) -> Option<FileId> {
         match self {
-            Self::Repl | Self::File(_, _) => None,
-            Self::PreprocRepl(id) | Self::PreprocFile(id, _, _) => Some(*id),
+            Self::Repl | Self::File(_) => None,
+            Self::PreprocRepl(id) | Self::PreprocFile(id, _) => Some(*id),
+        }
+    }
+
+    pub fn src_path(&self) -> Option<&SourcePath> {
+        match self {
+            SourceLoc::Repl | SourceLoc::PreprocRepl(_) => None,
+            SourceLoc::File(x) | SourceLoc::PreprocFile(_, x) => Some(x),
         }
     }
 
     /// The file path; [`None`] if REPL
     pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::File(path_buf, _) | Self::PreprocFile(_, path_buf, _) => Some(path_buf),
-            Self::Repl | Self::PreprocRepl(_) => None,
-        }
+        self.src_path().map(|x| x.path.as_path())
     }
 
     /// The file's module name; [`None`] if REPL
     pub fn name(&self) -> Option<&str> {
-        match self {
-            Self::File(_, name) | Self::PreprocFile(_, _, name) => Some(name),
-            Self::Repl | Self::PreprocRepl(_) => None,
-        }
+        self.src_path().map(|x| x.name.as_str())
+    }
+
+    pub fn is_std(&self) -> bool {
+        self.src_path().is_some_and(|x| x.is_std)
     }
 }
 

@@ -3,7 +3,7 @@ use crate::{
     analyzer::static_env::StaticEnvironment,
     compile,
     src_code::{
-        code::{SourceCode, SourceLoc},
+        code::{SourceCode, SourceLoc, SourcePath},
         map::SourceMap,
     },
 };
@@ -12,7 +12,11 @@ use std::path::PathBuf;
 macro_rules! integration_test {
     ($file:expr, $modname:expr) => {{
         let mut source = SourceMap::new();
-        let loc = SourceLoc::File(PathBuf::from($file), $modname.to_string());
+        let loc = SourceLoc::File(SourcePath {
+            path: PathBuf::from($file),
+            name: $modname.to_string(),
+            is_std: false,
+        });
         source.push(
             SourceCode::new(loc, include_str!(concat!("../../", $file)).to_string())
                 .expect("should be valid size"),

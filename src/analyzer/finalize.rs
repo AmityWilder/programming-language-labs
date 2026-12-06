@@ -161,35 +161,37 @@ pub fn finalize(
                     mut def,
                     is_used: true,
                 } => {
-                    match &source[ident] {
-                        "debug_env" => {
-                            def.body = mir::Block {
-                                stmts: Box::default(),
-                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
-                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgEnv),
-                                    args: Box::default()
-                                })))
-                            };
-                        },
-                        "debug_stack" => {
-                            def.body = mir::Block {
-                                stmts: Box::default(),
-                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
-                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgStack),
-                                    args: Box::default()
-                                })))
-                            };
-                        },
-                        "debug_heap" => {
-                            def.body = mir::Block {
-                                stmts: Box::default(),
-                                out: Some(Box::new(mir::Expr::Operation(mir::Operation {
-                                    what: mir::Callable::Builtin(mir::BuiltinOp::__DbgHeap),
-                                    args: Box::default()
-                                })))
-                            };
-                        },
-                        _ => {}
+                    if source[ident.file].loc().is_std() {
+                        match &source[ident] {
+                            "debug_env" => {
+                                def.body = mir::Block {
+                                    stmts: Box::default(),
+                                    out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                        what: mir::Callable::Builtin(mir::BuiltinOp::__DbgEnv),
+                                        args: Box::default()
+                                    })))
+                                };
+                            },
+                            "debug_stack" => {
+                                def.body = mir::Block {
+                                    stmts: Box::default(),
+                                    out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                        what: mir::Callable::Builtin(mir::BuiltinOp::__DbgStack),
+                                        args: Box::default()
+                                    })))
+                                };
+                            },
+                            "debug_heap" => {
+                                def.body = mir::Block {
+                                    stmts: Box::default(),
+                                    out: Some(Box::new(mir::Expr::Operation(mir::Operation {
+                                        what: mir::Callable::Builtin(mir::BuiltinOp::__DbgHeap),
+                                        args: Box::default()
+                                    })))
+                                };
+                            },
+                            _ => {}
+                        }
                     }
                     Some(Ok((id, def)))
                 },
