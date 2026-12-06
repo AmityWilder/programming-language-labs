@@ -125,11 +125,18 @@ impl Heap {
             debug_assert!(new_end <= last.end, "ranges should be ordered");
             self.data.truncate(new_end);
         }
+        debug_assert_eq!(
+            self.freed
+                .iter()
+                .rfind(|block| block.end == self.data.len()),
+            None,
+            "merging should ensure only one block needs to be absolved"
+        );
     }
 
     /// Split a freed block apart for reuse
     ///
-    /// Warning: may insert into `freed` at `block_id`
+    /// Warning: may insert or remove within `freed` at `block_id`
     #[track_caller]
     fn recycle(&mut self, block_id: usize, part: BlockSpan) {
         debug_assert!(part.start <= part.end, "range should be ordered");
@@ -148,10 +155,16 @@ impl Heap {
             // truncate front
             block.start = part.end;
             debug_assert!(block.start <= block.end, "range should be ordered");
+            if block.is_empty() {
+                freed.remove(block_id);
+            }
         } else if part.end == block.end {
             // truncate end
             block.end = part.start;
             debug_assert!(block.start <= block.end, "range should be ordered");
+            if block.is_empty() {
+                freed.remove(block_id);
+            }
         } else {
             // split
             let start = std::mem::replace(&mut block.start, part.end);
@@ -160,7 +173,16 @@ impl Heap {
                 end: part.start,
             });
             debug_assert!(partner.start <= partner.end, "range should be ordered");
-            freed.insert(block_id, partner);
+            match (partner.is_empty(), block.is_empty()) {
+                // absorbed
+                (true, true) => _ = freed.remove(block_id),
+                // wrong side
+                (false, true) => *block = partner,
+                // split
+                (false, false) => freed.insert(block_id, partner),
+                // already finished
+                (true, false) => {}
+            }
         }
     }
 
