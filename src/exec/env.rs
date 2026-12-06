@@ -114,7 +114,15 @@ impl Environment {
     fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
         let len = self.memory.len();
         let stack_len = self.stack_len;
-        debug_assert!(stack_len <= len, "stack should be a subset of memory");
+        debug_assert!(
+            stack_len <= self.memory.len(),
+            "stack should be a subset of memory\
+            \n     stack_len: {stack_len}\
+            \n memory.len(): {}\
+            \n       memory: {:?}",
+            self.memory.len(),
+            self.memory,
+        );
         #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
         let start = len - stack_len;
         self.memory.range(start..)
@@ -123,7 +131,15 @@ impl Environment {
     fn stack_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
         let len = self.memory.len();
         let stack_len = self.stack_len;
-        debug_assert!(stack_len <= len, "stack should be a subset of memory");
+        debug_assert!(
+            stack_len <= self.memory.len(),
+            "stack should be a subset of memory\
+            \n     stack_len: {stack_len}\
+            \n memory.len(): {}\
+            \n       memory: {:?}",
+            self.memory.len(),
+            self.memory,
+        );
         #[expect(clippy::arithmetic_side_effects, reason = "see assertion")]
         let start = len - stack_len;
         self.memory.range_mut(start..)
@@ -133,7 +149,12 @@ impl Environment {
         let heap_len = self.heap_len;
         debug_assert!(
             heap_len <= self.memory.len(),
-            "heap should be a subset of memory"
+            "heap should be a subset of memory\
+            \n     heap_len: {heap_len}\
+            \n memory.len(): {}\
+            \n       memory: {:?}",
+            self.memory.len(),
+            self.memory,
         );
         self.memory.range(..heap_len).rev()
     }
@@ -142,7 +163,12 @@ impl Environment {
         let heap_len = self.heap_len;
         debug_assert!(
             heap_len <= self.memory.len(),
-            "heap should be a subset of memory"
+            "heap should be a subset of memory\
+            \n     heap_len: {heap_len}\
+            \n memory.len(): {}\
+            \n       memory: {:?}",
+            self.memory.len(),
+            self.memory,
         );
         self.memory.range_mut(..heap_len).rev()
     }
@@ -184,6 +210,11 @@ impl Environment {
         let stack_len = self.stack_len;
         let heap_len = self.heap_len;
         assert!(self.sp <= stack_len, "sp should be a position in the stack");
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "heap and stack should be subsets of memory, and `new_sp` is a subset of the stack, \
+                so adding them together should be at most memory.len(), which is a valid usize"
+        )]
         self.memory.truncate_to_range(..heap_len + new_sp);
         self.stack_len = new_sp;
         #[cfg(all(debug_assertions, false))]
@@ -219,7 +250,8 @@ impl Environment {
                     "already tried to get_mut, so idx must not be within the heap"
                 );
                 self.stack_len = idx.checked_add(1).expect("cannot grow stack");
-                self.memory.resize_with(idx, Value::default);
+                self.memory
+                    .extend(std::iter::repeat_n(Value::default(), idx));
                 self.memory.push_back_mut(value)
             } else {
                 // heap
@@ -238,8 +270,68 @@ impl Environment {
         }
     }
 
-    pub fn alloc(&mut self, _size: usize) -> Range<EnvId> {
-        todo!()
+    // TODO: change Range to RangeInclusive. Range means a block can never include the highest ID
+    pub fn alloc(&mut self, size: usize) -> Range<EnvId> {
+        // prefer to recycle over resizing
+        // find the smallest block that fulfills the request
+        let res = if let Some(block) = self
+            .freed
+            .iter_mut()
+            .filter(|block| block.len() >= size)
+            .min_by_key(|block| block.len())
+        {
+            let start = block.start;
+            debug_assert!(start <= block.end, "ranges should be ordered");
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "`size <= (block.end - block.start)` so `(block.start + size) <= block.end`, and `block.end` is valid"
+            )]
+            let end = start + size;
+            block.start = end;
+            Range {
+                start: EnvId(start),
+                end: EnvId(end),
+            }
+        } else {
+            let heap_len = self.heap_len;
+            debug_assert!(
+                heap_len <= self.memory.len(),
+                "heap should be a subset of memory\
+                \n     heap_len: {heap_len}\
+                \n memory.len(): {}",
+                self.memory.len(),
+            );
+            debug_assert!(
+                heap_len + self.stack_len <= self.memory.len(),
+                "heap + stack should be a subset of memory\
+                \n     heap_len: {heap_len}\
+                \n    stack_len: {}\
+                \n          sum: {}\
+                \n memory.len(): {}",
+                self.stack_len,
+                heap_len + self.stack_len,
+                self.memory.len(),
+            );
+            let start = heap_len;
+            self.memory
+                .extend_front(std::iter::repeat_n(Value::None, size));
+            #[expect(
+                clippy::arithmetic_side_effects,
+                reason = "the heap is a subset of memory, and we just extended memory with `size` additional elements, \
+                so clearly heap + size fits in a usize"
+            )]
+            let end = start + size;
+            self.heap_len = end;
+            Range {
+                start: EnvId(start | HEAP_FLAG),
+                end: EnvId(end | HEAP_FLAG),
+            }
+        };
+        #[cfg(all(debug_assertions, false))]
+        println!("request granted: {res:#?}");
+        #[cfg(all(debug_assertions, false))]
+        println!("{self:#?}");
+        res
     }
 
     pub fn realloc(&mut self, block: Range<EnvId>, _new_size: usize) -> Range<EnvId> {
@@ -252,7 +344,7 @@ impl Environment {
             (block.end.0 & HEAP_FLAG) != 0,
             "error: tried to realloc stack memory"
         );
-        todo!()
+        todo!("realloc")
     }
 
     pub fn dealloc(&mut self, block: Range<EnvId>) {
@@ -299,9 +391,7 @@ impl Environment {
             self.stack().nth(idx)
         } else {
             // heap
-            let mut heap = self.heap();
-            let heap_len = heap.len();
-            heap.nth(heap_len.checked_sub(idx)?)
+            self.heap().nth(idx)
         }
     }
 
@@ -313,9 +403,7 @@ impl Environment {
             self.stack_mut().nth(idx)
         } else {
             // heap
-            let mut heap = self.heap_mut();
-            let heap_len = heap.len();
-            heap.nth(heap_len.checked_sub(idx)?)
+            self.heap_mut().nth(idx)
         }
     }
 

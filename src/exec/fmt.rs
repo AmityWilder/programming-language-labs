@@ -450,9 +450,13 @@ impl MirDisplay for mir::Operation {
 
                     mir::BuiltinOp::Index | mir::BuiltinOp::Slice => Nary::Subscript,
 
-                    mir::BuiltinOp::Prnt | mir::BuiltinOp::Read | mir::BuiltinOp::Wrte => {
-                        Nary::Call
-                    }
+                    mir::BuiltinOp::Prnt
+                    | mir::BuiltinOp::Read
+                    | mir::BuiltinOp::Wrte
+                    | mir::BuiltinOp::New
+                    | mir::BuiltinOp::Rsz
+                    | mir::BuiltinOp::Gro
+                    | mir::BuiltinOp::Del => Nary::Call,
                 };
                 let sym = match op {
                     mir::BuiltinOp::Convert(_, _) => Punctuation::Convert.as_str(),
@@ -478,6 +482,10 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Prnt => Keyword::Prnt.as_str(),
                     mir::BuiltinOp::Read => Keyword::Read.as_str(),
                     mir::BuiltinOp::Wrte => Keyword::Wrte.as_str(),
+                    mir::BuiltinOp::New => Keyword::New.as_str(),
+                    mir::BuiltinOp::Rsz => Keyword::Rsz.as_str(),
+                    mir::BuiltinOp::Gro => Keyword::Gro.as_str(),
+                    mir::BuiltinOp::Del => Keyword::Del.as_str(),
                     mir::BuiltinOp::Exists => Punctuation::Exists.as_str(),
                     mir::BuiltinOp::Szof => Keyword::Szof.as_str(),
                     mir::BuiltinOp::Index | mir::BuiltinOp::Slice => "",
@@ -535,6 +543,10 @@ impl MirDisplay for mir::Operation {
                         mir::BuiltinOp::Prnt => TokenEq::Keyword(Keyword::Prnt),
                         mir::BuiltinOp::Read => TokenEq::Keyword(Keyword::Read),
                         mir::BuiltinOp::Wrte => TokenEq::Keyword(Keyword::Wrte),
+                        mir::BuiltinOp::New => TokenEq::Keyword(Keyword::New),
+                        mir::BuiltinOp::Rsz => TokenEq::Keyword(Keyword::Rsz),
+                        mir::BuiltinOp::Gro => TokenEq::Keyword(Keyword::Gro),
+                        mir::BuiltinOp::Del => TokenEq::Keyword(Keyword::Del),
                         mir::BuiltinOp::Szof => TokenEq::Keyword(Keyword::Szof),
                         mir::BuiltinOp::Exists => TokenEq::Punctuation(Punctuation::Exists),
                         mir::BuiltinOp::Index | mir::BuiltinOp::Slice => {

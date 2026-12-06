@@ -1993,6 +1993,10 @@ pub enum DirectiveKind {
     Prnt,
     Read,
     Wrte,
+    New,
+    Rsz,
+    Gro,
+    Del,
 }
 
 impl From<ast::DirectiveKw> for DirectiveKind {
@@ -2002,6 +2006,10 @@ impl From<ast::DirectiveKw> for DirectiveKind {
             ast::DirectiveKw::Prnt => DirectiveKind::Prnt,
             ast::DirectiveKw::Read => DirectiveKind::Read,
             ast::DirectiveKw::Wrte => DirectiveKind::Wrte,
+            ast::DirectiveKw::New => DirectiveKind::New,
+            ast::DirectiveKw::Rsz => DirectiveKind::Rsz,
+            ast::DirectiveKw::Gro => DirectiveKind::Gro,
+            ast::DirectiveKw::Del => DirectiveKind::Del,
         }
     }
 }

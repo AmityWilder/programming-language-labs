@@ -475,5 +475,17 @@ define_token_eq! {
 
         /// Write to a file
         Wrte = "wrte",
+
+        /// Request memory from the heap
+        New = "new",
+
+        /// Resize memory from the heap
+        Rsz = "rsz",
+
+        /// Increase memory from the heap
+        Gro = "gro",
+
+        /// Return memory to the heap
+        Del = "del",
     }
 }

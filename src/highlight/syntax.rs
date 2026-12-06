@@ -362,7 +362,11 @@ impl GetSyntax for TokenEq {
                     | Keyword::Prnt
                     | Keyword::Inpt
                     | Keyword::Read
-                    | Keyword::Wrte => Syntax::Keyword,
+                    | Keyword::Wrte
+                    | Keyword::New
+                    | Keyword::Rsz
+                    | Keyword::Gro
+                    | Keyword::Del => Syntax::Keyword,
 
                     Keyword::Szof => unreachable!("operator"),
                 },

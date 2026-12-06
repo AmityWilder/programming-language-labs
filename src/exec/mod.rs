@@ -269,6 +269,7 @@ impl std::fmt::Debug for Value {
             Self::Var(id) => write!(f, "ref@({id:?})"),
             &Self::View { start, count } => {
                 const OVERFLOW_ELIPSIS: usize = 4;
+                f.write_str("view")?;
                 let mut f = f.debug_list();
                 if count <= OVERFLOW_ELIPSIS {
                     f.entries(

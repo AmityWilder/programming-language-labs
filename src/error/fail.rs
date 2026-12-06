@@ -1,4 +1,5 @@
-use crate::needs_review;
+use crate::{exec::EnvId, needs_review};
+use std::num::NonZero;
 
 /// Runtime error - essentially an exception
 #[derive(Debug, Clone, PartialEq, PartialOrd, Hash)]
@@ -9,13 +10,18 @@ pub enum Failure {
     ParseChar,
     TryFromInt,
     Utf8Error,
-    OutOfBounds,
+    OutOfBounds {
+        len: usize,
+        idx: usize,
+    },
+    InvalidPtr(EnvId),
     DivByZero,
     UnhandledOrNone,
     UnhandledOrNevr,
     FailedRead,
     FailedWrite,
     StackOverflow,
+    OutOfMemory,
 
     #[deprecated = "should be guarded by static analysis"]
     Uninitialized,
@@ -66,9 +72,28 @@ impl std::fmt::Display for Failure {
             Self::ParseChar => write!(f, "could not parse chararcter"),
             Self::TryFromInt => write!(f, "could not convert integer"),
             Self::Utf8Error => write!(f, "string contains invalid UTF-8"),
-            Self::OutOfBounds => write!(
+            Self::OutOfBounds { len, idx } => {
+                write!(
+                    f,
+                    "attempted to access a location outside the bounds of an array\
+                    \n length: {len}\
+                    \n  index: {idx}",
+                )?;
+                if len == idx {
+                    write!(f, "\n   note: if an array has a length of {len}, ")?;
+                    if let Some(len) = NonZero::new(*len) {
+                        write!(f, "the maximum valid index is {}", len.get() - 1)
+                    } else {
+                        write!(f, "it is empty and cannot be indexed")
+                    }
+                } else {
+                    Ok(())
+                }
+            }
+            Self::InvalidPtr(id) => write!(
                 f,
-                "attempted to access a location outside the bounds of available memory"
+                "attempted to access a location outside the bounds of available memory\
+                \n pointer: {id:?}"
             ),
             Self::DivByZero => write!(f, "tried to divide by zero"),
             Self::UnhandledOrNone => write!(f, "tried to perform an operation with none"),
@@ -76,6 +101,7 @@ impl std::fmt::Display for Failure {
             Self::FailedRead => write!(f, "failed to read input"),
             Self::FailedWrite => write!(f, "failed to write output"),
             Self::StackOverflow => write!(f, "stack overflow"),
+            Self::OutOfMemory => write!(f, "heap out of memory"),
 
             Self::Uninitialized => write!(f, "attempted to read uninitialized memory"),
             Self::ImmutableAssignment => write!(f, "cannot assign to immutable"),

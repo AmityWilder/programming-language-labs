@@ -1358,6 +1358,10 @@ impl HirDisplay for hir::DirectiveKind {
             Self::Prnt => f.write_str(Keyword::Prnt.as_str()),
             Self::Read => f.write_str(Keyword::Read.as_str()),
             Self::Wrte => f.write_str(Keyword::Wrte.as_str()),
+            Self::New => f.write_str(Keyword::New.as_str()),
+            Self::Rsz => f.write_str(Keyword::Rsz.as_str()),
+            Self::Gro => f.write_str(Keyword::Gro.as_str()),
+            Self::Del => f.write_str(Keyword::Del.as_str()),
         }
     }
 }

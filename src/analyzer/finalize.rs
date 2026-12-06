@@ -595,6 +595,10 @@ impl Finalize for hir::Expr<hir::FinalPass> {
                                 hir::DirectiveKind::Prnt => Keyword::Prnt,
                                 hir::DirectiveKind::Read => Keyword::Read,
                                 hir::DirectiveKind::Wrte => Keyword::Wrte,
+                                hir::DirectiveKind::New => Keyword::New,
+                                hir::DirectiveKind::Rsz => Keyword::Rsz,
+                                hir::DirectiveKind::Gro => Keyword::Gro,
+                                hir::DirectiveKind::Del => Keyword::Del,
                             },
                         ),
                         inline: Some("possibly unclear evaluation"),
@@ -1044,6 +1048,10 @@ impl Finalize for hir::Directive {
             hir::DirectiveKind::Prnt => mir::BuiltinOp::Prnt,
             hir::DirectiveKind::Read => mir::BuiltinOp::Read,
             hir::DirectiveKind::Wrte => mir::BuiltinOp::Wrte,
+            hir::DirectiveKind::New => mir::BuiltinOp::New,
+            hir::DirectiveKind::Rsz => mir::BuiltinOp::Rsz,
+            hir::DirectiveKind::Gro => mir::BuiltinOp::Gro,
+            hir::DirectiveKind::Del => mir::BuiltinOp::Del,
         })
     }
 }

@@ -5,7 +5,7 @@ use crate::{
     spec_ops::{BitRotate as _, BitShift as _},
     types::{byte, flpt, none, sint, uint},
 };
-use std::ops::FromResidual as _;
+use std::{ops::FromResidual as _, range::Range};
 
 // Temporary dynamic type solution
 
@@ -68,6 +68,11 @@ pub enum BuiltinOp {
     Prnt,
     Read,
     Wrte,
+
+    New,
+    Rsz,
+    Gro,
+    Del,
 
     Szof,
     Exists,
@@ -768,10 +773,35 @@ impl BuiltinOp {
                                     Value::Uint(x) => _ = write!(buf, "{x}"),
                                     Value::Sint(x) => _ = write!(buf, "{x}"),
                                     Value::Flpt(x) => _ = write!(buf, "{x}"),
-                                    Value::Char(x) => _ = write!(buf, "{x}"),
-                                    Value::Text(x) => _ = write!(buf, "{x}"),
+                                    Value::Char(x) => buf.push(x),
+                                    Value::Text(x) => buf.push_str(&x),
 
-                                    x => todo!("error: unsupported: prnt({x:?})"),
+                                    Value::Var(_) => unimplemented!("should have been unraveled"),
+
+                                    Value::View { start, count } => {
+                                        let arr = Range {
+                                            start: start.0,
+                                            end: start
+                                                .0
+                                                .checked_add(count)
+                                                .expect("malformed view"),
+                                        };
+                                        // TBD: what if the view represents a user-defined type?
+                                        for id in arr.into_iter().map(EnvId) {
+                                            // TODO: why does the mutable version accept EnvId but not the immutable version??
+                                            let val = env
+                                                .get_deref_mut(id)
+                                                .cloned()
+                                                .unwrap_or_else(|id| invalid_id!(id, env, self));
+                                            match val {
+                                                // TBD: what if the view is a byte array that forms valid UTF-8 in aggregate, but not per-byte?
+                                                Value::Byte(_) => todo!("print bytestring"),
+                                                Value::Char(x) => buf.push(x),
+                                                Value::Text(x) => buf.push_str(&x),
+                                                x => todo!("non-textlike view print: {x:?}"),
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if buf.ends_with(['\n', '\r']) {
@@ -804,6 +834,13 @@ impl BuiltinOp {
                         let data = match data {
                             // TBD: should the failure have to be converted to text instead?
                             Value::Fail(e) => e.to_string(),
+                            Value::Byte(x) => x.to_string(),
+                            Value::Uint(x) => x.to_string(),
+                            Value::Sint(x) => x.to_string(),
+                            Value::Flpt(x) => x.to_string(),
+                            Value::Char(x) => {
+                                x.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_owned()
+                            }
                             Value::Text(s) => s,
                             Value::View { .. } => todo!("write bytes to file"),
                             _ => unimplemented!("should be guaranteed by static analysis"),
@@ -815,6 +852,64 @@ impl BuiltinOp {
                         }
                     }
 
+                    Self::New => {
+                        let [Value::Uint(count)] = <[_; 1]>::try_from(args).expect("bad argcount")
+                        else {
+                            unimplemented!("should be guaranteed by static analysis");
+                        };
+                        let Range { start, end } = env.alloc(count);
+                        if cfg!(debug_assertions) {
+                            debug_assert!(start <= end, "range should ordered");
+                            #[expect(clippy::arithmetic_side_effects)]
+                            let len = end.0 - start.0;
+                            debug_assert_eq!(len, count, "allocation should be the requested size");
+                        }
+                        Value::View { start, count }
+                    }
+
+                    Self::Rsz | Self::Gro => {
+                        let [Value::View { start, count }, Value::Uint(new_count)] =
+                            <[_; 2]>::try_from(args).expect("bad argcount")
+                        else {
+                            unimplemented!("should be guaranteed by static analysis");
+                        };
+                        let Range { start, end } = env.realloc(
+                            Range {
+                                end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                                start,
+                            },
+                            match self {
+                                Self::Rsz => new_count,
+                                Self::Gro => {
+                                    // new_count is additional
+                                    count.checked_add(new_count).ok_or(Failure::OutOfMemory)?
+                                }
+                                _ => unreachable!(),
+                            },
+                        );
+                        // HACK: copied from Self::New
+                        if cfg!(debug_assertions) {
+                            debug_assert!(start <= end, "range should ordered");
+                            #[expect(clippy::arithmetic_side_effects)]
+                            let len = end.0 - start.0;
+                            debug_assert_eq!(len, count, "allocation should be the requested size");
+                        }
+                        Value::View { start, count }
+                    }
+
+                    Self::Del => {
+                        let [Value::View { start, count }] =
+                            <[_; 1]>::try_from(args).expect("bad argcount")
+                        else {
+                            unimplemented!("should be guaranteed by static analysis");
+                        };
+                        env.dealloc(Range {
+                            end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                            start,
+                        });
+                        Value::None
+                    }
+
                     Self::Index => {
                         let [arr, idx] = <[_; 2]>::try_from(args).expect("bad argcount");
                         match (arr, idx) {
@@ -822,22 +917,38 @@ impl BuiltinOp {
                                 if let Some(ch) = s.chars().nth(i) {
                                     Value::Char(ch)
                                 } else {
-                                    return ControlFlow::Err(Failure::OutOfBounds);
+                                    return ControlFlow::Err(Failure::OutOfBounds {
+                                        len: s.chars().count(),
+                                        idx: i,
+                                    });
                                 }
                             }
 
                             (Value::View { start, count }, Value::Uint(i)) => {
                                 if i < count {
+                                    assert!(start.0.checked_add(count).is_some(), "malformed view");
+                                    #[expect(
+                                        clippy::arithmetic_side_effects,
+                                        reason = "`i <= count` and `start + count` is valid, so `start + i` must be"
+                                    )]
                                     Value::Var(EnvId(start.0 + i))
                                 } else {
-                                    return ControlFlow::Err(Failure::OutOfBounds);
+                                    return ControlFlow::Err(Failure::OutOfBounds {
+                                        len: count,
+                                        idx: i,
+                                    });
                                 }
                             }
 
-                            (Value::Var(_), _) => todo!("index reference"),
+                            (Value::Var(_), _) => unimplemented!("should have been unraveled"),
 
                             (arr, idx) => todo!(
-                                "error: incompatible: {arr:?}[{idx:?}]\n remember: only uint can be used for indexing"
+                                "error: incompatible: {arr:?}[{idx:?}]{}",
+                                if matches!(idx, Value::Uint(_)) {
+                                    ""
+                                } else {
+                                    "\n remember: only uint can be used for indexing"
+                                }
                             ),
                         }
                     }
@@ -863,7 +974,7 @@ impl BuiltinOp {
                             Value::View { start: _, count } => count,
 
                             x => todo!(
-                                "error: incompatible: cardinality of {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
+                                "error: incompatible: szof {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
                             ),
                         })
                     }
