@@ -1215,8 +1215,8 @@ impl BuiltinOp {
                 let Range { start, end } = env.realloc(
                     // TODO: extract this into a method
                     Range {
-                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
                         start,
+                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
                     },
                     new_count,
                 );
@@ -1225,9 +1225,12 @@ impl BuiltinOp {
                     debug_assert!(start <= end, "range should ordered");
                     #[expect(clippy::arithmetic_side_effects)]
                     let len = end.0 - start.0;
-                    debug_assert_eq!(len, count, "allocation should be the requested size");
+                    debug_assert_eq!(len, new_count, "allocation should be the requested size");
                 }
-                Value::View { start, count }
+                Value::View {
+                    start,
+                    count: new_count,
+                }
             }
 
             Self::Gro => {
@@ -1237,11 +1240,13 @@ impl BuiltinOp {
                 else {
                     unimplemented!("should be guaranteed by static analysis");
                 };
+                // TBD: should this have a more specific error?
+                let new_count = count.checked_add(additional).ok_or(Failure::OutOfMemory)?;
                 let Range { start, end } = env.grow(
                     // TODO: extract this into a method
                     Range {
-                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
                         start,
+                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
                     },
                     additional,
                 );
@@ -1250,9 +1255,12 @@ impl BuiltinOp {
                     debug_assert!(start <= end, "range should ordered");
                     #[expect(clippy::arithmetic_side_effects)]
                     let len = end.0 - start.0;
-                    debug_assert_eq!(len, count, "allocation should be the requested size");
+                    debug_assert_eq!(len, new_count, "allocation should be the requested size");
                 }
-                Value::View { start, count }
+                Value::View {
+                    start,
+                    count: new_count,
+                }
             }
 
             Self::Del => {
