@@ -1034,7 +1034,13 @@ impl Fail {
         let msg = env
             .get_read(msg)
             .unwrap_or_else(|id| invalid_id!(id, env, self));
-        ControlFlow::Err(Failure::Other(format!("{msg:?}")))
+        ControlFlow::Err(Failure::Other(match msg {
+            Value::Fail(e) => return ControlFlow::Err(e),
+            Value::Text(x) => x,
+            Value::Var(_) => unimplemented!("should have been unraveled"),
+            // TODO: improve debug of view
+            x => format!("{x:?}"),
+        }))
     }
 }
 

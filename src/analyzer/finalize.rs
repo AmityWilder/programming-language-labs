@@ -19,9 +19,8 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 
 /// Indicates that an **essential** part of an expression (e.g. the **entire predicate** of an `if` statement)
 /// is guaranteed to evaluate to `nevr`, and therefore no part of its evaluation can be performed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Reach<T> {
-    #[default]
     Unreachable,
     Reachable(T),
 }
@@ -1453,12 +1452,16 @@ impl Finalize for hir::GiveStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        Ok(self
-            .expr
+        self.expr
             .map(|x| x.finalize(funcs, source, file, env, diagnostics))
-            .transpose()?
-            .unwrap_or_default()
-            .map(|value| mir::Give { value }))
+            .transpose()
+            .map(|x| {
+                match x {
+                    Some(x) => x,
+                    None => Reachable(mir::Expr::default()),
+                }
+                .map(|value| mir::Give { value })
+            })
     }
 }
 
@@ -1474,12 +1477,16 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        Ok(self
-            .expr
+        self.expr
             .map(|x| x.finalize(funcs, source, file, env, diagnostics))
-            .transpose()?
-            .unwrap_or_default()
-            .map(|value| mir::Fail { value }))
+            .transpose()
+            .map(|x| {
+                match x {
+                    Some(x) => x,
+                    None => Reachable(mir::Expr::default()),
+                }
+                .map(|value| mir::Fail { value })
+            })
     }
 }
 
@@ -1515,11 +1522,15 @@ impl Finalize for hir::DoneStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, expr } = self;
         let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
-        Ok(expr
-            .map(|x| x.finalize(funcs, source, file, env, diagnostics))
-            .transpose()?
-            .unwrap_or_default()
-            .map(|value| mir::Done { label, value }))
+        expr.map(|x| x.finalize(funcs, source, file, env, diagnostics))
+            .transpose()
+            .map(|x| {
+                match x {
+                    Some(x) => x,
+                    None => Reachable(mir::Expr::default()),
+                }
+                .map(|value| mir::Done { label, value })
+            })
     }
 }
 
