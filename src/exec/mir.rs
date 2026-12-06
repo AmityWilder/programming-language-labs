@@ -30,7 +30,9 @@ impl Program {
         for stmt in &self.stmts {
             match stmt.eval(&self.funs, env) {
                 ControlFlow::Ok(res) => {
-                    debug_assert_eq!(res, Value::None, "non-none output from statement");
+                    if cfg!(debug_assertions) && res != Value::None {
+                        println!("warning: non-none output from statement\n output: {res:?}");
+                    }
                 }
                 ControlFlow::Err(e) => return Err(e),
 
@@ -257,7 +259,9 @@ impl Loop {
         loop {
             match block.eval(funs, env) {
                 ControlFlow::Ok(res) => {
-                    debug_assert_eq!(res, Value::None, "non-none loop body");
+                    if cfg!(debug_assertions) && res != Value::None {
+                        println!("warning: non-none loop body\n output: {res:?}");
+                    }
                 }
 
                 ControlFlow::Skip { label: target } if target.is_none() || target == *label => {
@@ -301,8 +305,11 @@ impl Dfer {
             };
             env.assign(env.rel_to_abs(id).ok_or(Failure::StackOverflow)?, value);
             let value = self.on_pop.eval(funs, env)?;
-            if matches!(label, ControlFlow::Skip { .. }) {
-                debug_assert_eq!(value, Value::None, "non-none dfer result in skip");
+            if cfg!(debug_assertions)
+                && matches!(label, ControlFlow::Skip { .. })
+                && value != Value::None
+            {
+                println!("warning: non-none dfer result in skip\n output: {value:?}");
             }
             match label {
                 ControlFlow::Ok(()) => ControlFlow::Ok(value),
