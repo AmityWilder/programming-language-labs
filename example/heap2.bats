@@ -24,11 +24,36 @@ colors[0u] = "red";
 colors[1u] = "orange";
 colors[2u] = "yellow";
 colors[3u] = "green";
+
+prnt("numbers:\n");
+let iter = numbers;
+for x in iter {
+    prnt("  ", x, '\n');
+}
+
+prnt("fruits:\n");
+let iter = fruits;
+for x in iter {
+    prnt("  ", x, '\n');
+}
+
+prnt("colors:\n");
+let iter = colors;
+for x in iter {
+    prnt("  ", x, '\n');
+}
+
 debug_heap();
 
 prnt("shrinking numbers\n");
 numbers = rsz(numbers, 2u); // should not move, just mark its later elements as available for reuse
 debug_heap();
+
+prnt("numbers:\n");
+let iter = numbers;
+for x in iter {
+    prnt("  ", x, '\n');
+}
 
 prnt("growing colors\n");
 colors = gro(colors, 2u); // should extend the heap without moving
@@ -36,11 +61,23 @@ colors[4u] = "blue";
 colors[5u] = "indego";
 debug_heap();
 
+prnt("colors:\n");
+let iter = colors;
+for x in iter {
+    prnt("  ", x, '\n');
+}
+
 prnt("resizing fruits\n");
 fruits = rsz(fruits, 6u); // should extend frontward, preferring to snap to the start of a block instead of splitting it
 fruits[4u] = "pineapple";
 fruits[5u] = "strawberry";
 debug_heap();
+
+prnt("fruits:\n");
+let iter = fruits;
+for x in iter {
+    prnt("  ", x, '\n');
+}
 
 prnt("deleting numbers\n");
 del(numbers);
@@ -52,11 +89,23 @@ letters[0u] = "alpha";
 letters[1u] = "beta";
 debug_heap();
 
+prnt("letters:\n");
+let iter = letters;
+for x in iter {
+    prnt("  ", x, '\n');
+}
+
 prnt("allocating noises\n");
 let noises = new(2u); // should push to end of heap
 noises[0u] = "squeak";
 noises[1u] = "chirp";
 debug_heap();
+
+prnt("noises:\n");
+let iter = noises;
+for x in iter {
+    prnt("  ", x, '\n');
+}
 
 prnt("deleting letters\n");
 del(letters);

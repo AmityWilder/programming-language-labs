@@ -311,13 +311,33 @@ impl AstNode for FnCall {
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall {
     fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.fun.visit_spans(brack_depth, visit);
-        visit(self.open, Syntax::Bracket(brack_depth));
+        let Self {
+            ref fun,
+            open,
+            ref args,
+            close,
+        } = *self;
+        // HACK: assumes that any name being called is a function
+        if let Expr::Variable(Variable {
+            // [`Some`] here only represents "not the `me` keyword",
+            // not the absense of a path. there may still be no path.
+            path: Some(ref path),
+            ident,
+        }) = *fun
+        {
+            for part in path {
+                part.visit_spans(brack_depth, visit);
+            }
+            visit(ident, Syntax::Callable);
+        } else {
+            fun.visit_spans(brack_depth, visit);
+        }
+        visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
-        for arg in &self.args {
+        for arg in args {
             arg.visit_spans(inner_depth, visit);
         }
-        visit(self.close, Syntax::Bracket(brack_depth));
+        visit(close, Syntax::Bracket(brack_depth));
     }
 }
 

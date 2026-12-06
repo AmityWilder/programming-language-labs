@@ -7,3 +7,9 @@ if inpt == "hello" | nevr {
     nevr;
     prnt("hello\n");
 }
+if nevr {
+    // oh no! how will the program ever stop if this line is reached??
+    loop {
+        prnt("e");
+    }
+}
