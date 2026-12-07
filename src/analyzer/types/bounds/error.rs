@@ -9,10 +9,9 @@ use crate::{
     highlight::style::StyleWrapper as _,
     todo_types::Todo,
 };
-use std::{
-    assert_matches, borrow::Cow, collections::BTreeMap, fmt::Display, iter::once,
-    range::RangeInclusive,
-};
+#[cfg(debug_assertions)]
+use std::assert_matches;
+use std::{borrow::Cow, collections::BTreeMap, fmt::Display, iter::once, range::RangeInclusive};
 
 /// WARNING: this method may cause a memory leak unless the number of names written are tracked.
 /// It will allocate strings until the spare capacity without pushing them, so the vec won't know to drop them.

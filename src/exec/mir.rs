@@ -13,7 +13,6 @@ use std::{collections::BTreeSet, range::RangeInclusive};
 
 const STATIC_GUARANTEE: &str = "should be guaranteed by static analysis";
 
-#[cfg(debug_assertions)]
 thread_local! {
     /// For debugging
     static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

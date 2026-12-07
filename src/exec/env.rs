@@ -82,7 +82,7 @@ impl Environment {
         self.stack.ptr = old_stack_len;
 
         #[cfg(feature = "stack_frame_track")]
-        self.call_stack.push((id, self.stack.ptr));
+        self.stack.call_stack.push((id, self.stack.ptr));
 
         #[cfg(all(debug_assertions, false))]
         println!(

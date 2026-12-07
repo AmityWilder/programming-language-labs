@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::src_code::span::FileId;
 use crate::{
     SYNTAX_STYLE_ANSI,
     error::Severity,
@@ -9,7 +11,7 @@ use crate::{
     src_code::{
         code::{LineContentSpans, SourceCode},
         map::SourceMap,
-        span::{FileId, RelSpan, Span, usize_to_uspan, uspan_to_usize},
+        span::{RelSpan, Span, usize_to_uspan, uspan_to_usize},
     },
 };
 use std::{collections::VecDeque, fmt::Write as _, range::Range};
