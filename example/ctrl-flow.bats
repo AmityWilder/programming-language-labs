@@ -34,16 +34,13 @@ prnt("\n\nwhat's your favorite color? ");
 prnt(); // flush stdout
 let opinion = cord {
     pick inpt() {
-        "red" => { "hot" }
+        "red" | "scarlet" | "crimson" => { "hot" }
         "orange" => { "warm" }
-        "yellow" | "cyan" => { "bright" }
-        "green" => { "natural" }
+        "yellow" | "cyan" | "magenta" => { "bright" }
+        "green" | "verdent" => { "natural" }
         "blue" => { "calm" }
         "indigo" => { "deep" }
-        //"violet" => { "very nice" }
         "violet" | "purple" => { "my favorite too" }
-        "\u{0164}" => { "aa" }
-        "\u{0166}" => { "bb" }
         or x => {
             prnt("I don't have an opinion on ", x,
                  ", could you try another?\n");

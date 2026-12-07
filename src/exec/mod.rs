@@ -8,7 +8,7 @@ pub mod env;
 pub mod fmt;
 pub mod funcs;
 pub mod mir;
-pub mod trace;
+// pub mod trace;
 
 macro_rules! invalid_id {
     ($id:expr, $env:expr, $self:expr) => {

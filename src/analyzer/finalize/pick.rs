@@ -136,9 +136,18 @@ fn remap(
     }
 
     // arrange the ouputs in the same order as the inputs
-    // TODO: figure out why strings can't be sorted
-    if !intermediate.is_sorted() {
-        // all that's needed to make it an identity is for it to be sorted
+    println!("intermediate: {intermediate:?}");
+    if !intermediate.is_sorted()
+        && !matches!(
+            pats.iter().next(),
+            Some(hir::PickPatternValue::Literal(hir::LinkedLiteral {
+                span: _,
+                val: LitVal::Text(_)
+            }))
+        )
+    {
+        // put `thens` in order according to intermediate,
+        // so that the intermediates can be sorted and match the same routing
         *thens = intermediate
             .iter()
             .map(|&i| {
@@ -150,11 +159,12 @@ fn remap(
             })
             .collect();
         intermediate.sort_unstable();
+        println!("      sorted: {intermediate:?}");
     }
 
     // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
     let is_identity = intermediate.array_windows::<2>().all(|&[a, b]| a < b);
-    (!is_identity).then(|| mir::JumpRemap::build(&intermediate))
+    (!is_identity).then(|| mir::JumpRemap::build(intermediate))
 }
 
 fn range_len<T: std::iter::Step>(range: RangeInclusive<T>) -> usize {
