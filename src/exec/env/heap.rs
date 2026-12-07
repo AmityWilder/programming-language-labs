@@ -207,14 +207,14 @@ impl Heap {
             .filter(|(_, block)| block.len() >= size)
             .min_by_key(|(_, block)| block.len())
         {
-            let start = block.start;
-            debug_assert!(start <= block.end, "ranges should be ordered");
+            let end = block.end;
+            debug_assert!(block.start <= end, "ranges should be ordered");
             #[expect(
                 clippy::arithmetic_side_effects,
-                reason = "`size <= (block.end - block.start)` so `(block.start + size) <= block.end`, and `block.end` is valid"
+                reason = "`size <= (block.end - block.start)` so `(block.end - size) >= block.start`, and `block.start` is valid"
             )]
-            let end = start + size;
-            block.end = end;
+            let start = end - size;
+            block.start = start;
             self.recycle(pos, block);
             Range { start, end }
         } else {
