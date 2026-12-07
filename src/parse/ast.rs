@@ -561,31 +561,6 @@ impl TryFrom<TokenKind> for Option<TypenameKeyword> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NamespacePathPart {
-    /// Identifier
-    pub name: RelSpan,
-    /// `::`
-    pub sep: RelSpan,
-}
-
-impl AstNode for NamespacePathPart {
-    fn span_start(&self) -> uspan {
-        self.name.start
-    }
-
-    fn span_end(&self) -> uspan {
-        self.sep.end
-    }
-}
-
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NamespacePathPart {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
-        visit(self.name, Syntax::Modname);
-        visit(self.sep, Syntax::Normal);
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenericParams {
     /// `<`

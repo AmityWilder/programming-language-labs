@@ -3,7 +3,7 @@ let arr: @[sint] = new(3u);
 arr[0u] = "arr[0u]";
 arr[1u] = "arr[1u]";
 arr[2u] = "arr[2u]";
-//arr[3u] = "arr[3u]"; // expect error: out of bounds
+arr[3u] = "arr[3u]"; // expect error: out of bounds
 prnt("szof arr: ", szof arr, '\n');
 
 let iter = arr;

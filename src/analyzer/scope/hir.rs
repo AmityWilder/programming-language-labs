@@ -572,18 +572,6 @@ impl From<ast::PrimitiveType> for PrimitiveType {
     }
 }
 
-#[derive(Debug, Walkable)]
-pub struct NamespacePathPart {
-    /// Identifier
-    pub name: RelSpan, // TODO
-}
-
-impl From<ast::NamespacePathPart> for NamespacePathPart {
-    fn from(ast::NamespacePathPart { name, sep: _ }: ast::NamespacePathPart) -> Self {
-        Self { name }
-    }
-}
-
 pub type UnlinkedTypename = UnlinkedVar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

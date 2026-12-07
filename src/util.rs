@@ -21,7 +21,7 @@ impl<E> FromIterator<E> for DropAll {
 
 impl Extend<Self> for DropAll {
     fn extend<I: IntoIterator<Item = Self>>(&mut self, iter: I) {
-        drop_all(iter.into_iter());
+        drop_all(iter);
     }
 }
 
@@ -133,7 +133,7 @@ impl<T> InspectNone for Option<T> {
     where
         F: FnOnce(),
     {
-        if matches!(self, None) {
+        if self.is_none() {
             f();
         }
         self

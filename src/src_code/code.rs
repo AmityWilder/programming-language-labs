@@ -185,7 +185,7 @@ impl SourceLoc {
         }
     }
 
-    pub fn src_path(&self) -> Option<&SourcePath> {
+    pub const fn src_path(&self) -> Option<&SourcePath> {
         match self {
             SourceLoc::Repl | SourceLoc::PreprocRepl(_) => None,
             SourceLoc::File(x) | SourceLoc::PreprocFile(_, x) => Some(x),

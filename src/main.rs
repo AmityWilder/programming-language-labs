@@ -33,7 +33,6 @@
     sync_nonpoison,
     nonpoison_rwlock,
     char_to_u32,
-    vec_deque_retain_range,
     char_case,
 )]
 #![forbid(
@@ -659,7 +658,6 @@ fn comp_file(
     file_mod_ids: &mut BTreeMap<FileId, ModId>,
     scope_env: &mut ScopeEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-    is_std: bool,
 ) -> Result<hir::HirUnit<PostDeclModPass>, CheckDiagnostics> {
     // scanner
     println!("scanning...");
@@ -842,7 +840,7 @@ fn comp_file(
                 let dir = parent.with_extension("");
                 for (name, submod_id) in submods {
                     println!("loading submodule {name}...");
-                    match load_module(dir.as_path(), name.as_str(), is_std) {
+                    match load_module(dir.as_path(), name.as_str(), source[id].loc().is_std()) {
                         Ok(submod) => {
                             let submod_file = source.push(submod);
                             let res = file_mod_ids.insert(submod_file, submod_id);
@@ -898,7 +896,6 @@ fn compile(
             &mut file_mod_ids,
             static_env.scope_env_mut(),
             diagnostics,
-            loc.is_std(),
         ) {
             units.push(unit);
         } else {

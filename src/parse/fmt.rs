@@ -729,9 +729,3 @@ impl LispDisplay for ast::TypeInstance {
         }
     }
 }
-
-impl LispDisplay for ast::NamespacePathPart {
-    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        (self.name, Syntax::Modname).fmt_value(source, f)
-    }
-}
