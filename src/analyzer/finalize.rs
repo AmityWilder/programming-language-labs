@@ -223,17 +223,21 @@ pub fn finalize(
                     def: _,
                     is_used: false,
                 } => {
-                    diagnostics.push(Diagnostic::new(
-                        ident,
-                        DiagnosticKind::Other {
-                            severity: Severity::Info,
-                            category: crate::error::DiagnosticCategory::StaticAnalysis,
-                            msg: "this function is never called, it will not be present in the final program".to_owned(),
-                            inline: Some("no references"),
-                            refs: Vec::new(),
-                            help: None,
-                        },
-                    ));
+                    // suppress diagnostic if from standard library; nobody is expected to use the whole thing.
+                    // TODO: consider suppressing from general libraries too
+                    if !source[ident.file].loc().is_std() {
+                        diagnostics.push(Diagnostic::new(
+                            ident,
+                            DiagnosticKind::Other {
+                                severity: Severity::Info,
+                                category: crate::error::DiagnosticCategory::StaticAnalysis,
+                                msg: "this function is never called, it will not be present in the final program".to_owned(),
+                                inline: Some("no references"),
+                                refs: Vec::new(),
+                                help: None,
+                            },
+                        ));
+                    }
                     None
                 }
             })

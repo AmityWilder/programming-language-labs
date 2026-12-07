@@ -48,7 +48,8 @@
     clippy::unnecessary_safety_doc,
     clippy::unnecessary_safety_comment,
     clippy::same_length_and_capacity,
-    reason = "could cause mistakes"
+    unfulfilled_lint_expectations,
+    reason = "could cause confusion/mistakes"
 )]
 #![warn(
     clippy::pedantic,

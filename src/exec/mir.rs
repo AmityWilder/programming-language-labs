@@ -5,9 +5,12 @@ pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
     exec::{EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
-    lex::token::{keyword::Keyword, punc::Punctuation},
+    lex::{
+        symbols::UNSIGNED_SUFFIX,
+        token::{keyword::Keyword, punc::Punctuation},
+    },
     types::{byte, sint, text, uint},
-    util::InspectNone as _,
+    util::{InspectNone as _, Utf8Iter},
 };
 use std::{collections::BTreeSet, range::RangeInclusive};
 
@@ -712,22 +715,49 @@ impl super::fmt::MirDisplay for (&TextJumpTable, &Expr) {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::{SYNTAX_STYLE_ANSI, highlight::style::StyleWrapper as _};
         let &(map, expr) = self;
-        write!(f, "({}(", SYNTAX_STYLE_ANSI.read().keyword.style("magic!!"))?;
-        expr.fmt(f)?;
-        let comment_style = SYNTAX_STYLE_ANSI.read().comment;
-        write!(f, ") {}/* magic: ", comment_style.begin())?;
-        f.debug_set()
-            .entry_with(|f| std::fmt::Display::fmt(&map.root.magic(), f))
-            .finish()?;
         write!(
             f,
-            " */{}) {} {} {} {}",
-            comment_style.end(),
+            "{} {{",
+            SYNTAX_STYLE_ANSI
+                .read()
+                .macro_name
+                .style("\\__pick_magic__")
+        )?;
+        expr.fmt(f)?;
+        f.write_str("} ")?;
+        {
+            let mut f = super::fmt::helpers::MirBlock::new(f);
+            f.entry_with(|f| {
+                write!(
+                    f,
+                    "{} ({}) ",
+                    SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick),
+                    SYNTAX_STYLE_ANSI
+                        .read()
+                        .language_variable
+                        .style("__next_chunk__"),
+                )?;
+                map.fmt(f)
+            });
+            f.finish()?;
+        }
+        write!(
+            f,
+            ") {} {} {} {}",
             SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Convert),
             SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Uint),
             SYNTAX_STYLE_ANSI.read().keyword.style(Punctuation::Or),
             SYNTAX_STYLE_ANSI.read().typename.style(Keyword::Nevr),
         )
+    }
+}
+
+impl super::fmt::MirDisplay for TextJumpTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { root } = self;
+        super::fmt::helpers::MirBlock::new(f)
+            .entry_with(|f| root.fmt(0, f))
+            .finish()
     }
 }
 
@@ -876,43 +906,94 @@ impl TextJumpNode {
                 println!("{}:{} did not match", file!(), line!());
             })
     }
-
-    const fn magic(&self) -> DisplayMagic<'_> {
-        DisplayMagic(self)
-    }
 }
 
-struct DisplayMagic<'a>(&'a TextJumpNode);
-
-impl std::fmt::Display for DisplayMagic<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self(TextJumpNode {
+impl TextJumpNode {
+    fn fmt(&self, offset: usize, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::{
+            SYNTAX_STYLE_ANSI,
+            highlight::style::StyleWrapper as _,
+            lex::{
+                symbols::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN},
+                token::TokenKind,
+            },
+        };
+        let Self {
             shared,
             endpoint_count,
             children,
-        }) = self;
-        match str::from_utf8(shared) {
-            Ok(s) => write!(f, "{s:?}")?,
-            Err(bytes) => write!(f, "{bytes:X?}")?,
-        }
-        write!(
-            f,
-            " ({}: {endpoint_count} endpoint{}): ",
-            match endpoint_count.cmp(&1) {
-                std::cmp::Ordering::Less => unreachable!("should not have a zero-endpoint node"),
-                std::cmp::Ordering::Equal => "leaf",
-                std::cmp::Ordering::Greater => "branch",
-            },
-            if *endpoint_count == 1 { "" } else { "s" }
-        )?;
-        {
-            let mut f = f.debug_set();
-            for child in children {
-                f.entry_with(|f| child.magic().fmt(f));
+        } = self;
+        let mut parts = Utf8Iter::new(shared).peekable();
+        if matches!(parts.peek(), Some((_, Err(_)))) {
+            // TODO: subtoken highlighting
+            // TBD: should arbitrary bytestrings be a superset of text literals in `crate::highlight`?
+            //      what about the body (without delimiters) of a text literal?
+            let styles = &SYNTAX_STYLE_ANSI.read();
+            write!(f, "{}\"", styles.text_literal.begin())?;
+            for (valid, err) in parts {
+                write!(f, "{}", valid.escape_debug())?;
+                match err {
+                    Ok(()) => {}
+                    Err(e) => {
+                        write!(f, "{}{}", styles.text_literal.end(), styles.invalid.begin())?;
+                        for &byte in e {
+                            write!(f, "\\u{{{byte:02X}}}")?;
+                        }
+                        write!(f, "{}{}", styles.invalid.end(), styles.text_literal.begin())?;
+                    }
+                }
             }
-            f.finish()?;
+            write!(f, "\"{}", styles.text_literal.end())?;
+        } else {
+            let s = parts.next().map_or_default(|(x, _)| x);
+            crate::highlight::write_highlight(
+                std::iter::once((format!("{s:?}").as_str(), TokenKind::TextLit)),
+                f,
+                &SYNTAX_STYLE_ANSI.read(),
+            )?;
         }
-        Ok(())
+        if false {
+            let comment_style = &SYNTAX_STYLE_ANSI.read().comment;
+            write!(
+                f,
+                " {}{BLOCK_COMMENT_OPEN} ({}: {endpoint_count} endpoint{}) {BLOCK_COMMENT_CLOSE}{}",
+                comment_style.begin(),
+                if children.is_empty() {
+                    "leaf"
+                } else {
+                    "branch"
+                },
+                if *endpoint_count == 1 { "" } else { "s" },
+                comment_style.end(),
+            )?;
+        }
+        write!(f, " {} ", Punctuation::FatArrow)?;
+        if children.is_empty() {
+            let style = SYNTAX_STYLE_ANSI.read().number_literal;
+            write!(
+                f,
+                "{{ {}{offset}{UNSIGNED_SUFFIX}{} }}",
+                style.begin(),
+                style.end(),
+            )
+        } else {
+            write!(
+                f,
+                "{} ({}) ",
+                SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Pick),
+                SYNTAX_STYLE_ANSI
+                    .read()
+                    .language_variable
+                    .style("__next_chunk__"),
+            )?;
+            let mut f = super::fmt::helpers::MirBlock::new(f);
+            let mut offset = 0;
+            for child in children {
+                f.entry_with(|f| child.fmt(offset, f));
+                offset += child.endpoint_count;
+            }
+            f.finish()
+        }
     }
 }
 

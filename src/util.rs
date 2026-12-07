@@ -149,3 +149,55 @@ pub trait InspectAlways: Sized {
 
 impl<T> InspectAlways for Option<T> {}
 impl<T, E> InspectAlways for Result<T, E> {}
+
+#[derive(Debug, Clone)]
+pub struct Utf8Iter<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Utf8Iter<'a> {
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+}
+
+impl<'a> Iterator for Utf8Iter<'a> {
+    type Item = (&'a str, Result<(), &'a [u8]>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        (!self.bytes.is_empty()).then(|| {
+            match std::str::from_utf8(self.bytes) {
+                Ok(s) => {
+                    self.bytes = self
+                        .bytes
+                        .split_off(0..)
+                        .expect("0.. is always a valid range");
+                    (s, Ok(()))
+                }
+                Err(e) => {
+                    let valid = self
+                        .bytes
+                        .split_off(..e.valid_up_to())
+                        .expect("valid_up_to should return a valid length");
+                    // SAFETY: from_utf8 promises this length is valid
+                    let valid = unsafe { std::str::from_utf8_unchecked(valid) };
+                    let err = self
+                        .bytes
+                        .split_off(..e.error_len().unwrap_or(self.bytes.len()))
+                        .expect("error_len should return a valid length (and len() certainly is)");
+                    (valid, Err(err))
+                }
+            }
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // min: the entire remaining slice is entirely valid UTF-8;
+        //      if the slice is empty, none at all
+        // max: every byte is a one-byte-long error with no valid part
+        let len = self.bytes.len();
+        (len.min(1), Some(len))
+    }
+}
+
+impl std::iter::FusedIterator for Utf8Iter<'_> {}

@@ -461,6 +461,10 @@ pub enum DiagnosticKind {
     // TODO: make this more helpful
     IllegalUnsized(SizeReq),
 
+    UnreachablePattern {
+        prev: Span,
+    },
+
     // TODO: need an error for undefined conversion
 
     // ----------------------------
@@ -571,12 +575,14 @@ impl DiagnosticKind {
             | Self::TypeTooBig
             | Self::IllegalUnsized { .. }
             | Self::Fail { .. } => Severity::Error,
+
+            Self::UnreachablePattern { .. } => Severity::Warning,
         }
     }
 
     pub const fn category(&self) -> DiagnosticCategory {
         match self {
-            Self::Other { .. } => DiagnosticCategory::StaticAnalysis,
+            Self::Other { category, .. } => *category,
 
             Self::UnknownToken { .. }
             | Self::EndlessBlockComment { .. }
@@ -619,13 +625,15 @@ impl DiagnosticKind {
             | Self::AssignImmutable { .. }
             | Self::FallibleBlockExpr { .. }
             | Self::TypeTooBig { .. }
-            | Self::IllegalUnsized { .. } => DiagnosticCategory::StaticAnalysis,
+            | Self::IllegalUnsized { .. }
+            | Self::UnreachablePattern { .. } => DiagnosticCategory::StaticAnalysis,
 
             Self::Fail { .. } => DiagnosticCategory::Runtime,
         }
     }
 
     pub const fn num(&self) -> u32 {
+        // IOTA
         #![expect(clippy::arithmetic_side_effects, reason = "nuh uh")]
         const START: u32 = line!() + 1; // +1 because of `match` line
         (match self {
@@ -669,6 +677,7 @@ impl DiagnosticKind {
             Self::FallibleBlockExpr { .. } => line!(),
             Self::TypeTooBig { .. } => line!(),
             Self::IllegalUnsized { .. } => line!(),
+            Self::UnreachablePattern { .. } => line!(),
             Self::Fail { .. } => line!(),
         }) - START
     }
@@ -864,6 +873,9 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     "runtime-sized type stored in a statically-sized location"
                 )
             }
+            DiagnosticKind::UnreachablePattern { .. } => {
+                write!(f, "unreachable pattern")
+            }
             DiagnosticKind::Fail(_) => {
                 write!(f, "unhandled failure")
             }
@@ -923,6 +935,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
             DiagnosticKind::FallibleBlockExpr => "may finish without a result",
             DiagnosticKind::TypeTooBig => "type too big",
             DiagnosticKind::IllegalUnsized(_) => "must have static size",
+            DiagnosticKind::UnreachablePattern { .. } => "no value can reach this",
             DiagnosticKind::Fail(_) => "failed operation",
         }
     }
@@ -1286,6 +1299,12 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     "try adding indirection, or replace the type with a statically-sized one"
                 )
             }
+            DiagnosticKind::UnreachablePattern { .. } => {
+                write!(
+                    f,
+                    "consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm"
+                )
+            }
             DiagnosticKind::Fail(_) => {
                 write!(f, "try handling the error")
             }
@@ -1305,29 +1324,48 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
             }
 
             DiagnosticKind::MacroParamUndefined { head, .. } => {
-                for (range, msg) in head.iter().map(|&range| (range, "macro defined here")) {
-                    visit(CodeRef::new(Severity::Info, range, msg.into()));
+                if let Some(range) = head {
+                    visit(CodeRef::new(
+                        Severity::Info,
+                        *range,
+                        "macro defined here".into(),
+                    ));
                 }
             }
             DiagnosticKind::RecursiveMacro { head, .. } => {
-                for (range, msg) in [(*head, "macro defined here")] {
-                    visit(CodeRef::new(Severity::Info, range, msg.into()));
-                }
+                visit(CodeRef::new(
+                    Severity::Info,
+                    *head,
+                    "macro defined here".into(),
+                ));
             }
             DiagnosticKind::IncorrectCloseBracket { open_range, .. } => {
-                for (range, msg) in [(*open_range, "bracket type introduced here")] {
-                    visit(CodeRef::new(Severity::Info, range, msg.into()));
-                }
+                visit(CodeRef::new(
+                    Severity::Info,
+                    *open_range,
+                    "bracket type introduced here".into(),
+                ));
             }
             DiagnosticKind::MissingCloseBracket { open_range, .. } => {
-                for (range, msg) in [(*open_range, "missing a partner")] {
-                    visit(CodeRef::new(Severity::Info, range, msg.into()));
-                }
+                visit(CodeRef::new(
+                    Severity::Info,
+                    *open_range,
+                    "missing a partner".into(),
+                ));
+            }
+            DiagnosticKind::UnreachablePattern { prev } => {
+                visit(CodeRef::new(
+                    Severity::Info,
+                    *prev,
+                    "already covered by this pattern".into(),
+                ));
             }
             DiagnosticKind::DivByZero { zero, .. } => {
-                for (range, msg) in [(*zero, "this expression evaluates to 0")] {
-                    visit(CodeRef::new(Severity::Info, range, msg.into()));
-                }
+                visit(CodeRef::new(
+                    Severity::Info,
+                    *zero,
+                    "this expression evaluates to 0".into(),
+                ));
             }
             // TODO
             DiagnosticKind::Incompatible {
@@ -1469,14 +1507,13 @@ impl Display for ContextDiagnostic<'_, '_> {
                 }
                 b.fmt(f)?;
             } else {
-                self.error.span.display_loc(self.source).fmt(f);
+                self.error.span.display_loc(self.source).fmt(f)?;
             }
         }
         writeln!(f)?;
 
         // render
         {
-            #[expect(unused_mut, reason = "will be mutated in the future")]
             let mut refs: Vec<Box<dyn CodeReference>> = vec![Box::new(CodeRef::new(
                 self.error.kind.severity(),
                 self.error.span,

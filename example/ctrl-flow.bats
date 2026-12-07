@@ -1,17 +1,17 @@
-if 5 < 3 {
+if 5s < 3s {
     prnt("that's bad math\n");
-} or if 1 == 0 {
+} or if 1s == 0s {
     prnt("that's even worse math\n");
 } or {
     prnt("math works\n");
 }
 prnt('\n');
-let i = 0;
-rep i < 5 {
+let i = 0s;
+rep i < 5s {
     prnt(i++, " ");
 }
 prnt("\n\n");
-let i = 0;
+let i = 0s;
 cord {
     dfer { prnt("second\n"); }
     dfer(x) {
@@ -22,7 +22,7 @@ cord {
         prnt('\n');
     }
     prnt(i + "\n");
-    if i++ == 0 { skip; }
+    if i++ == 0s { skip; }
     true
 }
 prnt('\n');
@@ -36,12 +36,14 @@ let opinion = cord {
     pick inpt() {
         "red" => { "hot" }
         "orange" => { "warm" }
-        "yellow" => { "bright" }
+        "yellow" | "cyan" => { "bright" }
         "green" => { "natural" }
         "blue" => { "calm" }
         "indigo" => { "deep" }
-        "violet" => { "very nice" }
-        "purple" => { "my favorite too" }
+        //"violet" => { "very nice" }
+        "violet" | "purple" => { "my favorite too" }
+        "\u{0164}" => { "aa" }
+        "\u{0166}" => { "bb" }
         or x => {
             prnt("I don't have an opinion on ", x,
                  ", could you try another?\n");
