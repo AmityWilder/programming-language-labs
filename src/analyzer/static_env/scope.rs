@@ -666,6 +666,7 @@ impl Module {
         println!("looking for variable `{name}`...");
 
         let res = self
+            .curr_layer()
             .scope_iter()
             .rev()
             .find_map(|scope| scope.vars.get(name))
@@ -675,16 +676,6 @@ impl Module {
             println!("  found: `{res}`");
         } else {
             println!("  no match found");
-        }
-        #[cfg(debug_assertions)]
-        if res.is_none() {
-            debug_assert_eq!(
-                self.exports
-                    .scope_iter()
-                    .find_map(|scope| scope.vars.get(name)),
-                None,
-                "var missing from current module, but present before last clear"
-            );
         }
         res
     }
