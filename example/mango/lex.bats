@@ -1,5 +1,16 @@
 def \assert($expr $msg) {if !($expr) { fail $msg; }}
 
+// TODO: replace this with a `cat`
+// TODO: actually implement `pvt`!!
+pvt INVALID: byte = 0b;
+pvt WSPACE: byte = 1b;
+pvt COMMENT: byte = 2b;
+pvt IDENT: byte = 3b;
+pvt KEYWORD: byte = 4b;
+pvt NUMBER: byte = 5b;
+pvt STRING: byte = 6b;
+pvt PUNC: byte = 7b;
+
 // TODO: return vector of tokens once allocation is possible
 fun tokenize(code: text) {
     rep !!code { // do while `code` is non-empty
@@ -8,7 +19,7 @@ fun tokenize(code: text) {
         let lexeme = "" + first;
         \assert{!!first}{"`!!code` should ensure `code++` will have an output"}
         if mango::char_ty::is_ws(first) {
-            kind = mango::WSPACE;
+            kind = WSPACE;
             for ch in code {
                 if mango::char_ty::is_ws(ch) {
                     lexeme += ch;
@@ -19,7 +30,7 @@ fun tokenize(code: text) {
                 }
             }
         } or if first == '/' & code[0u] == '/' { // `code[0u]` peeks the next character because `first` was already popped
-            kind = mango::COMMENT;
+            kind = COMMENT;
             for ch in code {
                 if ch == '\n' !| ch == '\r' {
                     lexeme += ch;
@@ -30,7 +41,7 @@ fun tokenize(code: text) {
                 }
             }
         } or if mango::char_ty::is_numn't_word(first) {
-            kind = mango::IDENT;
+            kind = IDENT;
             for ch in code {
                 if mango::char_ty::is_word(ch) {
                     lexeme += ch;
@@ -41,10 +52,10 @@ fun tokenize(code: text) {
                 }
             }
             if lexeme == "let" | lexeme == "print" | lexeme == "if" | lexeme == "else" {
-                kind = mango::KEYWORD;
+                kind = KEYWORD;
             }
         } or if mango::char_ty::is_num(first) {
-            kind = mango::NUMBER;
+            kind = NUMBER;
             for ch in code {
                 if mango::char_ty::is_word(ch) {
                     lexeme += ch;
@@ -55,7 +66,7 @@ fun tokenize(code: text) {
                 }
             }
         } or if first == '"' {
-            kind = mango::STRING;
+            kind = STRING;
             for ch in code {
                 lexeme += ch;
                 if ch == '"' { done; } // break out of the `for` loop
@@ -67,22 +78,23 @@ fun tokenize(code: text) {
             | first == '>' | first == '<' | first == '{' | first == '}'
             | first == '[' | first == ']' | first == '(' | first == ')'
         {
-            kind = mango::PUNC;
+            kind = PUNC;
             // TODO: multi-character punctuation
         } or {
-            kind = mango::INVALID;
+            kind = INVALID;
             // invalid always takes only one character
         }
         let kind_name;
+        if !(!!kind) { fail "should have assigned a kind by this point\n lexeme: " + lexeme; }
         // TODO: replace this with a `pick` statement once comparison with constants is supported
-        if kind == mango::INVALID { kind_name = "\x1b[91mInvalid\x1b[0m";       } or // red
-        if kind == mango::WSPACE  { kind_name = "\x1b[90mWhitespace\x1b[0m";    } or // gray
-        if kind == mango::COMMENT { kind_name = "\x1b[90mComment\x1b[0m";       } or // gray
-        if kind == mango::IDENT   { kind_name = "\x1b[96mIdentifier\x1b[0m";    } or // cyan
-        if kind == mango::KEYWORD { kind_name = "\x1b[94mKeyword\x1b[0m";       } or // blue
-        if kind == mango::NUMBER  { kind_name = "\x1b[92mNumberLiteral\x1b[0m"; } or // green
-        if kind == mango::STRING  { kind_name = "\x1b[93mStringLiteral\x1b[0m"; } or // yellow
-        if kind == mango::PUNC    { kind_name = "Punctuation";                  }    // default
+        if kind == INVALID { kind_name = "\x1b[91mInvalid\x1b[0m";       } or // red
+        if kind == WSPACE  { kind_name = "\x1b[90mWhitespace\x1b[0m";    } or // gray
+        if kind == COMMENT { kind_name = "\x1b[90mComment\x1b[0m";       } or // gray
+        if kind == IDENT   { kind_name = "\x1b[96mIdentifier\x1b[0m";    } or // cyan
+        if kind == KEYWORD { kind_name = "\x1b[94mKeyword\x1b[0m";       } or // blue
+        if kind == NUMBER  { kind_name = "\x1b[92mNumberLiteral\x1b[0m"; } or // green
+        if kind == STRING  { kind_name = "\x1b[93mStringLiteral\x1b[0m"; } or // yellow
+        if kind == PUNC    { kind_name = "Punctuation";                  }    // default
         prnt(kind_name, "(");
         prnt(mango::dbg::escape_text(lexeme, 93b, 95b));
         prnt(")\n");

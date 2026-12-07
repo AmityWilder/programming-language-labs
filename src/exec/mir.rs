@@ -186,7 +186,7 @@ impl Func {
             line!(),
             super::fmt::DisplayMir(&(
                 cfg_select! {
-                    debug_assertions => Some(id),
+                    feature = "stack_frame_track" => Some(id),
                     _ => None,
                 },
                 self
