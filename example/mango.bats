@@ -2,6 +2,16 @@ mod char_ty;
 mod dbg;
 mod lex;
 
+// TODO: replace this with a `cat`
+def \invalid {0b}
+def \wspace  {1b}
+def \comment {2b}
+def \ident   {3b}
+def \keyword {4b}
+def \number  {5b}
+def \string  {6b}
+def \punc    {7b}
+
 prnt("path: ");
 prnt; // flush stdout
 // take input from the user
@@ -9,5 +19,28 @@ let path = // inpt;
     // temporary, because I'm tired of typing the exact same path every time
     "example/mango/example/foo.mango"; prnt(path, '\n');
 let code: text | fail = read(path); // TODO: handle error
-mango::lex::tokenize(code);
+let tokens = mango::lex::tokenize(code);
+
+let i = 0u;
+rep i + 1u < szof tokens {
+    let lexeme = tokens[i];
+    let kind = tokens[i + 1u];
+    let kind_name = pick kind {
+        \invalid => { "\x1b[91mInvalid\x1b[0m"       } // red
+        \wspace  => { "\x1b[90mWhitespace\x1b[0m"    } // gray
+        \comment => { "\x1b[90mComment\x1b[0m"       } // gray
+        \ident   => { "\x1b[96mIdentifier\x1b[0m"    } // cyan
+        \keyword => { "\x1b[94mKeyword\x1b[0m"       } // blue
+        \number  => { "\x1b[92mNumberLiteral\x1b[0m" } // green
+        \string  => { "\x1b[93mStringLiteral\x1b[0m" } // yellow
+        \punc    => { "Punctuation"                  } // default
+        // TODO: this won't be necessary once `cat` is supported
+        or x => { fail "unknown variant: " + x; }
+    };
+    prnt(kind_name, "(");
+    prnt(mango::dbg::escape_text(lexeme, 93b, 95b));
+    prnt(")\n");
+    i += 2u;
+}
 prnt("finished\n");
+del(tokens);

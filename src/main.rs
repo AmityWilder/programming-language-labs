@@ -1227,6 +1227,7 @@ fn load_module<'name>(
     name: &'name str,
     is_std: bool,
 ) -> Result<SourceCode, LoadModError<'name>> {
+    // TODO: what if a module is declared but no directory for the project exists?
     debug_assert!(dir.is_dir(), "dir should be a directory");
     let dir = dir
         .read_dir()
