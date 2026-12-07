@@ -21,6 +21,7 @@ let path = // inpt;
 let code: text | fail = read(path); // TODO: handle error
 let tokens = mango::lex::tokenize(code);
 
+prnt("tokens debug:\n");
 let i = 0u;
 rep i + 1u < szof tokens {
     let lexeme = tokens[i];
@@ -42,5 +43,26 @@ rep i + 1u < szof tokens {
     prnt(")\n");
     i += 2u;
 }
+prnt('\n');
+
+prnt("syntax highlighting:\n");
+let i = 0u;
+rep i + 1u < szof tokens {
+    let lexeme = tokens[i];
+    let kind = tokens[i + 1u];
+    let color = pick kind {
+        \comment => { 90 }
+        \invalid => { 91 }
+        \number  => { 92 }
+        \string  => { 93 }
+        \keyword => { 94 }
+        \ident   => { 96 }
+        or _ => { 0 }
+    };
+    prnt("\x1b[", color, 'm', lexeme);
+    i += 2u;
+}
+prnt("\x1b[0m\n");
+
 prnt("finished\n");
 del(tokens);
