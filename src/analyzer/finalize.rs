@@ -272,31 +272,42 @@ where
     while let Some(decl) = decls.next() {
         match decl {
             hir::Decl::Dfer(hir::DeclDfer { param, on_pop }) => {
+                debug_assert!(
+                    !has_unreachable,
+                    "if a previous declaration was unreachable this one certainly isn't"
+                );
+                let (do_first, do_first_out) = {
+                    let (stmts, out, do_first_has_unreachable) = finalize_decls::<_, Vec<_>>(
+                        decls,
+                        out.take(),
+                        funcs,
+                        source,
+                        file,
+                        env,
+                        diagnostics,
+                    )?;
+                    has_unreachable |= do_first_has_unreachable;
+                    (stmts, out)
+                };
+                if has_unreachable {
+                    debug_assert_eq!(
+                        do_first_out, None,
+                        "should not produce an output if unreachable was encountered"
+                    );
+                    stmts.extend(do_first);
+                    break;
+                }
                 stmts.extend_one(mir::Stmt::Dfer(mir::Dfer {
                     ret_param: param.map(|x| env.get_env_id(x.var.0)),
 
-                    do_first: {
-                        let (stmts, out, do_first_has_unreachable) = finalize_decls::<_, Vec<_>>(
-                            decls,
-                            out.take(),
-                            funcs,
-                            source,
-                            file,
-                            env,
-                            diagnostics,
-                        )?;
-                        has_unreachable |= do_first_has_unreachable;
-                        mir::Block {
-                            stmts: stmts.into_boxed_slice(),
-                            out: out.map(Box::new),
-                        }
+                    do_first: mir::Block {
+                        stmts: do_first.into_boxed_slice(),
+                        out: do_first_out.map(Box::new),
                     },
 
                     on_pop: {
-                        let (on_pop, on_pop_has_unreachable) = needs_review!(
-                            on_pop.finalize(funcs, source, file, env, diagnostics),
-                            "is on_pop reachable if do_first is unreachable?"
-                        )?;
+                        let (on_pop, on_pop_has_unreachable) =
+                            on_pop.finalize(funcs, source, file, env, diagnostics)?;
                         has_unreachable |= on_pop_has_unreachable;
                         on_pop
                     },

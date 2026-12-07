@@ -136,7 +136,6 @@ fn remap(
     }
 
     // arrange the ouputs in the same order as the inputs
-    println!("intermediate: {intermediate:?}");
     if !intermediate.is_sorted()
         && !matches!(
             pats.iter().next(),
@@ -159,7 +158,6 @@ fn remap(
             })
             .collect();
         intermediate.sort_unstable();
-        println!("      sorted: {intermediate:?}");
     }
 
     // because there are no gaps, proving the list is sorted and unique is enough to prove it is an identity.
