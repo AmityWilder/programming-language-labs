@@ -7,7 +7,7 @@
 )]
 #![deny(unused_must_use, reason = "don't miss formatter errors")]
 
-use super::{EnvId, Value, mir};
+use super::{EnvId, Value, View, mir};
 use crate::{
     SYNTAX_STYLE_ANSI,
     exec::{
@@ -251,6 +251,17 @@ impl MirDisplay for mir::Expr {
     }
 }
 
+impl MirDisplay for View {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { start, count } = self;
+        write!(f, "[")?;
+        start.fmt(f)?;
+        f.write_str("; ")?;
+        count.fmt(f)?;
+        f.write_str("]")
+    }
+}
+
 impl MirDisplay for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -264,13 +275,7 @@ impl MirDisplay for Value {
             Self::Char(x) => x.fmt(f),
             Self::Text(x) => x.fmt(f),
             Self::Var(x) => x.fmt(f),
-            Self::View { start, count } => {
-                write!(f, "[")?;
-                start.fmt(f)?;
-                f.write_str("; ")?;
-                count.fmt(f)?;
-                f.write_str("]")
-            }
+            Self::View(x) => x.fmt(f),
         }
     }
 }

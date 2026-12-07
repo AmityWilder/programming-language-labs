@@ -22,7 +22,7 @@ impl std::fmt::Debug for Stack {
                 f.key_with(|f| write!(f, "sp={sp:#X}"));
                 f.value_with(|f| write!(f, "--- {fun:?} ---"));
             }
-            f.entry(&EnvId(i), x);
+            f.entry(&EnvId::new_unchecked(i, false), x);
         }
         f.finish()
     }

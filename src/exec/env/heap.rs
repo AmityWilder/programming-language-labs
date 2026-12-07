@@ -12,15 +12,15 @@ pub struct Heap {
 
 impl std::fmt::Debug for Heap {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use super::{EnvId, HEAP_FLAG};
+        use super::EnvId;
         let mut f = f.debug_map();
         let mut data = self.data.iter().enumerate();
         let mut freed = self.freed.iter().peekable();
         while let Some((i, x)) = data.next() {
             let (i, x) = if let Some(block) = freed.next_if(|block| block.start == i) {
                 f.key_with(|f| f.write_str("freed")).value(&Range {
-                    start: EnvId(HEAP_FLAG | block.start),
-                    end: EnvId(HEAP_FLAG | block.end),
+                    start: EnvId::new_unchecked(block.start, true),
+                    end: EnvId::new_unchecked(block.end, true),
                 });
                 if let Some(item) = std::iter::once((i, x))
                     .chain(data.by_ref())
@@ -33,13 +33,13 @@ impl std::fmt::Debug for Heap {
             } else {
                 (i, x)
             };
-            f.entry(&EnvId(HEAP_FLAG | i), x);
+            f.entry(&EnvId::new_unchecked(i, true), x);
         }
         // remaining
         for block in freed {
             f.key_with(|f| f.write_str("freed")).value(&Range {
-                start: EnvId(HEAP_FLAG | block.start),
-                end: EnvId(HEAP_FLAG | block.end),
+                start: EnvId::new_unchecked(block.start, true),
+                end: EnvId::new_unchecked(block.end, true),
             });
         }
         f.finish()

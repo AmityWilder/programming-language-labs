@@ -8,8 +8,8 @@ use std::range::Range;
 mod heap;
 mod stack;
 
-const HEAP_FLAG: usize = 1 << (usize::BITS - 1);
-const DATA_MASK: usize = !HEAP_FLAG;
+pub(super) const HEAP_FLAG: usize = 1 << (usize::BITS - 1);
+pub(super) const DATA_MASK: usize = !HEAP_FLAG;
 
 /// Runtime environment
 #[derive(Debug)]
@@ -29,8 +29,9 @@ impl Environment {
     /// Returns [`None`] on stack overflow
     pub fn rel_to_abs(&self, rel: EnvOffset) -> Option<EnvId> {
         let sp = self.stack.ptr;
-        if let Some(id) = sp.checked_add(rel.0) {
-            let id = EnvId(id);
+        if let Some(id) = rel
+            .into_id(EnvId::new(sp, false).expect("stack pointer should never set the heap flag"))
+        {
             if cfg!(feature = "debug_var_offsets") {
                 print!("{rel:?} + sp={sp:#X} -> {id:?} (");
                 if let Some(val) = self.get(id) {
@@ -52,22 +53,6 @@ impl Environment {
 
     pub fn debug_heap(&self) {
         println!("heap: {:#?}", self.heap);
-    }
-
-    fn stack(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
-        self.stack.data.iter()
-    }
-
-    fn stack_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
-        self.stack.data.iter_mut()
-    }
-
-    fn heap(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator + Clone {
-        self.heap.data.iter()
-    }
-
-    fn heap_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
-        self.heap.data.iter_mut()
     }
 
     /// Pushes a new stack frame that will pop when the closure returns
@@ -134,17 +119,8 @@ impl Environment {
             // create new
             #[cfg(all(debug_assertions, false))]
             println!("inserting");
-            let id = id.0;
-            let idx = id & DATA_MASK;
-            if (id & HEAP_FLAG) == 0 {
-                // stack
-                debug_assert!(
-                    idx >= self.stack.data.len(),
-                    "already tried to get_mut, so idx must not be within the heap"
-                );
-                self.stack.data.resize_with(idx, Value::default);
-                self.stack.data.push(value);
-            } else {
+            let (idx, is_heap) = id.split();
+            if is_heap {
                 // heap
                 debug_assert!(
                     idx >= self.heap.data.len(),
@@ -152,97 +128,39 @@ impl Environment {
                 );
                 self.heap.data.resize_with(idx, Value::default);
                 self.heap.data.push(value);
+            } else {
+                // stack
+                debug_assert!(
+                    idx >= self.stack.data.len(),
+                    "already tried to get_mut, so idx must not be within the heap"
+                );
+                self.stack.data.resize_with(idx, Value::default);
+                self.stack.data.push(value);
             }
         }
         #[cfg(all(debug_assertions, false))]
         println!(" env: {self:#?}");
     }
 
-    pub fn alloc(&mut self, size: usize) -> Range<EnvId> {
-        let Range { start, end } = self.heap.alloc(size);
-        Range {
-            start: EnvId(start | HEAP_FLAG),
-            end: EnvId(end | HEAP_FLAG),
-        }
-    }
-
-    pub fn realloc(&mut self, block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
-        let Range { start, end } = block;
-        debug_assert!((start.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        debug_assert!((end.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        let block = Range {
-            start: start.0 & DATA_MASK,
-            end: end.0 & DATA_MASK,
-        };
-        let Range { start, end } = self.heap.realloc(block, new_size);
-        Range {
-            start: EnvId(start | HEAP_FLAG),
-            end: EnvId(end | HEAP_FLAG),
-        }
-    }
-
-    pub fn shrink(&mut self, block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
-        let Range { start, end } = block;
-        debug_assert!((start.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        debug_assert!((end.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        let block = Range {
-            start: start.0 & DATA_MASK,
-            end: end.0 & DATA_MASK,
-        };
-        let Range { start, end } = self.heap.shrink(block, new_size);
-        Range {
-            start: EnvId(start | HEAP_FLAG),
-            end: EnvId(end | HEAP_FLAG),
-        }
-    }
-
-    pub fn grow(&mut self, block: Range<EnvId>, additional: usize) -> Range<EnvId> {
-        let Range { start, end } = block;
-        debug_assert!((start.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        debug_assert!((end.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        let block = Range {
-            start: start.0 & DATA_MASK,
-            end: end.0 & DATA_MASK,
-        };
-        let Range { start, end } = self.heap.grow(block, additional);
-        Range {
-            start: EnvId(start | HEAP_FLAG),
-            end: EnvId(end | HEAP_FLAG),
-        }
-    }
-
-    pub fn dealloc(&mut self, block: Range<EnvId>) {
-        let Range { start, end } = block;
-        debug_assert!((start.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        debug_assert!((end.0 & HEAP_FLAG) != 0, "should not free stack memory");
-        let block = Range {
-            start: start.0 & DATA_MASK,
-            end: end.0 & DATA_MASK,
-        };
-        self.heap.dealloc(block);
-    }
-
     pub fn get(&self, id: EnvId) -> Option<&Value> {
-        let id = id.0;
-        let idx = id & DATA_MASK;
-        if (id & HEAP_FLAG) == 0 {
-            // stack
-            self.stack().nth(idx)
-        } else {
+        let (idx, is_heap) = id.split();
+        if is_heap {
             // heap
-            self.heap().nth(idx)
+            self.heap.data.get(idx)
+        } else {
+            // stack
+            self.stack.data.get(idx)
         }
     }
 
     pub fn get_mut(&mut self, id: EnvId) -> Option<&mut Value> {
-        let id = id.0;
-        let idx = id & DATA_MASK;
-        if (id & HEAP_FLAG) == 0 {
-            // stack
-            self.stack_mut().nth(idx)
-        } else {
+        let (idx, is_heap) = id.split();
+        if is_heap {
             // heap
-            self.heap_mut().nth(idx)
+            self.heap.data.get_mut(idx)
+        } else {
+            // stack
+            self.stack.data.get_mut(idx)
         }
     }
 
@@ -294,5 +212,80 @@ impl Environment {
         } else {
             Ok(value)
         }
+    }
+
+    pub fn alloc(&mut self, size: usize) -> Range<EnvId> {
+        let Range { start, end } = self.heap.alloc(size);
+        debug_assert!(start <= end, "range should be ordered");
+        Range {
+            start: EnvId::new(start, true).expect("alloc should not exceed heap limit"),
+            end: EnvId::new(end, true).expect("alloc should not exceed heap limit"),
+        }
+    }
+
+    pub fn realloc(&mut self, block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
+        let Range { start, end } = block;
+        debug_assert!(start <= end, "range should be ordered");
+        debug_assert!(start.is_heap(), "should not free stack memory");
+        debug_assert!(end.is_heap(), "should not free stack memory");
+        let block = Range {
+            start: start.data(),
+            end: end.data(),
+        };
+        let Range { start, end } = self.heap.realloc(block, new_size);
+        Range {
+            start: EnvId::new(start, true).expect("realloc should not exceed heap limit"),
+            end: EnvId::new(end, true).expect("realloc should not exceed heap limit"),
+        }
+    }
+
+    pub fn shrink(&mut self, block: Range<EnvId>, new_size: usize) -> Range<EnvId> {
+        let Range { start, end } = block;
+        debug_assert!(start <= end, "range should be ordered");
+        debug_assert!(start.is_heap(), "should not free stack memory");
+        debug_assert!(end.is_heap(), "should not free stack memory");
+        let block = Range {
+            start: start.data(),
+            end: end.data(),
+        };
+        let Range { start, end } = self.heap.shrink(block, new_size);
+        Range {
+            start: EnvId::new_unchecked(start, true),
+            end: EnvId::new_unchecked(end, true),
+        }
+    }
+
+    pub fn grow(&mut self, block: Range<EnvId>, additional: usize) -> Range<EnvId> {
+        let Range { start, end } = block;
+        debug_assert!(start <= end, "range should be ordered");
+        debug_assert!(
+            start.is_heap(),
+            "should not free stack memory\n address: {start:?}"
+        );
+        debug_assert!(
+            end.is_heap(),
+            "should not free stack memory\n address: {end:?}"
+        );
+        let block = Range {
+            start: start.data(),
+            end: end.data(),
+        };
+        let Range { start, end } = self.heap.grow(block, additional);
+        Range {
+            start: EnvId::new(start, true).expect("grow should not exceed heap limit"),
+            end: EnvId::new(end, true).expect("grow should not exceed heap limit"),
+        }
+    }
+
+    pub fn dealloc(&mut self, block: Range<EnvId>) {
+        let Range { start, end } = block;
+        debug_assert!(start <= end, "range should be ordered");
+        debug_assert!(start.is_heap(), "should not free stack memory");
+        debug_assert!(end.is_heap(), "should not free stack memory");
+        let block = Range {
+            start: start.data(),
+            end: end.data(),
+        };
+        self.heap.dealloc(block);
     }
 }

@@ -34,6 +34,7 @@
     nonpoison_rwlock,
     char_to_u32,
     char_case,
+    step_trait,
 )]
 #![forbid(
     clippy::missing_safety_doc,

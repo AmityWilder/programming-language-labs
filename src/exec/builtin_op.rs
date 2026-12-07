@@ -1,6 +1,8 @@
 use crate::{
     error::fail::Failure,
-    exec::{ControlFlow, EnvId, Value, env::Environment, funcs::FuncTable, invalid_id, mir::Expr},
+    exec::{
+        ControlFlow, EnvId, Value, View, env::Environment, funcs::FuncTable, invalid_id, mir::Expr,
+    },
     lex::token::{keyword::Keyword, punc::Punctuation},
     spec_ops::{BitRotate as _, BitShift as _},
     types::{byte, flpt, none, sint, uint},
@@ -212,13 +214,12 @@ impl BuiltinOp {
                     Value::Char(s.remove(0))
                 }
             }
-            (Self::Incr, var @ &mut Value::View { start, count }) => {
-                if let Some(count) = count.checked_sub(1) {
-                    *var = Value::View {
-                        start: EnvId(start.0 + 1),
-                        count,
-                    };
-                    Value::Var(start)
+            (Self::Incr, Value::View(View { start, count })) => {
+                if let Some(n) = count.checked_sub(1) {
+                    let res = Value::Var(*start);
+                    *start = start.checked_add(1).expect("overflow"); // TODO: change this to an error
+                    *count = n;
+                    res
                 } else {
                     // already len 0
                     Value::None
@@ -244,11 +245,11 @@ impl BuiltinOp {
                     Value::None
                 }
             }
-            (Self::Decr, var @ &mut Value::View { start, count }) => {
-                if let Some(count) = count.checked_sub(1) {
+            (Self::Decr, Value::View(View { start, count })) => {
+                if let Some(n) = count.checked_sub(1) {
                     // count after subtraction is the index of the final item
-                    let end = EnvId(start.0 + count);
-                    *var = Value::View { start, count };
+                    let end = start.checked_add(n).expect("overflow"); // TODO: change this to an error
+                    *count = n;
                     Value::Var(end)
                 } else {
                     // already len 0
@@ -708,7 +709,7 @@ impl BuiltinOp {
                     Value::Char(ch) => ch.len_utf8(),
                     Value::Text(s) => s.len(),
                     Value::Var(_) => todo!("reference size"),
-                    Value::View { start: _, count } => count,
+                    Value::View(View { start: _, count }) => count,
 
                     x => todo!(
                         "error: incompatible: szof {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
@@ -1126,13 +1127,13 @@ impl BuiltinOp {
 
                             Value::Var(_) => unimplemented!("should have been unraveled"),
 
-                            Value::View { start, count } => {
+                            Value::View(View { start, count }) => {
                                 let arr = Range {
-                                    start: start.0,
-                                    end: start.0.checked_add(count).expect("malformed view"),
+                                    start,
+                                    end: start.checked_add(count).expect("malformed view"),
                                 };
                                 // TBD: what if the view represents a user-defined type?
-                                for id in arr.into_iter().map(EnvId) {
+                                for id in arr {
                                     // TODO: why does the mutable version accept EnvId but not the immutable version??
                                     let val = env
                                         .get_deref_mut(id)
@@ -1200,15 +1201,16 @@ impl BuiltinOp {
                 let Range { start, end } = env.alloc(count);
                 if cfg!(debug_assertions) {
                     debug_assert!(start <= end, "range should ordered");
-                    #[expect(clippy::arithmetic_side_effects)]
-                    let len = end.0 - start.0;
+                    let len = end
+                        .offset_from(start)
+                        .expect("allocated range should be valid");
                     debug_assert_eq!(len, count, "allocation should be the requested size");
                 }
-                Value::View { start, count }
+                Value::View(View { start, count })
             }
 
             Self::Rsz => {
-                let [Value::View { start, count }, Value::Uint(new_count)] =
+                let [Value::View(View { start, count }), Value::Uint(new_count)] =
                     <[_; 2]>::try_from(args).expect("bad argcount")
                 else {
                     unimplemented!("should be guaranteed by static analysis");
@@ -1217,26 +1219,27 @@ impl BuiltinOp {
                     // TODO: extract this into a method
                     Range {
                         start,
-                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                        end: start.checked_add(count).expect("malformed view"),
                     },
                     new_count,
                 );
                 // HACK: copied from Self::New
                 if cfg!(debug_assertions) {
                     debug_assert!(start <= end, "range should ordered");
-                    #[expect(clippy::arithmetic_side_effects)]
-                    let len = end.0 - start.0;
+                    let len = end
+                        .offset_from(start)
+                        .expect("allocated range should be valid");
                     debug_assert_eq!(len, new_count, "allocation should be the requested size");
                 }
-                Value::View {
+                Value::View(View {
                     start,
                     count: new_count,
-                }
+                })
             }
 
             Self::Gro => {
                 // HACK: this is mostly copied from Self::Rsz
-                let [Value::View { start, count }, Value::Uint(additional)] =
+                let [Value::View(View { start, count }), Value::Uint(additional)] =
                     <[_; 2]>::try_from(args).expect("bad argcount")
                 else {
                     unimplemented!("should be guaranteed by static analysis");
@@ -1247,31 +1250,32 @@ impl BuiltinOp {
                     // TODO: extract this into a method
                     Range {
                         start,
-                        end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                        end: start.checked_add(count).expect("malformed view"),
                     },
                     additional,
                 );
                 // HACK: copied from Self::New
                 if cfg!(debug_assertions) {
                     debug_assert!(start <= end, "range should ordered");
-                    #[expect(clippy::arithmetic_side_effects)]
-                    let len = end.0 - start.0;
+                    let len = end
+                        .offset_from(start)
+                        .expect("allocated range should be valid");
                     debug_assert_eq!(len, new_count, "allocation should be the requested size");
                 }
-                Value::View {
+                Value::View(View {
                     start,
                     count: new_count,
-                }
+                })
             }
 
             Self::Del => {
-                let [Value::View { start, count }] =
+                let [Value::View(View { start, count })] =
                     <[_; 1]>::try_from(args).expect("bad argcount")
                 else {
                     unimplemented!("should be guaranteed by static analysis");
                 };
                 env.dealloc(Range {
-                    end: EnvId(start.0.checked_add(count).expect("malformed view")),
+                    end: start.checked_add(count).expect("malformed view"),
                     start,
                 });
                 Value::None
@@ -1291,14 +1295,12 @@ impl BuiltinOp {
                         }
                     }
 
-                    (Value::View { start, count }, Value::Uint(i)) => {
+                    (Value::View(View { start, count }), Value::Uint(i)) => {
                         if i < count {
-                            assert!(start.0.checked_add(count).is_some(), "malformed view");
-                            #[expect(
-                                clippy::arithmetic_side_effects,
-                                reason = "`i <= count` and `start + count` is valid, so `start + i` must be"
-                            )]
-                            Value::Var(EnvId(start.0 + i))
+                            assert!(start.checked_add(count).is_some(), "malformed view");
+                            Value::Var(start.checked_add(i).expect(
+                                "`i < count` and `start + count` is valid, so `start + i` must be",
+                            ))
                         } else {
                             return ControlFlow::Err(Failure::OutOfBounds { len: count, idx: i });
                         }

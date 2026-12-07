@@ -95,12 +95,14 @@ impl<T> std::ops::Try for Reach<T> {
 #[expect(clippy::unused_self, reason = "will be used in the future")]
 impl StaticEnvironment {
     fn get_env_id(&self, id: VarId) -> EnvOffset {
-        EnvOffset(
+        EnvOffset::new(
             self.get_decl(id)
                 .and_then(|(_, rel)| rel)
                 .unwrap_or_else(|| panic!("expected a variable ID: {id:?}"))
                 .get(),
         )
+        // TODO: make this an error
+        .expect("invalid ID")
     }
 
     const fn get_lbl_id(&self, id: LabelId) -> LblId {

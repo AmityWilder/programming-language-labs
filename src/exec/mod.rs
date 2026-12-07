@@ -23,23 +23,182 @@ macro_rules! invalid_id {
 }
 use invalid_id;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct EnvId(pub usize);
+mod env_id {
+    use crate::exec::env::{DATA_MASK, HEAP_FLAG};
 
-impl std::fmt::Debug for EnvId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var[{:#X}]", self.0)
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+    pub struct EnvId(usize);
+
+    impl EnvId {
+        pub const fn new(id: usize, is_heap: bool) -> Option<Self> {
+            if (id & HEAP_FLAG) == 0 {
+                Some(Self::new_unchecked(id, is_heap))
+            } else {
+                None
+            }
+        }
+
+        pub const fn new_unchecked(mut id: usize, is_heap: bool) -> Self {
+            debug_assert!((id & HEAP_FLAG) == 0, "invalid base ID");
+            if is_heap {
+                id |= HEAP_FLAG;
+            }
+            Self(id)
+        }
+
+        pub const fn is_stack(self) -> bool {
+            (self.0 & HEAP_FLAG) == 0
+        }
+
+        pub const fn is_heap(self) -> bool {
+            !self.is_stack()
+        }
+
+        pub const fn data(self) -> usize {
+            self.0 & DATA_MASK
+        }
+
+        pub const fn split(self) -> (usize, bool) {
+            (self.data(), self.is_heap())
+        }
+
+        pub const fn checked_add(self, n: usize) -> Option<Self> {
+            // TODO: optimize
+            let was_heap = self.is_heap();
+            if let Some(id) = self.0.checked_add(n)
+                && let res = Self(id)
+                && res.is_heap() == was_heap
+            {
+                Some(res)
+            } else {
+                None
+            }
+        }
+
+        pub const fn checked_sub(self, n: usize) -> Option<Self> {
+            // TODO: optimize
+            let was_heap = self.is_heap();
+            if let Some(id) = self.0.checked_sub(n)
+                && let res = Self(id)
+                && res.is_heap() == was_heap
+            {
+                Some(res)
+            } else {
+                None
+            }
+        }
+
+        pub const fn offset_from(self, origin: Self) -> Option<usize> {
+            let (Self(dest), Self(origin)) = (self, origin);
+            if ((dest ^ origin) & HEAP_FLAG) == 0 {
+                dest.checked_sub(origin)
+            } else {
+                None
+            }
+        }
+    }
+
+    impl std::iter::Step for EnvId {
+        fn steps_between(start: &Self, end: &Self) -> (usize, Option<usize>) {
+            end.offset_from(*start)
+                .map_or((usize::MAX, None), |len| (len, Some(len)))
+        }
+
+        /// # Safety
+        /// `start + count` must not overflow [`DATA_MASK`]
+        unsafe fn forward_unchecked(start: Self, count: usize) -> Self {
+            debug_assert!(
+                start.checked_add(count).is_some(),
+                "safety contract broken\
+                \n start: {start:?}\
+                \n count: {count}"
+            );
+            // SAFETY: caller must uphold safety contract
+            Self(unsafe { start.0.unchecked_add(count) })
+        }
+
+        fn forward_checked(start: Self, count: usize) -> Option<Self> {
+            start.checked_add(count)
+        }
+
+        fn forward_overflowing(start: Self, count: usize) -> (Self, bool) {
+            if let Some(x) = start.checked_add(count) {
+                (x, false)
+            } else {
+                (start, true)
+            }
+        }
+
+        /// # Safety
+        /// `start` must be at least `count`
+        unsafe fn backward_unchecked(start: Self, count: usize) -> Self {
+            debug_assert!(
+                start.checked_sub(count).is_some(),
+                "safety contract broken\
+                \n start: {start:?}\
+                \n count: {count}"
+            );
+            // SAFETY: caller must uphold safety contract
+            Self(unsafe { start.0.unchecked_sub(count) })
+        }
+
+        fn backward_checked(start: Self, count: usize) -> Option<Self> {
+            start.checked_sub(count)
+        }
+
+        fn backward_overflowing(start: Self, count: usize) -> (Self, bool) {
+            if let Some(x) = start.checked_add(count) {
+                (x, false)
+            } else {
+                (start, true)
+            }
+        }
+    }
+
+    impl std::fmt::Debug for EnvId {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let (data, is_heap) = self.split();
+            write!(
+                f,
+                "var[{}:{data:#X}]",
+                if is_heap { "heap" } else { "stack" }
+            )
+        }
+    }
+
+    /// Should NEVER point to the heap!
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+    pub struct EnvOffset(usize);
+
+    impl EnvOffset {
+        pub const fn new(id: usize) -> Option<Self> {
+            if (id & HEAP_FLAG) == 0 {
+                Some(Self(id))
+            } else {
+                None
+            }
+        }
+
+        pub const fn new_unchecked(id: usize) -> Self {
+            debug_assert!(
+                (id & HEAP_FLAG) == 0,
+                "EnvOffset should should not cross stack/heap boundary"
+            );
+            Self(id)
+        }
+
+        pub const fn into_id(self, origin: EnvId) -> Option<EnvId> {
+            origin.checked_add(self.0)
+        }
+    }
+
+    impl std::fmt::Debug for EnvOffset {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "var[sp+{:#X}]", self.0)
+        }
     }
 }
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct EnvOffset(pub usize);
-
-impl std::fmt::Debug for EnvOffset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "var[sp+{:#X}]", self.0)
-    }
-}
+pub use env_id::{EnvId, EnvOffset};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FunId(pub usize);
@@ -231,6 +390,30 @@ impl<T: Default, U, E> Default for ControlFlow<E, T, U> {
 
 // TODO: make distinct types for literal vs runtime values
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct View {
+    start: EnvId,
+    count: usize,
+}
+
+impl std::fmt::Debug for View {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const OVERFLOW_ELIPSIS: usize = 4;
+        let &Self { start, count } = self;
+        f.write_str("view")?;
+        let mut f = f.debug_list();
+        if count <= OVERFLOW_ELIPSIS {
+            f.entries((0..count).map(|i| start.checked_add(i).expect("invalid view length")));
+        } else {
+            f.entry(&start);
+            f.entry(&start.checked_add(1).expect("invalid view length"));
+            f.entry(&std::range::RangeFull);
+            f.entry(&start.checked_add(count).expect("invalid view length"));
+        }
+        f.finish()
+    }
+}
+
 #[derive(Clone, PartialEq, PartialOrd, Default)]
 pub enum Value {
     #[default]
@@ -248,10 +431,7 @@ pub enum Value {
     Var(EnvId),
 
     /// Technically also a reference
-    View {
-        start: EnvId,
-        count: usize,
-    },
+    View(View),
 }
 
 impl std::fmt::Debug for Value {
@@ -267,25 +447,7 @@ impl std::fmt::Debug for Value {
             Self::Char(x) => write!(f, "char({x:?})"),
             Self::Text(x) => write!(f, "text({x:?})"),
             Self::Var(id) => write!(f, "ref@({id:?})"),
-            &Self::View { start, count } => {
-                const OVERFLOW_ELIPSIS: usize = 4;
-                f.write_str("view")?;
-                let mut f = f.debug_list();
-                if count <= OVERFLOW_ELIPSIS {
-                    f.entries(
-                        (0..count)
-                            .map(|i| EnvId(start.0.checked_add(i).expect("invalid view length"))),
-                    );
-                } else {
-                    f.entry(&start);
-                    f.entry(&EnvId(start.0.checked_add(1).expect("invalid view length")));
-                    f.entry(&std::range::RangeFull);
-                    f.entry(&EnvId(
-                        start.0.checked_add(count).expect("invalid view length"),
-                    ));
-                }
-                f.finish()
-            }
+            Self::View(x) => x.fmt(f),
         }
     }
 }
