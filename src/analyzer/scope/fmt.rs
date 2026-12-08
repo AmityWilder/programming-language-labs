@@ -337,8 +337,9 @@ impl<S: hir::HirPass> HirDisplay for hir::GenericParam<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(inner) = self;
-        inner.fmt(source, file, env, f)
+        match self {
+            Self::Type(inner) => inner.fmt(source, file, env, f),
+        }
     }
 }
 

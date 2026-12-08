@@ -578,7 +578,9 @@ pub type UnlinkedTypename = UnlinkedVar;
 pub struct LinkedTypename(pub TypeId);
 
 #[derive(Debug)]
-pub struct GenericParam<S: HirPass>(pub S::ItemDcl);
+pub enum GenericParam<S: HirPass> {
+    Type(S::ItemDcl),
+}
 
 impl<V, S: HirPass> TreeWalk<V, S> for GenericParam<S>
 where
@@ -586,16 +588,20 @@ where
 {
     type Output = GenericParam<V::Output>;
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        visitor.visit_item_dcl(self.0).map(GenericParam)
+        match self {
+            Self::Type(x) => visitor.visit_item_dcl(x).map(GenericParam::Type),
+        }
     }
 }
 
-impl From<RelSpan> for GenericParam<UnlinkedPass> {
-    fn from(ident: RelSpan) -> Self {
-        Self(UnlinkedDecl {
-            kind: ItemKind::TypeParam,
-            ident,
-        })
+impl From<ast::GenericParam> for GenericParam<UnlinkedPass> {
+    fn from(value: ast::GenericParam) -> Self {
+        match value {
+            ast::GenericParam::Type(ident) => Self::Type(UnlinkedDecl {
+                kind: ItemKind::TypeParam,
+                ident,
+            }),
+        }
     }
 }
 

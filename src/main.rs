@@ -252,6 +252,11 @@ pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::n
         foreground: Rgb(0x9c, 0xdc, 0xfe),
         underline: true
     },
+    uniform: {
+        foreground: Rgb(0x9c, 0xdc, 0xfe),
+        bold: true,
+        underline: true
+    },
     field: {
         foreground: Rgb(0x9c, 0xdc, 0xfe),
         underline: true
