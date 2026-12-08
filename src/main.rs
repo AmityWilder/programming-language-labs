@@ -568,12 +568,12 @@ impl Default for Cli {
             scanner_tokens: false,
             scanner_highlight: false,
             preproc_tokens: false,
-            preproc_highlight: needs_review!(false, "should not be default!"),
+            preproc_highlight: false,
             dbg_ast: false,
             semantic_highlight: true,
             dbg_hir: false,
             dbg_mir: needs_review!(true, "should not be default!"),
-            do_eval: true,
+            do_eval: true, // TODO: this doesn't actually impact anything right now. fix that.
             echo_exprs: false,
             print_errors: true,
         }
