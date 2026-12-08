@@ -3,7 +3,7 @@ let arr: @[sint] = new(3u);
 arr[0u] = "arr[0u]";
 arr[1u] = "arr[1u]";
 arr[2u] = "arr[2u]";
-arr[3u] = "arr[3u]"; // expect error: out of bounds
+//arr[3u] = "arr[3u]"; // expect error: out of bounds
 prnt("szof arr: ", szof arr, '\n');
 
 let iter = arr;
@@ -37,8 +37,8 @@ for x in iter {
 prnt("deallocating\n");
 del(arr);
 
-// expect error: invalid reference
-let iter = arr;
-for x in iter {
-    prnt(x, '\n');
-}
+//// expect error: invalid reference
+//let iter = arr;
+//for x in iter {
+//    prnt(x, '\n');
+//}

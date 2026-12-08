@@ -1250,14 +1250,7 @@ fn load_module<'name>(
     load_file(path, is_std).map_err(LoadModError::Fs)
 }
 
-fn main() {
-    let config = match Cli::parse_from_env() {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return;
-        }
-    };
+fn source_map_with_stdlib() -> SourceMap {
     let mut source_map = SourceMap::new();
     source_map.push(
         SourceCode::new(
@@ -1275,7 +1268,22 @@ fn main() {
         )
         .expect("standard library should not be valid"),
     );
+    source_map
+}
 
+fn load_source_paths(config: &Cli, source_map: &mut SourceMap) {
+    for source_path in &config.source_paths {
+        match load_file(source_path.clone(), false) {
+            Ok(code) => {
+                source_map.push(code);
+            }
+            Err(e) => eprintln!("error: {e}"),
+        }
+    }
+}
+
+fn run_with_cfg(config: &Cli) {
+    let mut source_map = source_map_with_stdlib();
     let mut diagnostics = Vec::new();
     if config.source_paths.is_empty() {
         // interactive
@@ -1295,18 +1303,22 @@ fn main() {
                 Err(e) => eprintln!("failed to read source code: {e}"),
             }
 
-            compile_and_run(&mut source_map, &config, &mut diagnostics);
+            compile_and_run(&mut source_map, config, &mut diagnostics);
         }
     } else {
         // from file
-        for source_path in &config.source_paths {
-            match load_file(source_path.clone(), false) {
-                Ok(code) => {
-                    source_map.push(code);
-                }
-                Err(e) => eprintln!("error: {e}"),
-            }
-        }
-        compile_and_run(&mut source_map, &config, &mut diagnostics);
+        load_source_paths(config, &mut source_map);
+        compile_and_run(&mut source_map, config, &mut diagnostics);
     }
+}
+
+fn main() {
+    let config = match Cli::parse_from_env() {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return;
+        }
+    };
+    run_with_cfg(&config);
 }
