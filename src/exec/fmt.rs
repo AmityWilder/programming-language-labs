@@ -228,10 +228,7 @@ impl MirDisplay for (Option<FunId>, &mir::Func) {
         write!(
             f,
             ") -> {} ",
-            SYNTAX_STYLE_ANSI
-                .read()
-                .typename
-                .style("{the MIR is unaware of types}")
+            SYNTAX_STYLE_ANSI.read().typename.style("__auto__")
         )?;
         body.fmt(f)
     }
