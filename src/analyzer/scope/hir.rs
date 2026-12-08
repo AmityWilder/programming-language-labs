@@ -2273,7 +2273,7 @@ impl From<ast::ExprStmt> for ExprStmt<UnlinkedPass> {
 pub struct IfStmt<S: HirPass> {
     pub pred: Expr<S>,
     pub then: BlockStmt<S>,
-    pub or: Option<Box<OrStmt<S>>>,
+    pub or: Option<Box<BlockExpr<S>>>,
 }
 
 impl From<ast::IfStmt> for IfStmt<UnlinkedPass> {
@@ -2293,22 +2293,7 @@ impl From<ast::IfStmt> for IfStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Walkable)]
-pub enum OrStmt<S: HirPass> {
-    More(IfStmt<S>),
-    Last(BlockStmt<S>),
-}
-
-impl From<ast::OrBody> for OrStmt<UnlinkedPass> {
-    fn from(value: ast::OrBody) -> Self {
-        match value {
-            ast::OrBody::More(inner) => Self::More(inner.into()),
-            ast::OrBody::Last(inner) => Self::Last(inner.into()),
-        }
-    }
-}
-
-impl From<ast::OrStmt> for OrStmt<UnlinkedPass> {
+impl From<ast::OrStmt> for BlockExpr<UnlinkedPass> {
     fn from(ast::OrStmt { kw: _, body }: ast::OrStmt) -> Self {
         body.into()
     }

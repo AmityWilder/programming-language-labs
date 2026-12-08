@@ -434,15 +434,6 @@ impl LispDisplay for ast::OrStmt {
     }
 }
 
-impl LispDisplay for ast::OrBody {
-    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::More(inner) => inner.fmt(source, f),
-            Self::Last(inner) => inner.fmt(source, f),
-        }
-    }
-}
-
 impl LispDisplay for ast::PickStmt {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {

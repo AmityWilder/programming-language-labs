@@ -1265,7 +1265,8 @@ enum IfStmtIntoIter<S: hir::HirPass> {
     #[default]
     None,
     More(hir::IfStmt<S>),
-    Last(hir::BlockStmt<S>),
+    /// Excluding `If` variant
+    Last(hir::BlockExpr<S>),
 }
 
 impl<S: hir::HirPass> IfStmtIntoIter<S> {
@@ -1274,8 +1275,12 @@ impl<S: hir::HirPass> IfStmtIntoIter<S> {
     }
 
     /// Will always return [`None`] if there are more cases remaining
-    fn default_case(self) -> Option<hir::BlockStmt<S>> {
+    fn default_case(self) -> Option<hir::BlockExpr<S>> {
         if let Self::Last(x) = self {
+            debug_assert!(
+                !matches!(x, hir::BlockExpr::If(_)),
+                "Last should not be an if statment"
+            );
             Some(x)
         } else {
             None
@@ -1295,8 +1300,13 @@ impl<S: hir::HirPass> Iterator for IfStmtIntoIter<S> {
             let hir::IfStmt { pred, then, or } = x;
             if let Some(or) = or {
                 *self = match *or {
-                    hir::OrStmt::More(x) => Self::More(x),
-                    hir::OrStmt::Last(x) => Self::Last(x),
+                    hir::BlockExpr::If(x) => Self::More(*x),
+                    x @ (hir::BlockExpr::Pick(_)
+                    | hir::BlockExpr::Loop(_)
+                    | hir::BlockExpr::Cord(_)
+                    | hir::BlockExpr::Rep(_)
+                    | hir::BlockExpr::For(_)
+                    | hir::BlockExpr::Block(_)) => Self::Last(x),
                 };
             } else {
                 // already handled by `take`
@@ -1344,7 +1354,20 @@ impl Finalize for hir::IfStmt<hir::FinalPass> {
             cases.push(mir::Case {
                 pred: mir::Expr::Literal(Value::Bool(true)),
                 // TODO: investigate further optimizations regarding unreachable
-                then: default.finalize(funcs, source, file, env, diagnostics)?.0,
+                then: default
+                    .finalize(funcs, source, file, env, diagnostics)?
+                    .map(|x| {
+                        if let mir::BlockExpr::Block(block) = x {
+                            block
+                        } else {
+                            mir::Block {
+                                stmts: Box::default(),
+                                out: Some(Box::new(mir::Expr::Block(Box::new(x)))),
+                            }
+                        }
+                    })
+                    .reachable()
+                    .unwrap_or_default(),
             });
         }
         Ok(Reachable(mir::Branch::Cases(mir::Cases {

@@ -1090,7 +1090,7 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                         SYNTAX_STYLE_ANSI
                             .read()
                             .language_variable
-                            .style("{pick argument}"),
+                            .style("__pick_arg__"),
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal

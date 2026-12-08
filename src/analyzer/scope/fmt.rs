@@ -1444,21 +1444,6 @@ impl<S: hir::HirPass> HirDisplay for hir::IfStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::OrStmt<S> {
-    fn fmt(
-        &self,
-        source: &SourceMap,
-        file: FileId,
-        env: &ScopeEnvironment,
-        f: &mut fmt::Formatter<'_>,
-    ) -> fmt::Result {
-        match self {
-            hir::OrStmt::More(inner) => inner.fmt(source, file, env, f),
-            hir::OrStmt::Last(inner) => inner.fmt(source, file, env, f),
-        }
-    }
-}
-
 impl<S: hir::HirPass> HirDisplay for hir::PickExpr<S> {
     fn fmt(
         &self,

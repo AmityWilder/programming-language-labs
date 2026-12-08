@@ -1533,21 +1533,11 @@ impl Expectable for Expr {
     const EXPECTED: ExpectedToken = ExpectedToken::Expr;
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum OrBody {
-    More(IfStmt),
-    Last(BlockStmt),
-}
-
-impl Expectable for OrBody {
-    const EXPECTED: ExpectedToken = ExpectedToken::BlockOrIf;
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct OrStmt {
     /// `or`
     pub kw: RelSpan,
-    pub body: OrBody,
+    pub body: BlockExpr,
 }
 
 impl AstNode for OrStmt {

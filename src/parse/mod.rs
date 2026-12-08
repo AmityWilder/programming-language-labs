@@ -995,27 +995,20 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "if_statement", x))
     }
 
-    /// `or_statement -> "or" or_body`
+    /// `or_statement -> "or" block_expression`
     pub fn or_statement(&mut self) -> Option<Result<ast::OrStmt>> {
         push_parse_call!(self, "or_statement");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
                 Ok(ast::OrStmt {
                     kw,
-                    body: self.or_body()?,
+                    body: self
+                        .block_expression()
+                        // TODO: change error to reflect broader capabilities
+                        .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockOrIf))?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "or_statement", x))
-    }
-
-    /// `or_body -> if_statement | block_statement`
-    pub fn or_body(&mut self) -> Result<ast::OrBody> {
-        push_parse_call!(self, "or_body");
-        self.if_statement()
-            .map_inner(ast::OrBody::More)
-            .or_else(|| self.block_statement().map_inner(ast::OrBody::Last))
-            .ok_or_unexpected(self)
-            .inspect_always(|x| pop_parse_call!(self, "or_body", x))
     }
 
     /// `loop_block -> ( scope_label )? loop_block1`
@@ -1323,9 +1316,18 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "assign", x))
     }
 
-    /// `expression -> if_statement | pick_statement | loop_block | block_statement | or`
+    /// `expression -> block_expression | or`
     pub fn expression(&mut self) -> Result<ast::Expr> {
         push_parse_call!(self, "expression");
+        self.block_expression()
+            .map_inner(ast::Expr::Block)
+            .unwrap_or_else(|| self.or())
+            .inspect_always(|x| pop_parse_call!(self, "expression", x))
+    }
+
+    /// `expression -> if_statement | pick_statement | loop_block | block_statement`
+    pub fn block_expression(&mut self) -> Option<Result<ast::BlockExpr>> {
+        push_parse_call!(self, "block_expression");
         self.if_statement()
             .map_inner(|x| ast::BlockExpr::If(Box::new(x)))
             .or_else(|| {
@@ -1337,9 +1339,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     .map_inner(|x| ast::BlockExpr::Loop(Box::new(x)))
             })
             .or_else(|| self.block_statement().map_inner(ast::BlockExpr::Block))
-            .map_inner(ast::Expr::Block)
-            .unwrap_or_else(|| self.or())
-            .inspect_always(|x| pop_parse_call!(self, "expression", x))
+            .inspect_always(|x| pop_parse_call!(self, "block_expression", x))
     }
 
     /// `or -> xor ( ("|" | "!|") xor )*`

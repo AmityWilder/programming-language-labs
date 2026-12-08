@@ -77,17 +77,19 @@ fun tokenize(code: text) -> @[Token] {
                 if ch == '"' { done; } // break out of the `for` loop
                 // no `or` case putting `ch` back in because we want to include the closing-`"` delimiter
             }
-        } or if first == ';' | first == '='
-            | first == '+' | first == '-' | first == '*' | first == ','
-            | first == '!' | first == '|' | first == '&' | first == '^'
-            | first == '>' | first == '<' | first == '{' | first == '}'
-            | first == '[' | first == ']' | first == '(' | first == ')'
-        {
-            kind = \punc;
-            // TODO: multi-character punctuation
-        } or {
-            kind = \invalid;
-            // invalid always takes only one character
+        } or pick first {
+            ';' | '='
+            | '+' | '-' | '*' | ','
+            | '!' | '|' | '&' | '^'
+            | '>' | '<' | '{' | '}'
+            | '[' | ']' | '(' | ')' => {
+                kind = \punc
+                // TODO: multi-character punctuation
+            }
+            or _ => {
+                kind = \invalid;
+                // invalid always takes only one character
+            }
         }
         \assert{!!kind}{"should have assigned a kind by this point\n lexeme: " + lexeme}
         // grow `tokens` by 1 element (1 unit for the text field, 1 unit for the byte field)

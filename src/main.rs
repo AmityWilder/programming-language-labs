@@ -1165,10 +1165,18 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
                 .begin()
         );
         println!();
-        if let Err(e) = std::fs::File::create_new(std::path::Path::new("a.obj"))
-            .and_then(|mut file| prgm.serialize(&mut file))
+        if let Some(obj) = config
+            .source_paths
+            .iter()
+            .find(|path| path.extension().is_some_and(|x| x == "obj"))
         {
-            eprintln!("failed to serialize output: {e}");
+            if let Err(e) =
+                std::fs::File::create_new(obj).and_then(|mut file| prgm.serialize(&mut file))
+            {
+                eprintln!("failed to serialize output: {e}");
+            } else {
+                println!("saved program object to {}", obj.display());
+            }
         }
         if let Err(e) = run_program(&prgm) {
             eprintln!("runtime error: {e}");
@@ -1281,7 +1289,10 @@ fn source_map_with_stdlib() -> SourceMap {
 }
 
 fn load_source_paths(config: &Cli, source_map: &mut SourceMap) {
-    for source_path in &config.source_paths {
+    for source_path in config.source_paths.iter().filter(|path| {
+        path.extension()
+            .is_some_and(|x| x == "bats" || x == "bs" || x == "batscript")
+    }) {
         match load_file(source_path.clone(), false) {
             Ok(code) => {
                 source_map.push(code);
