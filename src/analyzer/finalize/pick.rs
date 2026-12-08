@@ -167,7 +167,8 @@ fn remap(
 
 fn range_len<T: std::iter::Step>(range: RangeInclusive<T>) -> usize {
     let (_, n) = T::steps_between(&range.start, &range.last);
-    n.unwrap_or_else(|| todo!("error: range exceeds limit"))
+    n.and_then(|n| n.checked_add(1))
+        .unwrap_or_else(|| todo!("error: range exceeds limit"))
 }
 
 fn transformer(

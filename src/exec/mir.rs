@@ -373,7 +373,7 @@ impl Cases {
                     }
                 }
                 actual => panic!("expected bool, found {actual:?}; {STATIC_GUARANTEE}"),
-            };
+            }
         }
         ControlFlow::Ok(Value::None)
     }
