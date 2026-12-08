@@ -1,21 +1,10 @@
-def \min_fun($name $type)
-{// TODO: make this generic
-fun $name(a: $type, b: $type) -> $type { if a < b { a } or { b } }}
+mod vec;
 
-def \max_fun($name $type)
-{// TODO: make this generic
-fun $name(a: $type, b: $type) -> $type { if b < a { a } or { b } }}
+// TODO: replace `nevr` with generic
+fun min(a: nevr, b: nevr) -> nevr { if a < b { a } or { b } }
 
-\min_fun{min_byte}{byte}
-\max_fun{max_byte}{byte}
-\min_fun{min_uint}{uint}
-\max_fun{max_uint}{uint}
-\min_fun{min_sint}{sint}
-\max_fun{max_sint}{sint}
-\min_fun{min_flpt}{flpt}
-\max_fun{max_flpt}{flpt}
-\min_fun{min_char}{char}
-\max_fun{max_char}{char}
+// TODO: replace `nevr` with generic
+fun max(a: nevr, b: nevr) -> nevr { if b < a { a } or { b } }
 
 fun debug_heap()  { /* language-defined */ }
 fun debug_stack() { /* language-defined */ }

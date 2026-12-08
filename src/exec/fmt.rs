@@ -404,7 +404,7 @@ impl MirDisplay for mir::Operation {
         let Self { what, args } = self;
         match what {
             mir::Callable::Builtin(op) => {
-                enum Nary {
+                enum Arity {
                     Nullary,
                     UnaryPre,
                     UnaryPost,
@@ -416,18 +416,19 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Inpt
                     | mir::BuiltinOp::__DbgEnv
                     | mir::BuiltinOp::__DbgStack
-                    | mir::BuiltinOp::__DbgHeap => Nary::Nullary,
+                    | mir::BuiltinOp::__DbgHeap => Arity::Nullary,
 
                     mir::BuiltinOp::Exists
                     | mir::BuiltinOp::Not
                     | mir::BuiltinOp::Neg
-                    | mir::BuiltinOp::Szof => Nary::UnaryPre,
+                    | mir::BuiltinOp::Ref
+                    | mir::BuiltinOp::Szof => Arity::UnaryPre,
 
                     mir::BuiltinOp::Incr
                     | mir::BuiltinOp::Decr
                     | mir::BuiltinOp::Coalesce
                     | mir::BuiltinOp::Convert(_, _)
-                    | mir::BuiltinOp::Transmute(_) => Nary::UnaryPost,
+                    | mir::BuiltinOp::Transmute(_) => Arity::UnaryPost,
 
                     mir::BuiltinOp::Assign
                     | mir::BuiltinOp::AndAssign
@@ -467,9 +468,9 @@ impl MirDisplay for mir::Operation {
                     | mir::BuiltinOp::Shl
                     | mir::BuiltinOp::Shr
                     | mir::BuiltinOp::Rotl
-                    | mir::BuiltinOp::Rotr => Nary::Binary,
+                    | mir::BuiltinOp::Rotr => Arity::Binary,
 
-                    mir::BuiltinOp::Index | mir::BuiltinOp::Slice => Nary::Subscript,
+                    mir::BuiltinOp::Index | mir::BuiltinOp::Slice => Arity::Subscript,
 
                     mir::BuiltinOp::Prnt
                     | mir::BuiltinOp::Read
@@ -478,7 +479,7 @@ impl MirDisplay for mir::Operation {
                     | mir::BuiltinOp::Rsz
                     | mir::BuiltinOp::Gro
                     | mir::BuiltinOp::Del
-                    | mir::BuiltinOp::Call => Nary::Call,
+                    | mir::BuiltinOp::Call => Arity::Call,
                 };
                 let sym = match op {
                     mir::BuiltinOp::Convert(_, _) => Punctuation::Convert.as_str(),
@@ -537,7 +538,8 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Shr => Punctuation::Shr.as_str(),
                     mir::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
                     mir::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
-                    mir::BuiltinOp::Call => "call",
+                    mir::BuiltinOp::Call => "__call",
+                    mir::BuiltinOp::Ref => Punctuation::Ref.as_str(),
                     mir::BuiltinOp::__DbgEnv => "__dbg_env",
                     mir::BuiltinOp::__DbgStack => "__dbg_stack",
                     mir::BuiltinOp::__DbgHeap => "__dbg_heap",
@@ -611,23 +613,24 @@ impl MirDisplay for mir::Operation {
                         mir::BuiltinOp::Shr => TokenEq::Punctuation(Punctuation::Shr),
                         mir::BuiltinOp::Rotl => TokenEq::Punctuation(Punctuation::Rotl),
                         mir::BuiltinOp::Rotr => TokenEq::Punctuation(Punctuation::Rotr),
+                        mir::BuiltinOp::Ref => TokenEq::Punctuation(Punctuation::Ref),
                     }
                     .syntax()
                 };
                 let sym_style = &SYNTAX_STYLE_ANSI.read()[sym_syn];
                 match arity {
-                    Nary::Nullary => {
+                    Arity::Nullary => {
                         let [] = args else { return Err(fmt::Error) };
                         write!(f, "{}", sym_style.style(sym))
                     }
-                    Nary::UnaryPre => {
+                    Arity::UnaryPre => {
                         let [x] = args else { return Err(fmt::Error) };
                         write!(f, "{}", sym_style.style(sym))?;
                         f.write_char('(')?;
                         x.fmt(f)?;
                         f.write_char(')')
                     }
-                    Nary::UnaryPost => {
+                    Arity::UnaryPost => {
                         let [x] = args else { return Err(fmt::Error) };
                         f.write_char('(')?;
                         x.fmt(f)?;
@@ -681,7 +684,7 @@ impl MirDisplay for mir::Operation {
                             _ => Ok(()),
                         }
                     }
-                    Nary::Binary => {
+                    Arity::Binary => {
                         let [a, b] = args else { return Err(fmt::Error) };
                         f.write_char('(')?;
                         a.fmt(f)?;
@@ -691,14 +694,14 @@ impl MirDisplay for mir::Operation {
                         b.fmt(f)?;
                         f.write_char(')')
                     }
-                    Nary::Subscript => {
+                    Arity::Subscript => {
                         let [x, i] = args else { return Err(fmt::Error) };
                         x.fmt(f)?;
                         f.write_char('[')?;
                         i.fmt(f)?;
                         f.write_char(']')
                     }
-                    Nary::Call => {
+                    Arity::Call => {
                         write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(sym))?;
                         f.write_char('(')?;
                         let mut has_prev = false;

@@ -112,3 +112,10 @@ fn test_block_scope() {
     let prgm = res.0.map_err(|_| res.1).expect("should compile");
     prgm.exec(&mut Environment::new()).expect("should succeed");
 }
+
+#[test]
+fn test_stdvec() {
+    let res = integration_test!("example/stdvec.bats");
+    let prgm = res.0.map_err(|_| res.1).expect("should compile");
+    prgm.exec(&mut Environment::new()).expect("should succeed");
+}

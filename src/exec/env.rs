@@ -164,6 +164,8 @@ impl Environment {
         }
     }
 
+    // TODO: consider making a deref iterator
+
     /// Recursively dereferences until a non-[`Value::Var`] is found.
     ///
     /// If an ID is invalid, returns the invalid ID
@@ -203,15 +205,84 @@ impl Environment {
         Ok(value)
     }
 
+    /// Recursively dereferences until a non-[`Value::Var`] is found,
+    /// then returns the pointer to it.
+    ///
+    /// If an ID is invalid, returns the invalid ID
+    pub fn get_var(&self, mut id: EnvId) -> Result<EnvId, EnvId> {
+        #[cfg(debug_assertions)]
+        let mut visited = std::collections::BTreeSet::new();
+
+        let mut value = self.get(id).ok_or(id)?;
+        while let &Value::Var(x) = value {
+            id = x;
+
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                visited.insert(id),
+                "cycle detected: visited {id:?} multiple times\n env: {self:#?}"
+            );
+
+            value = self.get(id).ok_or(id)?;
+        }
+        Ok(id)
+    }
+
     /// Recursively dereferences until a non-[`Value::Var`] is found.
     ///
     /// If an ID is invalid, returns the invalid ID
-    pub fn get_read(&mut self, value: Value) -> Result<Value, EnvId> {
+    pub fn get_read(&self, value: Value) -> Result<Value, EnvId> {
         if matches!(value, Value::Var(_)) {
             self.get_deref(&value).cloned()
         } else {
             Ok(value)
         }
+    }
+
+    /// Recursively dereferences until a non-[`Value::Var`] or non-temporary [`Value::Var`] is found.
+    ///
+    /// If an ID is invalid, returns the invalid ID
+    pub fn copy_temp(&mut self, value: Value) -> Result<Value, EnvId> {
+        #[cfg(debug_assertions)]
+        let mut visited = std::collections::BTreeSet::new();
+
+        Ok(if matches!(value, Value::Var(_)) {
+            let mut value = &value;
+            while let &Value::Var(id) = value
+            // only `id >= ptr` and on stack can produce Some
+            && id.checked_sub(self.stack.ptr).is_some()
+            {
+                #[cfg(debug_assertions)]
+                debug_assert!(
+                    visited.insert(id),
+                    "cycle detected: visited {id:?} multiple times\n env: {self:#?}"
+                );
+
+                value = self.get(id).ok_or(id)?;
+            }
+            if cfg!(debug_assertions) {
+                // done, but keep checking in case of memory corruption
+                let mut iter = value;
+                while let &Value::Var(id) = iter {
+                    debug_assert_eq!(
+                        id.checked_sub(self.stack.ptr),
+                        None,
+                        "temporaries escape closure"
+                    );
+
+                    #[cfg(debug_assertions)]
+                    debug_assert!(
+                        visited.insert(id),
+                        "cycle detected: visited {id:?} multiple times\n env: {self:#?}"
+                    );
+
+                    iter = self.get(id).ok_or(id)?;
+                }
+            }
+            value.clone()
+        } else {
+            value
+        })
     }
 
     pub fn alloc(&mut self, size: usize) -> Range<EnvId> {

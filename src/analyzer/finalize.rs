@@ -1053,7 +1053,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
             Operator::Neg => mir::BuiltinOp::Neg,
             Operator::Decr => mir::BuiltinOp::Decr,
             Operator::Coalesce => mir::BuiltinOp::Coalesce,
-            Operator::Ref => todo!("mir Ref operator"),
+            Operator::Ref => mir::BuiltinOp::Ref,
             Operator::Dot => todo!("mir Dot operator"),
             Operator::Szof => mir::BuiltinOp::Szof,
 

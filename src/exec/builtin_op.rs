@@ -207,6 +207,7 @@ pub enum BuiltinOp {
     Rotr,
 
     Call,
+    Ref,
 
     // std-only
     __DbgHeap,
@@ -276,9 +277,10 @@ impl Serialize for BuiltinOp {
             Self::Rotl => 56u8,
             Self::Rotr => 57u8,
             Self::Call => 58u8,
-            Self::__DbgHeap => 59u8,
-            Self::__DbgStack => 60u8,
-            Self::__DbgEnv => 61u8,
+            Self::Ref => 59u8,
+            Self::__DbgHeap => 60u8,
+            Self::__DbgStack => 61u8,
+            Self::__DbgEnv => 62u8,
         }
         .serialize(stream)?;
         match self {
@@ -354,9 +356,10 @@ impl Deserialize for BuiltinOp {
             56u8 => Self::Rotl,
             57u8 => Self::Rotr,
             58u8 => Self::Call,
-            59u8 => Self::__DbgHeap,
-            60u8 => Self::__DbgStack,
-            61u8 => Self::__DbgEnv,
+            59u8 => Self::Ref,
+            60u8 => Self::__DbgHeap,
+            61u8 => Self::__DbgStack,
+            62u8 => Self::__DbgEnv,
             x => {
                 return Err(std::io::Error::other(format!(
                     "unknown variant for BuiltinOp: {x}"
@@ -476,7 +479,7 @@ impl BuiltinOp {
                     Value::None
                 }
             }
-            (Self::Incr, x) => todo!("error: unsupported: {x:?}++"),
+            (Self::Incr, x) => unimplemented!("unsupported: {x:?}++"),
 
             // decrement
             (Self::Decr, var @ &mut Value::Byte(n)) => {
@@ -507,7 +510,7 @@ impl BuiltinOp {
                     Value::None
                 }
             }
-            (Self::Decr, x) => todo!("error: unsupported: {x:?}--"),
+            (Self::Decr, x) => unimplemented!("unsupported: {x:?}--"),
 
             _ => unreachable!("guarded by Incr | Decr"),
         })
@@ -522,11 +525,15 @@ impl BuiltinOp {
         let [dst, rest @ ..] = args else {
             unimplemented!("missing assignment target")
         };
-        // TODO: change this to eval_var() when the static analyzer can determine types statically
-        let Some(var) = dst.eval(funs, env)?.var() else {
+        let Value::Var(var) = dst.eval(funs, env)? else {
             return ControlFlow::Err(Failure::ImmutableAssignment);
         };
+        // invalid ID just means we're assigning it for the first time here
+        let var = env.get_var(var).unwrap_or_else(std::convert::identity);
         match self {
+            // unary
+            Self::Incr | Self::Decr => self.iterate(env, var, rest),
+
             // binary
             Self::Assign => self.assign(funs, env, var, rest),
 
@@ -546,9 +553,6 @@ impl BuiltinOp {
             | Self::ShrAssign
             | Self::RotlAssign
             | Self::RotrAssign => self.op_assign(funs, env, var, rest),
-
-            // unary
-            Self::Incr | Self::Decr => self.iterate(env, var, rest),
 
             _ => unreachable!("guarded by outer match arm"),
         }
@@ -638,8 +642,8 @@ impl BuiltinOp {
                     }
                 }
 
-                a => todo!(
-                    "error: incompatible: {a:?} {} _",
+                a => unimplemented!(
+                    "incompatible: {a:?} {} _",
                     match self {
                         Self::And => Punctuation::And,
                         Self::Or => Punctuation::Or,
@@ -844,12 +848,10 @@ impl BuiltinOp {
                 }
 
                 (Value::View { .. }, _) => todo!("view conversion"),
+                (Value::Func(_), _) => todo!("func conversion"),
 
                 (Value::Var(_), _) => {
                     unimplemented!("should have been unraveled")
-                }
-                (Value::Func(_), _) => {
-                    todo!("func conversion")
                 }
             };
             match res {
@@ -971,8 +973,8 @@ impl BuiltinOp {
                     Value::Var(_) => todo!("reference size"),
                     Value::View(View { start: _, count }) => count,
 
-                    x => todo!(
-                        "error: incompatible: szof {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
+                    x => unimplemented!(
+                        "incompatible: szof {x:?}\n non-viewlike types should have their sizes baked in as literals by static analysis"
                     ),
                 })
             }
@@ -984,7 +986,7 @@ impl BuiltinOp {
                     (Value::Uint(a), Value::Uint(b)) => Value::Uint(a ^ b),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(a ^ b),
 
-                    (a, b) => todo!("error: incompatible: {a:?} ^ {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} ^ {b:?}"),
                 }
             }
             Self::Xnor => {
@@ -995,7 +997,7 @@ impl BuiltinOp {
                     (Value::Uint(a), Value::Uint(b)) => Value::Uint(!(a ^ b)),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(!(a ^ b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} !^ {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} !^ {b:?}"),
                 }
             }
             Self::Not => {
@@ -1006,7 +1008,7 @@ impl BuiltinOp {
                     Value::Uint(x) => Value::Uint(!x),
                     Value::Sint(x) => Value::Sint(!x),
 
-                    _ => todo!("error: unsupported"),
+                    _ => unimplemented!("unsupported"),
                 }
             }
             Self::Exists => {
@@ -1060,7 +1062,7 @@ impl BuiltinOp {
 
                     (Value::Text(a), Value::Text(b)) => Value::Text(format!("{a}{b}")),
 
-                    (a, b) => todo!("error: incompatible: {a:?} + {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} + {b:?}"),
                 }
             }
             Self::Sub => {
@@ -1077,7 +1079,7 @@ impl BuiltinOp {
                     }
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a - b),
 
-                    (a, b) => todo!("error: incompatible: {a:?} - {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} - {b:?}"),
                 }
             }
             Self::Neg => {
@@ -1086,7 +1088,7 @@ impl BuiltinOp {
                     Value::Sint(x) => x.checked_neg().map_or(Value::None, Value::Sint),
                     Value::Flpt(x) => Value::Flpt(-x),
 
-                    x => todo!("error: unsupported: -{x:?}"),
+                    x => unimplemented!("unsupported: -{x:?}"),
                 }
             }
             Self::Mul => {
@@ -1103,7 +1105,7 @@ impl BuiltinOp {
                     }
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a * b),
 
-                    (a, b) => todo!("error: incompatible: {a:?} * {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} * {b:?}"),
                 }
             }
             Self::Pow => {
@@ -1118,7 +1120,7 @@ impl BuiltinOp {
                     }
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a.powf(b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} ** {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} ** {b:?}"),
                 }
             }
             Self::Div => {
@@ -1135,7 +1137,7 @@ impl BuiltinOp {
                     }
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a / b),
 
-                    (a, b) => todo!("error: incompatible: {a:?} / {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} / {b:?}"),
                 }
             }
             Self::Rem => {
@@ -1152,7 +1154,7 @@ impl BuiltinOp {
                     }
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a % b),
 
-                    (a, b) => todo!("error: incompatible: {a:?} % {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} % {b:?}"),
                 }
             }
 
@@ -1171,7 +1173,7 @@ impl BuiltinOp {
                     (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.bshl(b)),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.bshl(b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} << {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} << {b:?}"),
                 }
             }
             Self::Shr => {
@@ -1189,7 +1191,7 @@ impl BuiltinOp {
                     (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.bshr(b)),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.bshr(b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} >> {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} >> {b:?}"),
                 }
             }
             Self::Rotl => {
@@ -1207,7 +1209,7 @@ impl BuiltinOp {
                     (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.rotl(b)),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.rotl(b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} [<<] {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} [<<] {b:?}"),
                 }
             }
             Self::Rotr => {
@@ -1225,7 +1227,7 @@ impl BuiltinOp {
                     (Value::Sint(a), Value::Uint(b)) => Value::Sint(a.rotr(b)),
                     (Value::Sint(a), Value::Sint(b)) => Value::Sint(a.rotr(b)),
 
-                    (a, b) => todo!("error: incompatible: {a:?} [>>] {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} [>>] {b:?}"),
                 }
             }
 
@@ -1240,7 +1242,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a == b,
                     (Value::Text(a), Value::Text(b)) => a == b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} == {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} == {b:?}"),
                 })
             }
             Self::Ne => {
@@ -1254,7 +1256,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a != b,
                     (Value::Text(a), Value::Text(b)) => a != b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} != {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} != {b:?}"),
                 })
             }
 
@@ -1268,7 +1270,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a < b,
                     (Value::Text(a), Value::Text(b)) => a < b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} < {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} < {b:?}"),
                 })
             }
             Self::Gt => {
@@ -1281,7 +1283,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a > b,
                     (Value::Text(a), Value::Text(b)) => a > b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} > {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} > {b:?}"),
                 })
             }
             Self::Le => {
@@ -1294,7 +1296,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a <= b,
                     (Value::Text(a), Value::Text(b)) => a <= b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} <= {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} <= {b:?}"),
                 })
             }
             Self::Ge => {
@@ -1307,7 +1309,7 @@ impl BuiltinOp {
                     (Value::Char(a), Value::Char(b)) => a >= b,
                     (Value::Text(a), Value::Text(b)) => a >= b,
 
-                    (a, b) => todo!("error: incompatible: {a:?} >= {b:?}"),
+                    (a, b) => unimplemented!("incompatible: {a:?} >= {b:?}"),
                 })
             }
 
@@ -1344,7 +1346,8 @@ impl BuiltinOp {
             | Self::Or
             | Self::Nand
             | Self::Nor
-            | Self::Call => {
+            | Self::Call
+            | Self::Ref => {
                 unreachable!()
             }
 
@@ -1579,8 +1582,8 @@ impl BuiltinOp {
 
                     (Value::Var(_), _) => unimplemented!("should have been unraveled"),
 
-                    (arr, idx) => todo!(
-                        "error: incompatible: {arr:?}[{idx:?}]{}",
+                    (arr, idx) => unimplemented!(
+                        "incompatible: {arr:?}[{idx:?}]{}",
                         if matches!(idx, Value::Uint(_)) {
                             ""
                         } else {
@@ -1683,7 +1686,7 @@ impl BuiltinOp {
                 funs[id]
                     .eval(
                         #[cfg(feature = "stack_frame_track")]
-                        *id,
+                        id,
                         funs,
                         env,
                         args,
@@ -1710,7 +1713,8 @@ impl BuiltinOp {
             | Self::RotlAssign
             | Self::RotrAssign
             | Self::Incr
-            | Self::Decr => self.eval_mutate(funs, env, args),
+            | Self::Decr
+            | Self::Ref => self.eval_mutate(funs, env, args),
 
             // short circuiting
             Self::And | Self::Or | Self::Nand | Self::Nor => {

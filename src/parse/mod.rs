@@ -1516,11 +1516,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "factor", x))
     }
 
-    /// `unary_prefix -> ( "!" | "!!" | "-" )* exponent`
+    // TBD: what precedence should `@` have?
+    /// `unary_prefix -> ( "@" | "!" | "!!" | "-" )* exponent`
     fn unary_prefix(&mut self) -> Result<ast::Expr> {
-        use Operator::{Exists, Not, SubNeg};
+        use Operator::{Exists, Not, Ref, SubNeg};
         push_parse_call!(self, "unary_prefix");
-        if let Some((op_span, op)) = self.pull_into_if(|k| matches!(k, Not | Exists | SubNeg)) {
+        if let Some((op_span, op)) = self.pull_into_if(|k| matches!(k, Ref | Not | Exists | SubNeg))
+        {
             self.unary_prefix().map(|operand| {
                 ast::Expr::Unary(Box::new(ast::Unary {
                     op,

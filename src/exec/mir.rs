@@ -368,30 +368,22 @@ impl Func {
             body,
         } = self;
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
-        let mut arg_values = Vec::with_capacity(args.len());
-        for arg in args {
-            let arg = arg.eval(funs, env).into_fun_result()?;
-            let arg = env
-                .get_read(arg)
-                .unwrap_or_else(|id| invalid_id!(id, env, self));
-            debug_assert!(
-                !matches!(arg, Value::Var(_)),
-                "should not return a temporary" // TODO: lifetime check
-            );
-            arg_values.push(arg);
-        }
+        let args = args
+            .iter()
+            .map(|arg| arg.eval(funs, env).into_fun_result())
+            .collect::<Result<Vec<_>, _>>()?;
         env.with_frame(
             #[cfg(feature = "stack_frame_track")]
             id,
             move |env| {
-                for (param, val) in params.iter().copied().zip(arg_values) {
+                for (param, val) in params.iter().copied().zip(args) {
                     env.rel_to_abs(param)
                         .map(|id| env.assign(id, val))
                         .ok_or(Failure::StackOverflow)?;
                 }
                 body.eval(funs, env).into_fun_result().map(|val| {
                     // copy before it gets popped
-                    env.get_read(val)
+                    env.copy_temp(val)
                         .unwrap_or_else(|id| invalid_id!(id, env, self))
                 })
             },
