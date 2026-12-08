@@ -8,9 +8,10 @@ def \wspace  {1b}
 def \comment {2b}
 def \ident   {3b}
 def \keyword {4b}
-def \number  {5b}
-def \string  {6b}
-def \punc    {7b}
+def \floword {5b}
+def \number  {6b}
+def \string  {7b}
+def \punc    {8b}
 
 prnt("path: ");
 prnt; // flush stdout
@@ -32,6 +33,7 @@ rep i + 1u < szof tokens {
         \comment => { "\x1b[90mComment\x1b[0m"       } // gray
         \ident   => { "\x1b[96mIdentifier\x1b[0m"    } // cyan
         \keyword => { "\x1b[94mKeyword\x1b[0m"       } // blue
+        \floword => { "\x1b[95mKeyword\x1b[0m"       } // magenta
         \number  => { "\x1b[92mNumberLiteral\x1b[0m" } // green
         \string  => { "\x1b[93mStringLiteral\x1b[0m" } // yellow
         \punc    => { "Punctuation"                  } // default
@@ -56,6 +58,7 @@ rep i + 1u < szof tokens {
         \number  => { 92 }
         \string  => { 93 }
         \keyword => { 94 }
+        \floword => { 95 }
         \ident   => { 96 }
         or _ => { 0 }
     };

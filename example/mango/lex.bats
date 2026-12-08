@@ -6,9 +6,10 @@ def \wspace  {1b}
 def \comment {2b}
 def \ident   {3b}
 def \keyword {4b}
-def \number  {5b}
-def \string  {6b}
-def \punc    {7b}
+def \floword {5b}
+def \number  {6b}
+def \string  {7b}
+def \punc    {8b}
 
 rec Token {
     lex: text,
@@ -56,8 +57,10 @@ fun tokenize(code: text) -> @[Token] {
                     done; // break out of the `for` loop
                 }
             }
-            if lexeme == "let" | lexeme == "print" | lexeme == "if" | lexeme == "else" {
-                kind = \keyword;
+            pick lexeme {
+                "let" | "fun" | "print" => { kind = \keyword; }
+                "if" | "else" | "while" | "for" => { kind = \floword; }
+                or => {}
             }
         } or if mango::char_ty::is_num(first) {
             kind = \number;
