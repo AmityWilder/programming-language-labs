@@ -927,7 +927,11 @@ impl MirDisplay for mir::JumpTable {
                 if let Some(default_var) = default_var
                     && i == last_idx
                 {
-                    write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Or))?;
+                    write!(
+                        f,
+                        "{}",
+                        SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Or)
+                    )?;
                     if let Some(default_var) = default_var {
                         f.write_str(" ")?;
                         default_var.fmt(f)?;
