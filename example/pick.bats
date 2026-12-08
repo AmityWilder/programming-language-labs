@@ -2,7 +2,9 @@ def \assert_eq($a $b $msg) {{
     // TODO: stringify `$a` and `$b`
     let a = $a;
     let b = $b;
-    if a != b {
+    if a == b {
+        prnt($msg, ": passed\n");
+    } or {
         fail "assertion `left == right` failed: " + $msg
             + "\n  left: " + a
             + "\n right: " + b;

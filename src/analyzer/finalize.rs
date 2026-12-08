@@ -391,12 +391,21 @@ impl Finalize for hir::Decl<hir::FinalPass> {
                 .finalize(funcs, source, file, env, diagnostics)
                 .map(|x| (Vec::from_iter(x.map(mir::Stmt::Expr)), false)),
 
-            hir::Decl::Dfer(_) => unimplemented!("should be handled by caller"),
+            hir::Decl::Dfer(_) => {
+                unimplemented!("should be handled by caller")
+            }
 
-            // nested block gets unnested
             hir::Decl::Stmt(hir::Stmt::Block(x)) => x
                 .finalize(funcs, source, file, env, diagnostics)
-                .map(|(x, y)| (x.stmts.to_vec(), y)),
+                .map(|(x, has_unreachable)| {
+                    (
+                        [mir::Stmt::Expr(mir::Expr::Block(Box::new(
+                            mir::BlockExpr::Block(x),
+                        )))]
+                        .to_vec(),
+                        has_unreachable,
+                    )
+                }),
 
             hir::Decl::Stmt(x) => {
                 x.finalize(funcs, source, file, env, diagnostics)
