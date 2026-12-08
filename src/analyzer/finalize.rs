@@ -473,15 +473,19 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
                     }
                 })
                 .is_some();
+            let ident = env
+                .get_decl(id)
+                .expect("should not include undeclared ID")
+                .0
+                .decl;
             funcs.insert(
                 funcid,
                 FuncIntent::Defined {
-                    ident: env
-                        .get_decl(id)
-                        .expect("should not include undeclared ID")
-                        .0
-                        .decl,
+                    ident,
                     def: mir::Func {
+                        #[cfg(feature = "runtime_fun_names")]
+                        name: source[ident].to_owned(),
+
                         params: self_param
                             .map(|x| x.id)
                             .into_iter()

@@ -170,6 +170,9 @@ impl Callable {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Func {
+    #[cfg(feature = "runtime_fun_names")]
+    pub name: String,
+
     pub params: Vec<EnvOffset>,
     pub body: Block,
 }
@@ -195,7 +198,12 @@ impl Func {
                 self
             ))
         );
-        let Self { params, body } = self;
+        let Self {
+            #[cfg(feature = "runtime_fun_names")]
+                name: _,
+            params,
+            body,
+        } = self;
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
         let mut arg_values = Vec::with_capacity(args.len());
         for arg in args {

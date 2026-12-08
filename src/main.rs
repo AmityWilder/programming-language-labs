@@ -567,7 +567,7 @@ impl Default for Cli {
             preproc_highlight: needs_review!(false, "should not be default!"),
             dbg_ast: false,
             semantic_highlight: true,
-            dbg_hir: needs_review!(true, "should not be default!"),
+            dbg_hir: false,
             dbg_mir: needs_review!(true, "should not be default!"),
             do_eval: true,
             echo_exprs: false,

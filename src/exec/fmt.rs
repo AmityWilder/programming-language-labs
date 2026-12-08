@@ -190,7 +190,15 @@ impl MirDisplay for mir::Program {
 
 impl MirDisplay for (Option<FunId>, &mir::Func) {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (id, mir::Func { params, body }) = self;
+        let (
+            id,
+            mir::Func {
+                #[cfg(feature = "runtime_fun_names")]
+                name,
+                params,
+                body,
+            },
+        ) = self;
         write!(
             f,
             "{}",
@@ -198,7 +206,14 @@ impl MirDisplay for (Option<FunId>, &mir::Func) {
         )?;
         if let Some(id) = id {
             f.write_str(" ")?;
-            id.fmt(f)?;
+            cfg_select! {
+                feature = "runtime_fun_names" => {
+                    write!(f, "{}{{", SYNTAX_STYLE_ANSI.read().callable.style(name))?;
+                    id.fmt(f)?;
+                    f.write_char('}')?;
+                }
+                _ => id.fmt(f)?,
+            }
         }
         f.write_str("(")?;
         let mut has_prev = false;
