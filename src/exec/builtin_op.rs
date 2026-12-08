@@ -206,6 +206,8 @@ pub enum BuiltinOp {
     Rotl,
     Rotr,
 
+    Call,
+
     // std-only
     __DbgHeap,
     __DbgStack,
@@ -273,9 +275,10 @@ impl Serialize for BuiltinOp {
             Self::Shr => 55u8,
             Self::Rotl => 56u8,
             Self::Rotr => 57u8,
-            Self::__DbgHeap => 58u8,
-            Self::__DbgStack => 59u8,
-            Self::__DbgEnv => 60u8,
+            Self::Call => 58u8,
+            Self::__DbgHeap => 59u8,
+            Self::__DbgStack => 60u8,
+            Self::__DbgEnv => 61u8,
         }
         .serialize(stream)?;
         match self {
@@ -350,9 +353,10 @@ impl Deserialize for BuiltinOp {
             55u8 => Self::Shr,
             56u8 => Self::Rotl,
             57u8 => Self::Rotr,
-            58u8 => Self::__DbgHeap,
-            59u8 => Self::__DbgStack,
-            60u8 => Self::__DbgEnv,
+            58u8 => Self::Call,
+            59u8 => Self::__DbgHeap,
+            60u8 => Self::__DbgStack,
+            61u8 => Self::__DbgEnv,
             x => {
                 return Err(std::io::Error::other(format!(
                     "unknown variant for BuiltinOp: {x}"
@@ -698,6 +702,7 @@ impl BuiltinOp {
                         Value::Var(_) => {
                             unimplemented!("should have been unraveled")
                         }
+                        Value::Func(id) => format!("{id:?}"),
                     });
                 }
 
@@ -823,6 +828,7 @@ impl BuiltinOp {
                             Value::Char(_) => "char",
                             Value::Text(_) => "text",
                             Value::Var(_) => "var",
+                            Value::Func(_) => "func",
                             Value::View { .. } => "view",
                         },
                         match b {
@@ -841,6 +847,9 @@ impl BuiltinOp {
 
                 (Value::Var(_), _) => {
                     unimplemented!("should have been unraveled")
+                }
+                (Value::Func(_), _) => {
+                    todo!("func conversion")
                 }
             };
             match res {
@@ -884,6 +893,9 @@ impl BuiltinOp {
             Value::Var(_) => {
                 unreachable!("should have been unraveled")
             }
+            Value::Func(_) => {
+                todo!("transmute func")
+            }
             Value::View { .. } => todo!("view size"), // TODO
         };
         let target_size = match target {
@@ -914,7 +926,8 @@ impl BuiltinOp {
                 Value::Char(_) => "char",
                 Value::Text(_) => "text",
                 Value::View { .. } => "view",
-                Value::Var(_) => unreachable!("should have been unraveled"),
+                Value::Func(_) => "func",
+                Value::Var(_) => "var",
             };
             let target_type = match target {
                 TransmuteTarget::None => "none",
@@ -1001,14 +1014,18 @@ impl BuiltinOp {
                 Value::Bool(match x {
                     Value::None | Value::Fail(_) => false,
 
-                    Value::Bool(_) | Value::Byte(_) | Value::Uint(_) | Value::Sint(_) => true,
+                    Value::Bool(_)
+                    | Value::Byte(_)
+                    | Value::Uint(_)
+                    | Value::Sint(_)
+                    | Value::Func(_)
+                    | Value::View { .. } => true,
 
                     Value::Flpt(x) => !x.is_nan(),
                     Value::Char(x) => x != '\0',
                     Value::Text(x) => !x.is_empty(),
 
-                    Value::Var(_) => todo!(),
-                    Value::View { .. } => todo!(),
+                    Value::Var(_) => unreachable!("should have been unraveled"),
                 })
             }
             Self::Add => {
@@ -1326,7 +1343,8 @@ impl BuiltinOp {
             | Self::And
             | Self::Or
             | Self::Nand
-            | Self::Nor => {
+            | Self::Nor
+            | Self::Call => {
                 unreachable!()
             }
 
@@ -1371,8 +1389,7 @@ impl BuiltinOp {
                             Value::Flpt(x) => _ = write!(buf, "{x}"),
                             Value::Char(x) => buf.push(x),
                             Value::Text(x) => buf.push_str(&x),
-
-                            Value::Var(_) => unimplemented!("should have been unraveled"),
+                            Value::Func(id) => _ = write!(buf, "{id:?}"),
 
                             Value::View(View { start, count }) => {
                                 let arr = Range {
@@ -1395,6 +1412,8 @@ impl BuiltinOp {
                                     }
                                 }
                             }
+
+                            Value::Var(_) => unimplemented!("should have been unraveled"),
                         }
                     }
                     if buf.ends_with(['\n', '\r']) {
@@ -1423,16 +1442,21 @@ impl BuiltinOp {
                     unimplemented!("should be guaranteed by static analysis");
                 };
                 let data = match data {
+                    Value::None => todo!("write none to file"),
                     // TBD: should the failure have to be converted to text instead?
                     Value::Fail(e) => e.to_string(),
+                    Value::Bool(x) => if x { Keyword::True } else { Keyword::Fals }
+                        .as_str()
+                        .to_owned(),
                     Value::Byte(x) => x.to_string(),
                     Value::Uint(x) => x.to_string(),
                     Value::Sint(x) => x.to_string(),
                     Value::Flpt(x) => x.to_string(),
                     Value::Char(x) => x.encode_utf8(&mut [0; char::MAX_LEN_UTF8]).to_owned(),
                     Value::Text(s) => s,
+                    Value::Func(id) => format!("{id:?}"),
+                    Value::Var(_) => unimplemented!("should have been unraveled"),
                     Value::View { .. } => todo!("write bytes to file"),
-                    _ => unimplemented!("should be guaranteed by static analysis"),
                 };
                 if std::fs::write(path.as_str(), data).is_err() {
                     Value::Fail(Failure::FailedWrite)
@@ -1644,6 +1668,29 @@ impl BuiltinOp {
             line!()
         );
         match self {
+            // TBD: is user-defined even necessary if this is an option?
+            Self::Call => {
+                let [fun, args @ ..] = args else {
+                    panic!("bad argcount: expected >=1, found {}", args.len())
+                };
+                let fun = fun.eval(funs, env)?;
+                let Value::Func(id) = env
+                    .get_read(fun)
+                    .unwrap_or_else(|id| invalid_id!(id, env, self))
+                else {
+                    panic!("tried to call un-callable; should be guaranteed by static analysis");
+                };
+                funs[id]
+                    .eval(
+                        #[cfg(feature = "stack_frame_track")]
+                        *id,
+                        funs,
+                        env,
+                        args,
+                    )
+                    .into()
+            }
+
             // mutate reference
             Self::Assign
             | Self::AndAssign

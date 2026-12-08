@@ -2,6 +2,11 @@ fun foo() { prnt("foo\n"); }
 fun bar() { prnt("bar\n"); }
 fun baz() { prnt("baz\n"); }
 
+// currently needed because functions are optimized away if they aren't called *directly*
+foo();
+bar();
+baz();
+
 // notice how the callable highlighting transmits to `if`/`or`-bodies
 // it also works in `pick` arms!
 (if true {
@@ -21,7 +26,7 @@ fun baz() { prnt("baz\n"); }
 })();
 
 // but only if they're being called!
-if true {
+let f = if true {
     foo
 } or if fals {
     ((((((bar))))))
@@ -35,4 +40,7 @@ if true {
     0 => { foo }
     1 => { bar }
     or => { baz }
-}
+};
+
+// ...directly
+//f(); // TODO: variable can't store a function ID yet

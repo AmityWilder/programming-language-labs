@@ -287,6 +287,7 @@ impl MirDisplay for Value {
             Self::Char(x) => x.fmt(f),
             Self::Text(x) => x.fmt(f),
             Self::Var(x) => x.fmt(f),
+            Self::Func(x) => x.fmt(f),
             Self::View(x) => x.fmt(f),
         }
     }
@@ -476,7 +477,8 @@ impl MirDisplay for mir::Operation {
                     | mir::BuiltinOp::New
                     | mir::BuiltinOp::Rsz
                     | mir::BuiltinOp::Gro
-                    | mir::BuiltinOp::Del => Nary::Call,
+                    | mir::BuiltinOp::Del
+                    | mir::BuiltinOp::Call => Nary::Call,
                 };
                 let sym = match op {
                     mir::BuiltinOp::Convert(_, _) => Punctuation::Convert.as_str(),
@@ -535,6 +537,7 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Shr => Punctuation::Shr.as_str(),
                     mir::BuiltinOp::Rotl => Punctuation::Rotl.as_str(),
                     mir::BuiltinOp::Rotr => Punctuation::Rotr.as_str(),
+                    mir::BuiltinOp::Call => "call",
                     mir::BuiltinOp::__DbgEnv => "__dbg_env",
                     mir::BuiltinOp::__DbgStack => "__dbg_stack",
                     mir::BuiltinOp::__DbgHeap => "__dbg_heap",
@@ -543,7 +546,8 @@ impl MirDisplay for mir::Operation {
                     match op {
                         mir::BuiltinOp::__DbgEnv
                         | mir::BuiltinOp::__DbgStack
-                        | mir::BuiltinOp::__DbgHeap => break 'syn Syntax::LanguageDefined,
+                        | mir::BuiltinOp::__DbgHeap
+                        | mir::BuiltinOp::Call => break 'syn Syntax::LanguageDefined,
 
                         mir::BuiltinOp::Convert(_, _) => TokenEq::Punctuation(Punctuation::Convert),
                         mir::BuiltinOp::Transmute(_) => {

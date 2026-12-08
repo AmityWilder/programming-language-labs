@@ -157,6 +157,26 @@ impl crate::highlight::syntax::GetSyntax for ItemKind {
     }
 }
 
+impl ItemKind {
+    /// Should be an offset from the stack
+    pub const fn is_data(self) -> bool {
+        // TBD: do fields count?
+        matches!(
+            self,
+            Self::Pvt
+                | Self::Uni
+                | Self::Var
+                | Self::PickDefault
+                | Self::Me
+                | Self::Param
+                | Self::DferParam
+                | Self::ForParam
+                | Self::TypeParam
+                | Self::BoundParam
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub decl: Span,

@@ -92,17 +92,12 @@ impl<T> std::ops::Try for Reach<T> {
     }
 }
 
-#[expect(clippy::unused_self, reason = "will be used in the future")]
 impl StaticEnvironment {
-    fn get_env_id(&self, id: VarId) -> EnvOffset {
-        EnvOffset::new(
-            self.get_decl(id)
-                .and_then(|(_, rel)| rel)
-                .unwrap_or_else(|| panic!("expected a variable ID: {id:?}"))
-                .get(),
-        )
-        // TODO: make this an error
-        .expect("invalid ID")
+    fn get_var_id(&self, id: VarId) -> Option<EnvOffset> {
+        self.get_decl(id)
+            .filter(|(item, _)| item.kind.is_data())
+            .and_then(|(_, rel)| rel)
+            .map(|id| EnvOffset::new(id.get()).unwrap_or_else(|| todo!("error: invalid ID")))
     }
 
     const fn get_lbl_id(&self, id: LabelId) -> LblId {
@@ -298,7 +293,10 @@ where
                     break;
                 }
                 stmts.extend_one(mir::Stmt::Dfer(mir::Dfer {
-                    ret_param: param.map(|x| env.get_env_id(x.var.0)),
+                    ret_param: param.map(|x| {
+                        env.get_var_id(x.var.0)
+                            .expect("dfer parameter should be a var ID")
+                    }),
 
                     do_first: mir::Block {
                         stmts: do_first.into_boxed_slice(),
@@ -490,7 +488,10 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
                             .map(|x| x.id)
                             .into_iter()
                             .chain(params.iter().map(|x| x.id))
-                            .map(|id| env.get_env_id(id.0))
+                            .map(|id| {
+                                env.get_var_id(id.0)
+                                    .expect("function parameter should be a var ID")
+                            })
                             .collect(),
                         body,
                     },
@@ -1113,7 +1114,24 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
             | hir::Expr::Conversion(_)
             | hir::Expr::Unary(_)
             | hir::Expr::Index(_)
-            | hir::Expr::Call(_) => todo!("indirect call"),
+            | hir::Expr::Call(_) => {
+                let what = mir::Callable::Builtin(mir::BuiltinOp::Call);
+                let mut arg_exprs = Vec::with_capacity(args.len().strict_add(1));
+                arg_exprs.push(match fun.finalize(funcs, source, file, env, diagnostics)? {
+                    Unreachable => return Ok(Unreachable),
+                    Reachable(x) => x,
+                });
+                for arg in args {
+                    arg_exprs.push(match arg.finalize(funcs, source, file, env, diagnostics)? {
+                        Unreachable => return Ok(Unreachable),
+                        Reachable(x) => x,
+                    });
+                }
+                return Ok(Reachable(mir::Expr::Operation(mir::Operation {
+                    what,
+                    args: arg_exprs.into_boxed_slice(),
+                })));
+            }
 
             hir::Expr::Directive(x) => x
                 .finalize(funcs, source, file, env, diagnostics)
@@ -1130,6 +1148,7 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
                 mir::Callable::UserDefined(id)
             }
 
+            // NOTE: this is a HIR literal; it doesn't have a function case like the MIR literal
             hir::Expr::Literal(_) => todo!("error: can't call literal"),
             hir::Expr::Sequence(_) => todo!("error: can't call array"),
         };
@@ -1240,7 +1259,10 @@ impl Finalize for hir::LinkedDecl {
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(id) = self;
-        Ok(mir::Expr::Access(env.get_env_id(id)))
+        // TODO: why is a declaration being accessed??
+        Ok(mir::Expr::Access(
+            env.get_var_id(id).expect("declaration should be a var ID"),
+        ))
     }
 }
 
@@ -1256,7 +1278,13 @@ impl Finalize for hir::LinkedVar {
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { span: _, id } = self;
-        Ok(mir::Expr::Access(env.get_env_id(id)))
+        Ok(env
+            .get_var_id(id)
+            // HACK: are function pointers seriously literals??
+            .map_or_else(
+                || mir::Expr::Literal(Value::Func(env.get_fun_id(id))),
+                mir::Expr::Access,
+            ))
     }
 }
 

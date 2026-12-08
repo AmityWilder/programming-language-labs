@@ -496,11 +496,8 @@ pub enum Value {
     Flpt(flpt),
     Char(char),
     Text(text),
-
-    /// A reference
     Var(EnvId),
-
-    /// Technically also a reference
+    Func(FunId),
     View(View),
 }
 
@@ -517,7 +514,8 @@ impl Serialize for Value {
             Self::Char(_) => 7u8,
             Self::Text(_) => 8u8,
             Self::Var(_) => 9u8,
-            Self::View(_) => 10u8,
+            Self::Func(_) => 10u8,
+            Self::View(_) => 11u8,
         })
         .serialize(stream)?;
         match self {
@@ -531,6 +529,7 @@ impl Serialize for Value {
             Self::Char(x) => x.serialize(stream),
             Self::Text(x) => x.serialize(stream),
             Self::Var(x) => x.serialize(stream),
+            Self::Func(x) => x.serialize(stream),
             Self::View(x) => x.serialize(stream),
         }
     }
@@ -550,7 +549,8 @@ impl Deserialize for Value {
             7u8 => stream.deserialize().map(Self::Char),
             8u8 => stream.deserialize().map(Self::Text),
             9u8 => stream.deserialize().map(Self::Var),
-            10u8 => stream.deserialize().map(Self::View),
+            10u8 => stream.deserialize().map(Self::Func),
+            11u8 => stream.deserialize().map(Self::View),
             _ => Err(std::io::Error::other(format!(
                 "unknown variant for Value: {x}"
             ))),
@@ -571,6 +571,7 @@ impl std::fmt::Debug for Value {
             Self::Char(x) => write!(f, "char({x:?})"),
             Self::Text(x) => write!(f, "text({x:?})"),
             Self::Var(id) => write!(f, "ref@({id:?})"),
+            Self::Func(id) => write!(f, "fun@({id:?})"),
             Self::View(x) => x.fmt(f),
         }
     }
@@ -621,9 +622,19 @@ impl From<text> for Value {
         Self::Text(value)
     }
 }
+impl From<FunId> for Value {
+    fn from(value: FunId) -> Self {
+        Self::Func(value)
+    }
+}
 impl From<EnvId> for Value {
     fn from(value: EnvId) -> Self {
         Self::Var(value)
+    }
+}
+impl From<View> for Value {
+    fn from(value: View) -> Self {
+        Self::View(value)
     }
 }
 
@@ -701,11 +712,25 @@ impl TryFrom<Value> for text {
         value.text().ok_or(TypeMismatchError)
     }
 }
+impl TryFrom<Value> for FunId {
+    type Error = TypeMismatchError;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        value.func().ok_or(TypeMismatchError)
+    }
+}
 impl TryFrom<Value> for EnvId {
     type Error = TypeMismatchError;
 
     fn try_from(value: Value) -> Result<Self, Self::Error> {
         value.var().ok_or(TypeMismatchError)
+    }
+}
+impl TryFrom<Value> for View {
+    type Error = TypeMismatchError;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        value.view().ok_or(TypeMismatchError)
     }
 }
 
@@ -784,6 +809,22 @@ impl Value {
 
     pub fn var(self) -> Option<EnvId> {
         if let Self::Var(x) = self {
+            Some(x)
+        } else {
+            None
+        }
+    }
+
+    pub fn func(self) -> Option<FunId> {
+        if let Self::Func(x) = self {
+            Some(x)
+        } else {
+            None
+        }
+    }
+
+    pub fn view(self) -> Option<View> {
+        if let Self::View(x) = self {
             Some(x)
         } else {
             None

@@ -351,7 +351,10 @@ fn convert_arms(
     }
     let default_param = default_arm.map(|((_, param), then)| {
         thens.push(then);
-        param.map(|param| env.get_env_id(param.0))
+        param.map(|param| {
+            env.get_var_id(param.0)
+                .expect("default parameter should be a var ID")
+        })
     });
     Ok((pats, thens, default_param))
 }
