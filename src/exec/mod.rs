@@ -1,4 +1,5 @@
 use crate::{
+    exec::serde::{Deserialize, DeserializeExt as _, Serialize},
     lex::token::keyword::Keyword,
     types::{byte, fail, flpt, none, sint, text, uint},
 };
@@ -8,6 +9,7 @@ pub mod env;
 pub mod fmt;
 pub mod funcs;
 pub mod mir;
+pub mod serde;
 // pub mod trace;
 
 macro_rules! invalid_id {
@@ -24,10 +26,25 @@ macro_rules! invalid_id {
 use invalid_id;
 
 mod env_id {
-    use crate::exec::env::{DATA_MASK, HEAP_FLAG};
+    use crate::exec::{
+        env::{DATA_MASK, HEAP_FLAG},
+        serde::{Deserialize, Serialize},
+    };
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
     pub struct EnvId(usize);
+
+    impl Serialize for EnvId {
+        fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+            self.0.serialize(stream)
+        }
+    }
+
+    impl Deserialize for EnvId {
+        fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+            usize::deserialize(stream).map(Self)
+        }
+    }
 
     impl EnvId {
         pub const fn new(id: usize, is_heap: bool) -> Option<Self> {
@@ -170,6 +187,18 @@ mod env_id {
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
     pub struct EnvOffset(usize);
 
+    impl Serialize for EnvOffset {
+        fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+            self.0.serialize(stream)
+        }
+    }
+
+    impl Deserialize for EnvOffset {
+        fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+            usize::deserialize(stream).map(Self)
+        }
+    }
+
     impl EnvOffset {
         pub const fn new(id: usize) -> Option<Self> {
             if (id & HEAP_FLAG) == 0 {
@@ -209,12 +238,36 @@ impl std::fmt::Debug for FunId {
     }
 }
 
+impl Serialize for FunId {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        self.0.serialize(stream)
+    }
+}
+
+impl Deserialize for FunId {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        usize::deserialize(stream).map(Self)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct LblId(pub usize);
 
 impl std::fmt::Debug for LblId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "lbl[{:#X}]", self.0)
+    }
+}
+
+impl Serialize for LblId {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        self.0.serialize(stream)
+    }
+}
+
+impl Deserialize for LblId {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        usize::deserialize(stream).map(Self)
     }
 }
 
@@ -396,6 +449,23 @@ pub struct View {
     count: usize,
 }
 
+impl Serialize for View {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { start, count } = self;
+        start.serialize(stream)?;
+        count.serialize(stream)
+    }
+}
+
+impl Deserialize for View {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            start: stream.deserialize()?,
+            count: stream.deserialize()?,
+        })
+    }
+}
+
 impl std::fmt::Debug for View {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         const OVERFLOW_ELIPSIS: usize = 4;
@@ -432,6 +502,60 @@ pub enum Value {
 
     /// Technically also a reference
     View(View),
+}
+
+impl Serialize for Value {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        (match self {
+            Self::None => 0u8,
+            Self::Fail(_) => 1u8,
+            Self::Bool(_) => 2u8,
+            Self::Byte(_) => 3u8,
+            Self::Uint(_) => 4u8,
+            Self::Sint(_) => 5u8,
+            Self::Flpt(_) => 6u8,
+            Self::Char(_) => 7u8,
+            Self::Text(_) => 8u8,
+            Self::Var(_) => 9u8,
+            Self::View(_) => 10u8,
+        })
+        .serialize(stream)?;
+        match self {
+            Self::None => Ok(()),
+            Self::Fail(_) => unimplemented!("cannot store a `fail` literal"),
+            Self::Bool(x) => x.serialize(stream),
+            Self::Byte(x) => x.serialize(stream),
+            Self::Uint(x) => x.serialize(stream),
+            Self::Sint(x) => x.serialize(stream),
+            Self::Flpt(x) => x.serialize(stream),
+            Self::Char(x) => x.serialize(stream),
+            Self::Text(x) => x.serialize(stream),
+            Self::Var(x) => x.serialize(stream),
+            Self::View(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for Value {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => Ok(Self::None),
+            1u8 => unimplemented!("cannot load a `fail` literal"),
+            2u8 => stream.deserialize().map(Self::Bool),
+            3u8 => stream.deserialize().map(Self::Byte),
+            4u8 => stream.deserialize().map(Self::Uint),
+            5u8 => stream.deserialize().map(Self::Sint),
+            6u8 => stream.deserialize().map(Self::Flpt),
+            7u8 => stream.deserialize().map(Self::Char),
+            8u8 => stream.deserialize().map(Self::Text),
+            9u8 => stream.deserialize().map(Self::Var),
+            10u8 => stream.deserialize().map(Self::View),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for Value: {x}"
+            ))),
+        }
+    }
 }
 
 impl std::fmt::Debug for Value {

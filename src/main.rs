@@ -141,7 +141,10 @@ use crate::{
         static_env::{ModId, StaticEnvironment, scope::ScopeEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, fail::Failure},
-    exec::fmt::DisplayMir,
+    exec::{
+        fmt::DisplayMir,
+        serde::{DeserializeExt as _, Serialize as _},
+    },
     highlight::{
         TokenHighlight, highlight,
         style::{Color, Style, StyleWrapper},
@@ -503,6 +506,7 @@ CliParser! {
     // )]
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     struct Cli {
+        /// Path to the Batscript language
         prgm: PathBuf,
 
         /// Echo the source code
@@ -1161,6 +1165,11 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
                 .begin()
         );
         println!();
+        if let Err(e) = std::fs::File::create_new(std::path::Path::new("a.obj"))
+            .and_then(|mut file| prgm.serialize(&mut file))
+        {
+            eprintln!("failed to serialize output: {e}");
+        }
         if let Err(e) = run_program(&prgm) {
             eprintln!("runtime error: {e}");
         }
@@ -1304,6 +1313,17 @@ fn run_with_cfg(config: &Cli) {
             }
 
             compile_and_run(&mut source_map, config, &mut diagnostics);
+        }
+    } else if let [obj] = &config.source_paths
+        && obj.extension().is_some_and(|x| x == "obj")
+    {
+        match std::fs::File::open(obj).and_then(|mut file| file.deserialize()) {
+            Ok(prgm) => {
+                if let Err(e) = run_program(&prgm) {
+                    eprintln!("runtime error: {e}");
+                }
+            }
+            Err(e) => eprintln!("failed to deserialize program: {e}"),
         }
     } else {
         // from file

@@ -1,10 +1,15 @@
 //! The representation of the program that will actually be interpreted
 
-use super::ControlFlow;
 pub use super::builtin_op::BuiltinOp;
 use crate::{
     error::fail::Failure,
-    exec::{EnvOffset, FunId, LblId, Value, env::Environment, funcs::FuncTable, invalid_id},
+    exec::{
+        ControlFlow, EnvOffset, FunId, LblId, Value,
+        env::Environment,
+        funcs::FuncTable,
+        invalid_id,
+        serde::{Deserialize, DeserializeExt as _, Serialize},
+    },
     lex::{
         symbols::UNSIGNED_SUFFIX,
         token::{keyword::Keyword, punc::Punctuation},
@@ -25,6 +30,23 @@ thread_local! {
 pub struct Program {
     pub funs: FuncTable,
     pub stmts: Box<[Stmt]>,
+}
+
+impl Serialize for Program {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { funs, stmts } = self;
+        funs.serialize(stream)?;
+        stmts.serialize(stream)
+    }
+}
+
+impl Deserialize for Program {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            funs: stream.deserialize()?,
+            stmts: stream.deserialize()?,
+        })
+    }
 }
 
 impl Program {
@@ -61,6 +83,51 @@ pub enum Stmt {
     Done(Done),
 }
 
+impl Serialize for Stmt {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        (match self {
+            Self::Expr(_) => 0u8,
+            Self::Loop(_) => 1u8,
+            Self::Dfer(_) => 2u8,
+            Self::Branch(_) => 3u8,
+            Self::Give(_) => 4u8,
+            Self::Fail(_) => 5u8,
+            Self::Skip(_) => 6u8,
+            Self::Done(_) => 7u8,
+        })
+        .serialize(stream)?;
+        match self {
+            Self::Expr(x) => x.serialize(stream),
+            Self::Loop(x) => x.serialize(stream),
+            Self::Dfer(x) => x.serialize(stream),
+            Self::Branch(x) => x.serialize(stream),
+            Self::Give(x) => x.serialize(stream),
+            Self::Fail(x) => x.serialize(stream),
+            Self::Skip(x) => x.serialize(stream),
+            Self::Done(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for Stmt {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Expr),
+            1u8 => stream.deserialize().map(Self::Loop),
+            2u8 => stream.deserialize().map(Self::Dfer),
+            3u8 => stream.deserialize().map(Self::Branch),
+            4u8 => stream.deserialize().map(Self::Give),
+            5u8 => stream.deserialize().map(Self::Fail),
+            6u8 => stream.deserialize().map(Self::Skip),
+            7u8 => stream.deserialize().map(Self::Done),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for Stmt: {x}"
+            ))),
+        }
+    }
+}
+
 impl Stmt {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -84,6 +151,39 @@ pub enum Expr {
     Access(EnvOffset),
     Operation(Operation),
     Block(Box<BlockExpr>),
+}
+
+impl Serialize for Expr {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        (match self {
+            Self::Literal(_) => 0u8,
+            Self::Access(_) => 1u8,
+            Self::Operation(_) => 2u8,
+            Self::Block(_) => 3u8,
+        })
+        .serialize(stream)?;
+        match self {
+            Self::Literal(x) => x.serialize(stream),
+            Self::Access(x) => x.serialize(stream),
+            Self::Operation(x) => x.serialize(stream),
+            Self::Block(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for Expr {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Literal),
+            1u8 => stream.deserialize().map(Self::Access),
+            2u8 => stream.deserialize().map(Self::Operation),
+            3u8 => stream.deserialize().map(Self::Block),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for Expr: {x}"
+            ))),
+        }
+    }
 }
 
 impl Default for Expr {
@@ -132,6 +232,23 @@ pub struct Operation {
     pub args: Box<[Expr]>,
 }
 
+impl Serialize for Operation {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { what, args } = self;
+        what.serialize(stream)?;
+        args.serialize(stream)
+    }
+}
+
+impl Deserialize for Operation {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            what: stream.deserialize()?,
+            args: stream.deserialize()?,
+        })
+    }
+}
+
 impl Operation {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -144,6 +261,33 @@ impl Operation {
 pub enum Callable {
     Builtin(BuiltinOp),
     UserDefined(FunId),
+}
+
+impl Serialize for Callable {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Builtin(_) => 0u8,
+            Self::UserDefined(_) => 1u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Builtin(x) => x.serialize(stream),
+            Self::UserDefined(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for Callable {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Builtin),
+            1u8 => stream.deserialize().map(Self::UserDefined),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variantfor Callable:: {x}"
+            ))),
+        }
+    }
 }
 
 impl Callable {
@@ -175,6 +319,25 @@ pub struct Func {
 
     pub params: Vec<EnvOffset>,
     pub body: Block,
+}
+
+impl Serialize for Func {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { name, params, body } = self;
+        name.serialize(stream)?;
+        params.serialize(stream)?;
+        body.serialize(stream)
+    }
+}
+
+impl Deserialize for Func {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            name: stream.deserialize()?,
+            params: stream.deserialize()?,
+            body: stream.deserialize()?,
+        })
+    }
 }
 
 impl Func {
@@ -243,6 +406,36 @@ pub enum BlockExpr {
     Block(Block),
 }
 
+impl Serialize for BlockExpr {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Loop(_) => 0u8,
+            Self::Branch(_) => 1u8,
+            Self::Block(_) => 2u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Loop(x) => x.serialize(stream),
+            Self::Branch(x) => x.serialize(stream),
+            Self::Block(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for BlockExpr {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Loop),
+            1u8 => stream.deserialize().map(Self::Branch),
+            2u8 => stream.deserialize().map(Self::Block),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for BlockExpr: {x}"
+            ))),
+        }
+    }
+}
+
 impl BlockExpr {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -259,6 +452,23 @@ impl BlockExpr {
 pub struct Loop {
     pub label: Option<LblId>,
     pub block: Block,
+}
+
+impl Serialize for Loop {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { label, block } = self;
+        label.serialize(stream)?;
+        block.serialize(stream)
+    }
+}
+
+impl Deserialize for Loop {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            label: stream.deserialize()?,
+            block: stream.deserialize()?,
+        })
+    }
 }
 
 impl Loop {
@@ -293,9 +503,32 @@ impl Loop {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dfer {
-    pub do_first: Block,
     pub ret_param: Option<EnvOffset>,
+    pub do_first: Block,
     pub on_pop: Block,
+}
+
+impl Serialize for Dfer {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self {
+            ret_param,
+            do_first,
+            on_pop,
+        } = self;
+        ret_param.serialize(stream)?;
+        do_first.serialize(stream)?;
+        on_pop.serialize(stream)
+    }
+}
+
+impl Deserialize for Dfer {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            ret_param: stream.deserialize()?,
+            do_first: stream.deserialize()?,
+            on_pop: stream.deserialize()?,
+        })
+    }
 }
 
 impl Dfer {
@@ -347,6 +580,33 @@ pub enum Branch {
     Table(JumpTable),
 }
 
+impl Serialize for Branch {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Cases(_) => 0u8,
+            Self::Table(_) => 1u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Cases(x) => x.serialize(stream),
+            Self::Table(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for Branch {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Cases),
+            1u8 => stream.deserialize().map(Self::Table),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for Branch: {x}"
+            ))),
+        }
+    }
+}
+
 impl Branch {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -362,6 +622,21 @@ impl Branch {
 pub struct Cases {
     /// Trailing `or` case should have its predicate be a tautology
     pub cases: Box<[Case]>,
+}
+
+impl Serialize for Cases {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { cases } = self;
+        cases.serialize(stream)
+    }
+}
+
+impl Deserialize for Cases {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            cases: stream.deserialize()?,
+        })
+    }
 }
 
 impl Cases {
@@ -394,6 +669,23 @@ pub struct Case {
     pub then: Block,
 }
 
+impl Serialize for Case {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { pred, then } = self;
+        pred.serialize(stream)?;
+        then.serialize(stream)
+    }
+}
+
+impl Deserialize for Case {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            pred: stream.deserialize()?,
+            then: stream.deserialize()?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct JumpTable {
     pub expr: Expr,
@@ -403,6 +695,35 @@ pub struct JumpTable {
     /// If this is [`Some`], the last `then` is assumed to be the default case
     pub default_var: Option<EnvOffset>,
     pub thens: Box<[Block]>,
+}
+
+impl Serialize for JumpTable {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self {
+            expr,
+            transformer,
+            remap,
+            default_var,
+            thens,
+        } = self;
+        expr.serialize(stream)?;
+        transformer.serialize(stream)?;
+        remap.serialize(stream)?;
+        default_var.serialize(stream)?;
+        thens.serialize(stream)
+    }
+}
+
+impl Deserialize for JumpTable {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            expr: stream.deserialize()?,
+            transformer: stream.deserialize()?,
+            remap: stream.deserialize()?,
+            default_var: stream.deserialize()?,
+            thens: stream.deserialize()?,
+        })
+    }
 }
 
 impl JumpTable {
@@ -458,6 +779,33 @@ impl JumpTable {
 pub enum JumpRemap {
     Linear(Box<[usize]>),
     Clusters(Box<[RangeInclusive<usize>]>),
+}
+
+impl Serialize for JumpRemap {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Linear(_) => 0u8,
+            Self::Clusters(_) => 1u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Linear(x) => x.serialize(stream),
+            Self::Clusters(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for JumpRemap {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => stream.deserialize().map(Self::Linear),
+            1u8 => stream.deserialize().map(Self::Clusters),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for JumpRemap: {x}"
+            ))),
+        }
+    }
 }
 
 impl JumpRemap {
@@ -598,11 +946,48 @@ struct Cluster<Idx> {
     pub offset: usize,
 }
 
+impl<Idx: Serialize> Serialize for Cluster<Idx> {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { values, offset } = self;
+        values.serialize(stream)?;
+        offset.serialize(stream)
+    }
+}
+
+impl<Idx: Deserialize> Deserialize for Cluster<Idx> {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            values: stream.deserialize()?,
+            offset: stream.deserialize()?,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JumpClusters<Idx> {
     /// Ranges must be ordered cannot overlap/repeat
     clusters: Vec<Cluster<Idx>>,
     default_offset: usize,
+}
+
+impl<Idx: Serialize> Serialize for JumpClusters<Idx> {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self {
+            clusters,
+            default_offset,
+        } = self;
+        clusters.serialize(stream)?;
+        default_offset.serialize(stream)
+    }
+}
+
+impl<Idx: Deserialize> Deserialize for JumpClusters<Idx> {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            clusters: stream.deserialize()?,
+            default_offset: stream.deserialize()?,
+        })
+    }
 }
 
 impl<Idx: std::fmt::Debug + Copy + Ord> JumpClusters<Idx> {
@@ -728,6 +1113,21 @@ pub struct TextJumpTable {
     root: TextJumpNode,
 }
 
+impl Serialize for TextJumpTable {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { root } = self;
+        root.serialize(stream)
+    }
+}
+
+impl Deserialize for TextJumpTable {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            root: stream.deserialize()?,
+        })
+    }
+}
+
 impl TextJumpTable {
     pub fn new(options: &BTreeSet<text>) -> Self {
         // still sorted and unique
@@ -816,6 +1216,44 @@ struct TextJumpNode {
     /// Total endpoints reachable through this node
     endpoint_count: usize,
     children: Vec<TextJumpNode>,
+}
+
+impl Serialize for TextJumpNode {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self {
+            shared,
+            endpoint_count: _,
+            children,
+        } = self;
+        shared.len().serialize(stream)?;
+        stream.write_all(shared)?;
+        children.serialize(stream)
+    }
+}
+
+impl Deserialize for TextJumpNode {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let shared = {
+            let len = usize::deserialize(stream)?;
+            let mut buf = vec![0u8; len];
+            stream.read_exact(&mut buf)?;
+            buf.into_boxed_slice()
+        };
+        let children: Vec<Self> = stream.deserialize()?;
+        let endpoint_count = if children.is_empty() {
+            1
+        } else {
+            children
+                .iter()
+                .map(|node| node.endpoint_count)
+                .sum::<usize>()
+        };
+        Ok(Self {
+            shared,
+            endpoint_count,
+            children,
+        })
+    }
 }
 
 impl std::fmt::Debug for TextJumpNode {
@@ -1056,6 +1494,47 @@ pub enum JumpLookup {
     Strings(TextJumpTable),
 }
 
+impl Serialize for JumpLookup {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::None => 0u8,
+            Self::Bools => 1u8,
+            Self::Bytes(_) => 2u8,
+            Self::Uints(_) => 3u8,
+            Self::Sints(_) => 4u8,
+            Self::Chars(_) => 5u8,
+            Self::Strings(_) => 6u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::None | Self::Bools => Ok(()),
+            Self::Bytes(x) => x.serialize(stream),
+            Self::Uints(x) => x.serialize(stream),
+            Self::Sints(x) => x.serialize(stream),
+            Self::Chars(x) => x.serialize(stream),
+            Self::Strings(x) => x.serialize(stream),
+        }
+    }
+}
+
+impl Deserialize for JumpLookup {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        let x = u8::deserialize(stream)?;
+        match x {
+            0u8 => Ok(Self::None),
+            1u8 => Ok(Self::Bools),
+            2u8 => stream.deserialize().map(Self::Bytes),
+            3u8 => stream.deserialize().map(Self::Uints),
+            4u8 => stream.deserialize().map(Self::Sints),
+            5u8 => stream.deserialize().map(Self::Chars),
+            6u8 => stream.deserialize().map(Self::Strings),
+            _ => Err(std::io::Error::other(format!(
+                "unknown variant for JumpLookup: {x}"
+            ))),
+        }
+    }
+}
+
 impl JumpLookup {
     fn find(&self, val: &Value) -> usize {
         match self {
@@ -1122,6 +1601,23 @@ pub struct Block {
     pub out: Option<Box<Expr>>,
 }
 
+impl Serialize for Block {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { stmts, out } = self;
+        stmts.serialize(stream)?;
+        out.serialize(stream)
+    }
+}
+
+impl Deserialize for Block {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            stmts: stream.deserialize()?,
+            out: stream.deserialize()?,
+        })
+    }
+}
+
 impl Block {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         let Self { stmts, out } = self;
@@ -1140,6 +1636,21 @@ pub struct Give {
     pub value: Expr,
 }
 
+impl Serialize for Give {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { value } = self;
+        value.serialize(stream)
+    }
+}
+
+impl Deserialize for Give {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            value: stream.deserialize()?,
+        })
+    }
+}
+
 impl Give {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -1152,6 +1663,21 @@ impl Give {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Fail {
     pub value: Expr,
+}
+
+impl Serialize for Fail {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { value } = self;
+        value.serialize(stream)
+    }
+}
+
+impl Deserialize for Fail {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            value: stream.deserialize()?,
+        })
+    }
 }
 
 impl Fail {
@@ -1177,6 +1703,21 @@ pub struct Skip {
     pub label: Option<LblId>,
 }
 
+impl Serialize for Skip {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { label } = self;
+        label.serialize(stream)
+    }
+}
+
+impl Deserialize for Skip {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            label: stream.deserialize()?,
+        })
+    }
+}
+
 impl Skip {
     fn eval(&self, _funs: &FuncTable, _env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
@@ -1190,6 +1731,23 @@ impl Skip {
 pub struct Done {
     pub label: Option<LblId>,
     pub value: Expr,
+}
+
+impl Serialize for Done {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        let Self { label, value } = self;
+        label.serialize(stream)?;
+        value.serialize(stream)
+    }
+}
+
+impl Deserialize for Done {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(Self {
+            label: stream.deserialize()?,
+            value: stream.deserialize()?,
+        })
+    }
 }
 
 impl Done {

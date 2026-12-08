@@ -1,7 +1,12 @@
 use crate::{
     error::fail::Failure,
     exec::{
-        ControlFlow, EnvId, Value, View, env::Environment, funcs::FuncTable, invalid_id, mir::Expr,
+        ControlFlow, EnvId, Value, View,
+        env::Environment,
+        funcs::FuncTable,
+        invalid_id,
+        mir::Expr,
+        serde::{Deserialize, DeserializeExt as _, Serialize},
     },
     lex::token::{keyword::Keyword, punc::Punctuation},
     spec_ops::{BitRotate as _, BitShift as _},
@@ -22,11 +27,67 @@ pub enum BuiltinConversion {
     Text,
 }
 
+impl Serialize for BuiltinConversion {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Bool => 0u8,
+            Self::Byte => 1u8,
+            Self::Uint => 2u8,
+            Self::Sint => 3u8,
+            Self::Flpt => 4u8,
+            Self::Char => 5u8,
+            Self::Text => 6u8,
+        }
+        .serialize(stream)
+    }
+}
+
+impl Deserialize for BuiltinConversion {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        match u8::deserialize(stream)? {
+            0u8 => Ok(Self::Bool),
+            1u8 => Ok(Self::Byte),
+            2u8 => Ok(Self::Uint),
+            3u8 => Ok(Self::Sint),
+            4u8 => Ok(Self::Flpt),
+            5u8 => Ok(Self::Char),
+            6u8 => Ok(Self::Text),
+            x => Err(std::io::Error::other(format!(
+                "unknown variant for BuiltinConversion: {x}"
+            ))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
 pub enum ErrorHandle {
     Empty,
     Error,
     Panic,
+}
+
+impl Serialize for ErrorHandle {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Empty => 0u8,
+            Self::Error => 1u8,
+            Self::Panic => 2u8,
+        }
+        .serialize(stream)
+    }
+}
+
+impl Deserialize for ErrorHandle {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        match u8::deserialize(stream)? {
+            0u8 => Ok(Self::Empty),
+            1u8 => Ok(Self::Error),
+            2u8 => Ok(Self::Panic),
+            x => Err(std::io::Error::other(format!(
+                "unknown variant for ErrorHandle: {x}"
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
@@ -40,6 +101,42 @@ pub enum TransmuteTarget {
     Flpt,
     Char,
     Text,
+}
+
+impl Serialize for TransmuteTarget {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::None => 0u8,
+            Self::Fail => 1u8,
+            Self::Bool => 2u8,
+            Self::Byte => 3u8,
+            Self::Uint => 4u8,
+            Self::Sint => 5u8,
+            Self::Flpt => 6u8,
+            Self::Char => 7u8,
+            Self::Text => 8u8,
+        }
+        .serialize(stream)
+    }
+}
+
+impl Deserialize for TransmuteTarget {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        match u8::deserialize(stream)? {
+            0u8 => Ok(Self::None),
+            1u8 => Ok(Self::Fail),
+            2u8 => Ok(Self::Bool),
+            3u8 => Ok(Self::Byte),
+            4u8 => Ok(Self::Uint),
+            5u8 => Ok(Self::Sint),
+            6u8 => Ok(Self::Flpt),
+            7u8 => Ok(Self::Char),
+            8u8 => Ok(Self::Text),
+            x => Err(std::io::Error::other(format!(
+                "unknown variant for TransmuteTarget: {x}"
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Hash)]
@@ -113,6 +210,156 @@ pub enum BuiltinOp {
     __DbgHeap,
     __DbgStack,
     __DbgEnv,
+}
+
+impl Serialize for BuiltinOp {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::Convert(_, _) => 0u8,
+            Self::Transmute(_) => 1u8,
+            Self::Assign => 2u8,
+            Self::AndAssign => 3u8,
+            Self::OrAssign => 4u8,
+            Self::XorAssign => 5u8,
+            Self::NandAssign => 6u8,
+            Self::NorAssign => 7u8,
+            Self::XnorAssign => 8u8,
+            Self::AddAssign => 9u8,
+            Self::SubAssign => 10u8,
+            Self::MulAssign => 11u8,
+            Self::PowAssign => 12u8,
+            Self::DivAssign => 13u8,
+            Self::RemAssign => 14u8,
+            Self::ShlAssign => 15u8,
+            Self::ShrAssign => 16u8,
+            Self::RotlAssign => 17u8,
+            Self::RotrAssign => 18u8,
+            Self::Inpt => 19u8,
+            Self::Prnt => 20u8,
+            Self::Read => 21u8,
+            Self::Wrte => 22u8,
+            Self::New => 23u8,
+            Self::Rsz => 24u8,
+            Self::Gro => 25u8,
+            Self::Del => 26u8,
+            Self::Szof => 27u8,
+            Self::Exists => 28u8,
+            Self::Index => 29u8,
+            Self::Slice => 30u8,
+            Self::Incr => 31u8,
+            Self::Decr => 32u8,
+            Self::Coalesce => 33u8,
+            Self::Not => 34u8,
+            Self::And => 35u8,
+            Self::Or => 36u8,
+            Self::Xor => 37u8,
+            Self::Nand => 38u8,
+            Self::Nor => 39u8,
+            Self::Xnor => 40u8,
+            Self::Eq => 41u8,
+            Self::Ne => 42u8,
+            Self::Lt => 43u8,
+            Self::Gt => 44u8,
+            Self::Le => 45u8,
+            Self::Ge => 46u8,
+            Self::Neg => 47u8,
+            Self::Add => 48u8,
+            Self::Sub => 49u8,
+            Self::Mul => 50u8,
+            Self::Div => 51u8,
+            Self::Rem => 52u8,
+            Self::Pow => 53u8,
+            Self::Shl => 54u8,
+            Self::Shr => 55u8,
+            Self::Rotl => 56u8,
+            Self::Rotr => 57u8,
+            Self::__DbgHeap => 58u8,
+            Self::__DbgStack => 59u8,
+            Self::__DbgEnv => 60u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Convert(target, err) => {
+                target.serialize(stream)?;
+                err.serialize(stream)
+            }
+            Self::Transmute(target) => target.serialize(stream),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Deserialize for BuiltinOp {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(match stream.deserialize()? {
+            0u8 => Self::Convert(stream.deserialize()?, stream.deserialize()?),
+            1u8 => Self::Transmute(stream.deserialize()?),
+            2u8 => Self::Assign,
+            3u8 => Self::AndAssign,
+            4u8 => Self::OrAssign,
+            5u8 => Self::XorAssign,
+            6u8 => Self::NandAssign,
+            7u8 => Self::NorAssign,
+            8u8 => Self::XnorAssign,
+            9u8 => Self::AddAssign,
+            10u8 => Self::SubAssign,
+            11u8 => Self::MulAssign,
+            12u8 => Self::PowAssign,
+            13u8 => Self::DivAssign,
+            14u8 => Self::RemAssign,
+            15u8 => Self::ShlAssign,
+            16u8 => Self::ShrAssign,
+            17u8 => Self::RotlAssign,
+            18u8 => Self::RotrAssign,
+            19u8 => Self::Inpt,
+            20u8 => Self::Prnt,
+            21u8 => Self::Read,
+            22u8 => Self::Wrte,
+            23u8 => Self::New,
+            24u8 => Self::Rsz,
+            25u8 => Self::Gro,
+            26u8 => Self::Del,
+            27u8 => Self::Szof,
+            28u8 => Self::Exists,
+            29u8 => Self::Index,
+            30u8 => Self::Slice,
+            31u8 => Self::Incr,
+            32u8 => Self::Decr,
+            33u8 => Self::Coalesce,
+            34u8 => Self::Not,
+            35u8 => Self::And,
+            36u8 => Self::Or,
+            37u8 => Self::Xor,
+            38u8 => Self::Nand,
+            39u8 => Self::Nor,
+            40u8 => Self::Xnor,
+            41u8 => Self::Eq,
+            42u8 => Self::Ne,
+            43u8 => Self::Lt,
+            44u8 => Self::Gt,
+            45u8 => Self::Le,
+            46u8 => Self::Ge,
+            47u8 => Self::Neg,
+            48u8 => Self::Add,
+            49u8 => Self::Sub,
+            50u8 => Self::Mul,
+            51u8 => Self::Div,
+            52u8 => Self::Rem,
+            53u8 => Self::Pow,
+            54u8 => Self::Shl,
+            55u8 => Self::Shr,
+            56u8 => Self::Rotl,
+            57u8 => Self::Rotr,
+            58u8 => Self::__DbgHeap,
+            59u8 => Self::__DbgStack,
+            60u8 => Self::__DbgEnv,
+            x => {
+                return Err(std::io::Error::other(format!(
+                    "unknown variant for BuiltinOp: {x}"
+                )));
+            }
+        })
+    }
 }
 
 impl BuiltinOp {
