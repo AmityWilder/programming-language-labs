@@ -63,8 +63,9 @@ pub enum Stmt {
 
 impl Stmt {
     pub fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
-        #[cfg(all(debug_assertions, false))]
-        println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
+        if cfg!(feature = "debug_mir_stmt") {
+            println!("\x1b[1;90mdebug:\x1b[0m {:#}", super::fmt::DisplayMir(self));
+        }
         match self {
             Self::Expr(x) => x.eval(funs, env),
             Self::Loop(x) => x.eval(funs, env),
@@ -170,6 +171,9 @@ impl Callable {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Func {
+    #[cfg(feature = "runtime_func_names")]
+    pub name: String,
+
     pub params: Vec<EnvOffset>,
     pub body: Block,
 }
@@ -195,7 +199,11 @@ impl Func {
                 self
             ))
         );
-        let Self { params, body } = self;
+        let Self {
+            name: _,
+            params,
+            body,
+        } = self;
         // need to evaluate these before the stack pushes and changes the IDs of their intermediate values
         let mut arg_values = Vec::with_capacity(args.len());
         for arg in args {
@@ -689,7 +697,7 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                     f.write_str(" => ")?;
                     write!(
                         f,
-                        "{} + ({} - {}) {} {} {} {},",
+                        "{{ {} + ({} - {}) {} {} {} {} }}",
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal
@@ -697,7 +705,7 @@ impl<Idx: std::fmt::Display + PartialEq> super::fmt::MirDisplay for (&JumpCluste
                         SYNTAX_STYLE_ANSI
                             .read()
                             .language_variable
-                            .style("{pick argument}"),
+                            .style("__pick_argument__"),
                         SYNTAX_STYLE_ANSI
                             .read()
                             .number_literal

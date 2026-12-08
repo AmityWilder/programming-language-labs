@@ -1,3 +1,4 @@
+#![cfg(false)] // TODO
 #![deny(unused_must_use, reason = "don't miss formatter errors")]
 
 use crate::{

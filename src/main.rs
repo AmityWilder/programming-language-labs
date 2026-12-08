@@ -131,8 +131,7 @@ use crate::{
     analyzer::{
         finalize,
         scope::{
-            fmt::DisplayHir,
-            hir::{self, TreeWalk as _},
+            hir::TreeWalk as _,
             passes::{
                 DeclModVisitor, DeclVisitor, LitVisitor, PostDeclModPass, StackVisitor,
                 VarRefVisitor,
@@ -147,7 +146,7 @@ use crate::{
         style::{Color, Style, StyleWrapper},
         syntax::{Syntax, SyntaxStyle, syntax_style},
     },
-    parse::ast::VisitSpans as _,
+    parse::ast::{self, VisitSpans as _},
     src_code::{
         code::{CreateSourceCodeError, ExpansionData, SourceCode, SourceLoc, eq_module_name},
         map::SourceMap,
@@ -247,6 +246,11 @@ pub static SYNTAX_STYLE_ANSI: RwLock<SyntaxStyle<Style, [Style; 3]>> = RwLock::n
     },
     variable: {
         foreground: Rgb(0x9c, 0xdc, 0xfe),
+        underline: true
+    },
+    uniform: {
+        foreground: Rgb(0x9c, 0xdc, 0xfe),
+        bold: true,
         underline: true
     },
     field: {
@@ -660,7 +664,7 @@ fn comp_file(
     file_mod_ids: &mut BTreeMap<FileId, ModId>,
     scope_env: &mut ScopeEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<hir::HirUnit<PostDeclModPass>, CheckDiagnostics> {
+) -> Result<ast::ProgramUnit<PostDeclModPass>, CheckDiagnostics> {
     // scanner
     println!("scanning...");
     {
@@ -770,7 +774,7 @@ fn comp_file(
         let mut skipped_tokens = code.tokens().iter().peekable();
         let mut prev_end = 0;
         for decl in &unit.decls {
-            decl.visit_spans(0, &mut |span: RelSpan, syn: Syntax| {
+            decl.visit_spans(None, 0, &mut |span: RelSpan, syn: Syntax| {
                 #[cfg(debug_assertions)]
                 let mut curr_end = span.start; // if no tokens are visited, default to the value that is legitimate
                 while skipped_tokens
@@ -811,8 +815,6 @@ fn comp_file(
         );
         println!();
     }
-
-    let unit: hir::HirUnit<hir::UnlinkedPass> = unit.into();
 
     println!("searching for dependencies...");
     let og_id = source[unit.file].loc().original();
@@ -856,6 +858,7 @@ fn comp_file(
             } else {
                 todo!("error: REPL cannot have modules");
             }
+            #[cfg(false)]
             if config.dbg_hir {
                 println!(
                     "HIR: {:#}",
@@ -941,6 +944,7 @@ fn compile(
                 unit.file,
             );
             unit.walk(&mut visitor).inspect(|hir| {
+                #[cfg(false)]
                 if config.dbg_hir {
                     println!(
                         "HIR:\n{:#}",
@@ -987,6 +991,7 @@ fn compile(
                 unit.file,
             );
             let unit = unit.walk(&mut visitor).inspect(|hir| {
+                #[cfg(false)]
                 if config.dbg_hir {
                     println!(
                         "linked HIR:\n{:#}",
@@ -1016,6 +1021,7 @@ fn compile(
                 unit.file,
             );
             let unit = unit.walk(&mut visitor).inspect(|hir| {
+                #[cfg(false)]
                 if config.dbg_hir {
                     println!(
                         "HIR:\n{:#}",
@@ -1045,6 +1051,7 @@ fn compile(
                 unit.file,
             );
             unit.walk(&mut visitor).inspect(|hir| {
+                #[cfg(false)]
                 if config.dbg_hir {
                     println!(
                         "HIR:\n{:#}",

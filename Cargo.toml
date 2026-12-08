@@ -6,7 +6,12 @@ edition = "2024"
 [dependencies]
 
 [features]
+default = ["runtime_func_names"]
 # Display the conversion of EnvOffset -> EnvId at runtime
 debug_var_offsets = []
 # Track the stack frames of function calls for debugging the environment
 stack_frame_track = []
+# Print the MIR of each statement before executing it at runtime
+debug_mir_stmt = []
+# Remember the names of functions at runtime
+runtime_func_names = []

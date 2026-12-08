@@ -1,8 +1,12 @@
 use crate::{
-    analyzer::types::bounds::Combinator,
-    error::ExpectedToken,
-    highlight::syntax::Syntax,
+    analyzer::{
+        scope::hir::{HirPass, LinkedLiteralValue, TreeWalk, Visitor, Walkable},
+        types::bounds::Combinator,
+    },
+    error::{CheckDiagnostics, ExpectedToken},
+    highlight::syntax::{GetSyntax, Syntax},
     lex::token::{Operator, TokenKind, keyword::Keyword, punc::OpSide},
+    needs_review,
     src_code::span::{FileId, RelSpan, uspan},
 };
 
@@ -39,12 +43,22 @@ pub trait AstNode {
 }
 
 pub trait VisitSpans<F: FnMut(RelSpan, Syntax)> {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F);
+    /// `hint` only has a meaning if you specifically expect it to.
+    /// If you aren't expecting a meaning, don't pass it along
+    /// (unless your only purpose is to pass the `visit_spans` call along)
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F);
 }
 
 impl AstNode for RelSpan {
     fn span(&self) -> RelSpan {
         *self
+    }
+}
+
+impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RelSpan {
+    fn visit_spans(&self, hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
+        debug_assert!(hint.is_some(), "missing syntax hint for raw RelSpan");
+        visit(*self, hint.unwrap_or_default())
     }
 }
 
@@ -81,6 +95,43 @@ macro_rules! AstNodeEnum {
             }
         }
     };
+
+    derive() {
+        $(#[$m:meta])*
+        $vis:vis enum $Enum:ident<S: HirPass> {
+            $(
+                $(#[$vm:meta])*
+                $Variant:ident(
+                    $(#[$fm:meta])*
+                    $Type:ty
+                )
+            ),* $(,)?
+        }
+    } => {
+        impl<S: HirPass> $crate::parse::ast::AstNode for $Enum<S>
+        where $(
+            for<'a> <&'a $Type as std::ops::Deref>::Target: $crate::parse::ast::AstNode
+        ),*
+        {
+            fn span_start(&self) -> $crate::src_code::span::uspan {
+                match self {
+                    $(Self::$Variant(x) => x.span_start()),*
+                }
+            }
+
+            fn span_end(&self) -> $crate::src_code::span::uspan {
+                match self {
+                    $(Self::$Variant(x) => x.span_end()),*
+                }
+            }
+
+            fn span(&self) -> $crate::src_code::span::RelSpan {
+                match self {
+                    $(Self::$Variant(x) => x.span()),*
+                }
+            }
+        }
+    };
 }
 
 macro_rules! VisitSpansEnum {
@@ -97,15 +148,38 @@ macro_rules! VisitSpansEnum {
         }
     } => {
         impl<F: FnMut(RelSpan, Syntax)> $crate::parse::ast::VisitSpans<F> for $Enum {
-            fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+            fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
                 match self {
-                    $(Self::$Variant(x) => x.visit_spans(brack_depth, visit)),*
+                    $(Self::$Variant(x) => x.visit_spans(hint, brack_depth, visit)),*
+                }
+            }
+        }
+    };
+    derive() {
+        $(#[$m:meta])*
+        $vis:vis enum $Enum:ident<S: HirPass> {
+            $(
+                $(#[$vm:meta])*
+                $Variant:ident(
+                    $(#[$fm:meta])*
+                    $Type:ty
+                )
+            ),* $(,)?
+        }
+    } => {
+        impl<S: HirPass, F: FnMut(RelSpan, Syntax)> $crate::parse::ast::VisitSpans<F> for $Enum<S>
+        where $(
+            $Type: $crate::parse::ast::VisitSpans<F>
+        ),*
+        {
+            fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+                match self {
+                    $(Self::$Variant(x) => x.visit_spans(hint, brack_depth, visit)),*
                 }
             }
         }
     };
 }
-// pub(crate) use VisitSpansEnum;
 
 pub trait ExpectableExt: Sized {
     type Item;
@@ -142,15 +216,18 @@ pub enum ExprPrecedence {
     Primary,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Binary {
-    pub lhs: Expr,
+#[derive(Debug)]
+pub struct Binary<S: HirPass> {
+    pub lhs: Expr<S>,
     pub op: Operator,
     pub op_span: RelSpan,
-    pub rhs: Expr,
+    pub rhs: Expr<S>,
 }
 
-impl AstNode for Binary {
+impl<S: HirPass> AstNode for Binary<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.lhs.span_start()
     }
@@ -160,9 +237,12 @@ impl AstNode for Binary {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.lhs.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.lhs.visit_spans(None, brack_depth, visit);
         visit(
             self.op_span,
             match self.op {
@@ -178,11 +258,35 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
                 _ => Syntax::Normal,
             },
         );
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
-impl Binary {
+impl<V, S: HirPass> TreeWalk<V, S> for Binary<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Binary<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            lhs,
+            op,
+            op_span,
+            rhs,
+        } = self;
+        let lhs = lhs.walk(visitor);
+        let rhs = rhs.walk(visitor);
+        Ok(Binary {
+            lhs: lhs?,
+            op,
+            op_span,
+            rhs: rhs?,
+        })
+    }
+}
+
+impl<S: HirPass> Binary<S> {
     pub const fn precedence(&self) -> ExprPrecedence {
         if matches!(self.op, Operator::Sub) {
             ExprPrecedence::Term
@@ -192,15 +296,18 @@ impl Binary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Unary {
+#[derive(Debug)]
+pub struct Unary<S: HirPass> {
     pub op: Operator,
     pub op_span: RelSpan,
-    pub operand: Expr,
+    pub operand: Expr<S>,
     pub side: OpSide,
 }
 
-impl AstNode for Unary {
+impl<S: HirPass> AstNode for Unary<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         match self.side {
             OpSide::Postfix => self.operand.span_start(),
@@ -216,8 +323,11 @@ impl AstNode for Unary {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let op_syn = match self.op {
             Operator::Coalesce => Syntax::FlowKeyword,
 
@@ -232,18 +342,41 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
         };
         match self.side {
             OpSide::Postfix => {
-                self.operand.visit_spans(brack_depth, visit);
+                self.operand.visit_spans(None, brack_depth, visit);
                 visit(self.op_span, op_syn);
             }
             OpSide::Prefix => {
                 visit(self.op_span, op_syn);
-                self.operand.visit_spans(brack_depth, visit);
+                self.operand.visit_spans(None, brack_depth, visit);
             }
         }
     }
 }
 
-impl Unary {
+impl<V, S: HirPass> TreeWalk<V, S> for Unary<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Unary<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            op,
+            op_span,
+            operand,
+            side,
+        } = self;
+        let operand = operand.walk(visitor);
+        Ok(Unary {
+            op,
+            op_span,
+            operand: operand?,
+            side,
+        })
+    }
+}
+
+impl<S: HirPass> Unary<S> {
     pub const fn precedence(&self) -> ExprPrecedence {
         if matches!(self.op, Operator::Neg) {
             ExprPrecedence::UnaryPre
@@ -253,17 +386,20 @@ impl Unary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Subscript {
-    pub arr: Expr,
+#[derive(Debug)]
+pub struct Subscript<S: HirPass> {
+    pub arr: Expr<S>,
     /// `[`
     pub open: RelSpan,
-    pub index: Expr,
+    pub index: Expr<S>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for Subscript {
+impl<S: HirPass> AstNode for Subscript<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.arr.span_start()
     }
@@ -273,33 +409,64 @@ impl AstNode for Subscript {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.arr.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.arr.visit_spans(None, brack_depth, visit);
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.index.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.index
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-impl Subscript {
+impl<V, S: HirPass> TreeWalk<V, S> for Subscript<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Subscript<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            arr,
+            open,
+            index,
+            close,
+        } = self;
+        let arr = arr.walk(visitor);
+        let index = index.walk(visitor);
+        Ok(Subscript {
+            arr: arr?,
+            open,
+            index: index?,
+            close,
+        })
+    }
+}
+
+impl<S: HirPass> Subscript<S> {
     pub const fn precedence() -> ExprPrecedence {
         ExprPrecedence::UnaryPost
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FnCall {
-    pub fun: Expr,
+#[derive(Debug)]
+pub struct FnCall<S: HirPass> {
+    pub fun: Expr<S>,
     /// `(`
     pub open: RelSpan,
     /// Comma-separated, but the commas arent kept
-    pub args: Vec<Expr>,
+    pub args: Vec<Expr<S>>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for FnCall {
+impl<S: HirPass> AstNode for FnCall<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.fun.span_start()
     }
@@ -309,54 +476,67 @@ impl AstNode for FnCall {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self {
             ref fun,
             open,
             ref args,
             close,
         } = *self;
-        // HACK: assumes that any name being called is a function
-        if let Expr::Variable(Variable {
-            // [`Some`] here only represents "not the `me` keyword",
-            // not the absense of a path. there may still be no path.
-            path: Some(ref path),
-            ident,
-        }) = *fun
-        {
-            for part in path {
-                part.visit_spans(brack_depth, visit);
-            }
-            visit(ident, Syntax::Callable);
-        } else {
-            fun.visit_spans(brack_depth, visit);
-        }
+        fun.visit_spans(Some(Syntax::Callable), brack_depth, visit);
         visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for arg in args {
-            arg.visit_spans(inner_depth, visit);
+            arg.visit_spans(None, inner_depth, visit);
         }
         visit(close, Syntax::Bracket(brack_depth));
     }
 }
 
-impl FnCall {
+impl<V, S: HirPass> TreeWalk<V, S> for FnCall<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FnCall<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            fun,
+            open,
+            args,
+            close,
+        } = self;
+        let fun = fun.walk(visitor);
+        let args = args.walk(visitor);
+        Ok(FnCall {
+            fun: fun?,
+            open,
+            args: args?,
+            close,
+        })
+    }
+}
+
+impl<S: HirPass> FnCall<S> {
     pub const fn precedence() -> ExprPrecedence {
         ExprPrecedence::UnaryPost
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Grouping {
+#[derive(Debug)]
+pub struct Grouping<S: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<S>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for Grouping {
+impl<S: HirPass> AstNode for Grouping<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -366,29 +546,50 @@ impl AstNode for Grouping {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.expr.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.expr
+            .visit_spans(hint, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-impl Expectable for Grouping {
+impl<V, S: HirPass> TreeWalk<V, S> for Grouping<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Grouping<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, expr, close } = self;
+        let expr = expr.walk(visitor);
+        Ok(Grouping {
+            open,
+            expr: expr?,
+            close,
+        })
+    }
+}
+
+impl<S: HirPass> Expectable for Grouping<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::ParenExpr;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Sequence {
+#[derive(Debug)]
+pub struct Sequence<S: HirPass> {
     /// `[`
     pub open: RelSpan,
     /// Comma-separated list (commas are not stored)
-    pub items: Vec<Expr>,
+    pub items: Vec<Expr<S>>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for Sequence {
+impl<S: HirPass> AstNode for Sequence<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -398,13 +599,33 @@ impl AstNode for Sequence {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         for item in &self.items {
-            item.visit_spans(brack_depth.wrapping_add(1), visit);
+            item.visit_spans(None, brack_depth.wrapping_add(1), visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Sequence<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Sequence<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, items, close } = self;
+        let items = items.walk(visitor);
+        Ok(Sequence {
+            open,
+            items: items?,
+            close,
+        })
     }
 }
 
@@ -561,16 +782,47 @@ impl TryFrom<TokenKind> for Option<TypenameKeyword> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct GenericParams {
+#[derive(Debug, AstNodeEnum)]
+pub enum GenericParam<S: HirPass> {
+    Type(S::ItemDcl),
+}
+
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParam<S>
+where
+    S::ItemDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Type(x) => {
+                x.visit_spans(Some(hint.unwrap_or(Syntax::Typename)), brack_depth, visit)
+            }
+        }
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for GenericParam<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GenericParam<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Type(x) => visitor.visit_item_dcl(x).map(GenericParam::Type),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct GenericParams<S: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub list: Vec<RelSpan>,
+    pub list: Vec<GenericParam<S>>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GenericParams {
+impl<S: HirPass> AstNode for GenericParams<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -580,26 +832,46 @@ impl AstNode for GenericParams {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams<S>
+where
+    GenericParam<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        for &item in &self.list {
-            visit(item, Syntax::Typename);
+        for item in &self.list {
+            item.visit_spans(Some(Syntax::Typename), brack_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct GenericArgs {
+impl<V, S: HirPass> TreeWalk<V, S> for GenericParams<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GenericParams<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, list, close } = self;
+        let list = list.walk(visitor);
+        Ok(GenericParams {
+            open,
+            list: list?,
+            close,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct GenericArgs<S: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub list: Vec<TypeExpr>,
+    pub list: Vec<TypeExpr<S>>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GenericArgs {
+impl<S: HirPass> AstNode for GenericArgs<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -609,26 +881,50 @@ impl AstNode for GenericArgs {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for item in &self.list {
-            item.visit_spans(inner_depth, visit);
+            item.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypeBoundClause {
-    pub ty: TypeExpr,
-    /// `:`
-    pub colon: RelSpan,
-    pub bound: TypeBound,
+impl<V, S: HirPass> TreeWalk<V, S> for GenericArgs<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GenericArgs<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, list, close } = self;
+        let list = list.walk(visitor);
+        Ok(GenericArgs {
+            open,
+            list: list?,
+            close,
+        })
+    }
 }
 
-impl AstNode for TypeBoundClause {
+#[derive(Debug)]
+pub struct TypeBoundClause<S: HirPass> {
+    pub ty: TypeExpr<S>,
+    /// `:`
+    pub colon: RelSpan,
+    pub bound: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for TypeBoundClause<S>
+where
+    TypeExpr<S>: AstNode,
+    TypeBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.ty.span_start()
     }
@@ -638,23 +934,48 @@ impl AstNode for TypeBoundClause {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.ty.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.ty.visit_spans(None, brack_depth, visit);
         visit(self.colon, Syntax::Normal);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct IffClause {
+impl<V, S: HirPass> TreeWalk<V, S> for TypeBoundClause<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = TypeBoundClause<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { ty, colon, bound } = self;
+        let ty = ty.walk(visitor);
+        let bound = bound.walk(visitor);
+        Ok(TypeBoundClause {
+            ty: ty?,
+            colon,
+            bound: bound?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct IffClause<S: HirPass> {
     /// `<=>`
     pub iff: RelSpan,
     /// Comma separated (comma is not stored)
-    pub bounds: Vec<TypeBoundClause>,
+    pub bounds: Vec<TypeBoundClause<S>>,
 }
 
-impl AstNode for IffClause {
+impl<S: HirPass> AstNode for IffClause<S>
+where
+    TypeBoundClause<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.iff.start
     }
@@ -666,12 +987,31 @@ impl AstNode for IffClause {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IffClause {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IffClause<S>
+where
+    TypeBoundClause<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.iff, Syntax::Keyword);
         for bound in &self.bounds {
-            bound.visit_spans(brack_depth, visit);
+            bound.visit_spans(None, brack_depth, visit);
         }
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for IffClause<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = IffClause<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { iff, bounds } = self;
+        let bounds = bounds.walk(visitor);
+        Ok(IffClause {
+            iff,
+            bounds: bounds?,
+        })
     }
 }
 
@@ -688,24 +1028,36 @@ impl AstNode for PrimitiveType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PrimitiveType {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.span, Syntax::Primitive);
     }
 }
 
-pub type Typename = Variable;
+impl<V, S: HirPass> TreeWalk<V, S> for PrimitiveType
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PrimitiveType;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypeInstance {
-    pub name: Typename,
-    pub args: Option<GenericArgs>,
+    fn walk(self, _visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        Ok(self)
+    }
 }
 
-impl Expectable for TypeInstance {
+#[derive(Debug)]
+pub struct TypeInstance<S: HirPass> {
+    pub name: S::TypeRef,
+    pub args: Option<GenericArgs<S>>,
+}
+
+impl<S: HirPass> Expectable for TypeInstance<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Typename;
 }
 
-impl AstNode for TypeInstance {
+impl<S: HirPass> AstNode for TypeInstance<S>
+where
+    S::TypeRef: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.name.span_start()
     }
@@ -719,19 +1071,40 @@ impl AstNode for TypeInstance {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.name.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance<S>
+where
+    S::TypeRef: VisitSpans<F>,
+    GenericArgs<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.name.visit_spans(None, brack_depth, visit);
         if let Some(args) = &self.args {
-            args.visit_spans(brack_depth, visit);
+            args.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
+impl<V, S: HirPass> TreeWalk<V, S> for TypeInstance<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = TypeInstance<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { name, args } = self;
+        let name = visitor.visit_type_ref(name);
+        let args = args.walk(visitor);
+        Ok(TypeInstance {
+            name: name?,
+            args: args?,
+        })
+    }
+}
+
 /// Fallible Type
-#[derive(Debug, Clone, PartialEq)]
-pub struct FallType {
-    pub then_ty: Box<TypeExpr>,
+#[derive(Debug)]
+pub struct FallType<S: HirPass> {
+    pub then_ty: Box<TypeExpr<S>>,
     // `|`
     pub pipe: RelSpan,
     // `none`, `fail`, or `nevr`
@@ -739,7 +1112,10 @@ pub struct FallType {
     pub ty_span: RelSpan,
 }
 
-impl AstNode for FallType {
+impl<S: HirPass> AstNode for FallType<S>
+where
+    TypeExpr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.then_ty.span_start()
     }
@@ -749,23 +1125,52 @@ impl AstNode for FallType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.then_ty.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.then_ty.visit_spans(None, brack_depth, visit);
         visit(self.pipe, Syntax::Keyword); // TBD: what syntax should this be?
         visit(self.ty_span, Syntax::Primitive);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct RefType {
+impl<V, S: HirPass> TreeWalk<V, S> for FallType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FallType<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            then_ty,
+            pipe,
+            ty,
+            ty_span,
+        } = self;
+        let then_ty = then_ty.walk(visitor);
+        Ok(FallType {
+            then_ty: then_ty?,
+            pipe,
+            ty,
+            ty_span,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct RefType<S: HirPass> {
     /// `@`
     pub sym: RelSpan,
     // TBD: reference mutability?
-    pub ty: Box<TypeExpr>,
+    pub ty: Box<TypeExpr<S>>,
 }
 
-impl AstNode for RefType {
+impl<S: HirPass> AstNode for RefType<S>
+where
+    TypeExpr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.sym.span_start()
     }
@@ -775,21 +1180,40 @@ impl AstNode for RefType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.sym, Syntax::Keyword); // TBD: what syntax should this be?
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ArrCount {
-    /// `;`
-    pub semi: RelSpan,
-    pub count: Expr,
+impl<V, S: HirPass> TreeWalk<V, S> for RefType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = RefType<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { sym, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(RefType { sym, ty: ty? })
+    }
 }
 
-impl AstNode for ArrCount {
+#[derive(Debug)]
+pub struct ArrCount<S: HirPass> {
+    /// `;`
+    pub semi: RelSpan,
+    pub count: Expr<S>,
+}
+
+impl<S: HirPass> AstNode for ArrCount<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.semi.start
     }
@@ -799,24 +1223,43 @@ impl AstNode for ArrCount {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.semi, Syntax::Normal);
-        self.count.visit_spans(brack_depth, visit);
+        self.count.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ViewType {
+impl<V, S: HirPass> TreeWalk<V, S> for ArrCount<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ArrCount<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { semi, count } = self;
+        let count = count.walk(visitor);
+        Ok(ArrCount {
+            semi,
+            count: count?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct ViewType<S: HirPass> {
     /// `[`
     pub open: RelSpan,
-    pub item: Box<TypeExpr>,
-    pub count: Option<ArrCount>,
+    pub item: Box<TypeExpr<S>>,
+    pub count: Option<ArrCount<S>>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for ViewType {
+impl<S: HirPass> AstNode for ViewType<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -826,28 +1269,56 @@ impl AstNode for ViewType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+    ArrCount<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
-        self.item.visit_spans(inner_depth, visit);
+        self.item.visit_spans(None, inner_depth, visit);
         if let Some(count) = &self.count {
-            count.visit_spans(inner_depth, visit);
+            count.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct GroupedType {
+impl<V, S: HirPass> TreeWalk<V, S> for ViewType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ViewType<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            open,
+            item,
+            count,
+            close,
+        } = self;
+        let item = item.walk(visitor);
+        let count = count.walk(visitor);
+        Ok(ViewType {
+            open,
+            item: item?,
+            count: count?,
+            close,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct GroupedType<S: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub inner: TypeExpr,
+    pub inner: TypeExpr<S>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GroupedType {
+impl<S: HirPass> AstNode for GroupedType<S> {
     fn span_start(&self) -> uspan {
         self.open.span_start()
     }
@@ -857,29 +1328,68 @@ impl AstNode for GroupedType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.inner.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.inner
+            .visit_spans(hint, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum AssocTypeSource {
-    Simple(Typename),
-    Grouped(GroupedType),
+impl<V, S: HirPass> TreeWalk<V, S> for GroupedType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GroupedType<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, inner, close } = self;
+        let inner = inner.walk(visitor);
+        Ok(GroupedType {
+            open,
+            inner: inner?,
+            close,
+        })
+    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AssocType {
-    pub base: AssocTypeSource,
+#[derive(Debug, AstNodeEnum, VisitSpansEnum)]
+pub enum AssocTypeSource<S: HirPass> {
+    Simple(S::TypeRef),
+    Grouped(GroupedType<S>),
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for AssocTypeSource<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = AssocTypeSource<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Simple(x) => visitor.visit_type_ref(x).map(AssocTypeSource::Simple),
+            Self::Grouped(x) => x.walk(visitor).map(AssocTypeSource::Grouped),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AssocType<S: HirPass> {
+    pub base: AssocTypeSource<S>,
     /// `::`
     pub sep: RelSpan,
-    pub assoc: TypeInstance,
+    pub assoc: TypeInstance<S>,
 }
 
-impl AstNode for AssocType {
+impl<S: HirPass> AstNode for AssocType<S>
+where
+    AssocTypeSource<S>: AstNode,
+    TypeInstance<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.base.span_start()
     }
@@ -889,22 +1399,46 @@ impl AstNode for AssocType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.base.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType<S>
+where
+    AssocTypeSource<S>: VisitSpans<F>,
+    TypeInstance<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.base.visit_spans(None, brack_depth, visit);
         visit(self.sep, Syntax::Normal);
-        self.assoc.visit_spans(brack_depth, visit);
+        self.assoc.visit_spans(hint, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FunRet {
-    /// `->`
-    pub arrow: RelSpan,
-    pub ty: TypeExpr,
+impl<V, S: HirPass> TreeWalk<V, S> for AssocType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = AssocType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { base, sep, assoc } = self;
+        let base = base.walk(visitor);
+        let assoc = assoc.walk(visitor);
+        Ok(AssocType {
+            base: base?,
+            sep,
+            assoc: assoc?,
+        })
+    }
 }
 
-impl AstNode for FunRet {
+#[derive(Debug)]
+pub struct FunRet<S: HirPass> {
+    /// `->`
+    pub arrow: RelSpan,
+    pub ty: TypeExpr<S>,
+}
+
+impl<S: HirPass> AstNode for FunRet<S>
+where
+    TypeExpr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.arrow.start
     }
@@ -914,26 +1448,45 @@ impl AstNode for FunRet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.arrow, Syntax::Normal);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FunType {
+impl<V, S: HirPass> TreeWalk<V, S> for FunRet<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FunRet<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { arrow, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(FunRet { arrow, ty: ty? })
+    }
+}
+
+#[derive(Debug)]
+pub struct FunType<S: HirPass> {
     /// `fun`
     pub kw: RelSpan,
     /// `(`
     pub open: RelSpan,
-    pub params: Vec<TypeExpr>,
+    pub params: Vec<TypeExpr<S>>,
     /// `)`
     pub close: RelSpan,
-    pub ret: Option<Box<FunRet>>,
+    pub ret: Option<Box<FunRet<S>>>,
 }
 
-impl AstNode for FunType {
+impl<S: HirPass> AstNode for FunType<S>
+where
+    FunRet<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -947,29 +1500,61 @@ impl AstNode for FunType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+    FunRet<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for param in &self.params {
-            param.visit_spans(inner_depth, visit);
+            param.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
         if let Some(ret) = self.ret.as_deref() {
-            ret.visit_spans(brack_depth, visit);
+            ret.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct OpaqueType {
-    /// `:`
-    pub colon: RelSpan,
-    pub bound: TypeBound,
+impl<V, S: HirPass> TreeWalk<V, S> for FunType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FunType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            open,
+            params,
+            close,
+            ret,
+        } = self;
+        let params = params.walk(visitor);
+        let ret = ret.walk(visitor);
+        Ok(FunType {
+            kw,
+            open,
+            params: params?,
+            close,
+            ret: ret?,
+        })
+    }
 }
 
-impl AstNode for OpaqueType {
+#[derive(Debug)]
+pub struct OpaqueType<S: HirPass> {
+    /// `:`
+    pub colon: RelSpan,
+    pub bound: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for OpaqueType<S>
+where
+    TypeBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -979,38 +1564,60 @@ impl AstNode for OpaqueType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType<S>
+where
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Keyword);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum TypeExpr {
-    Primitive(PrimitiveType),
-    Instance(TypeInstance),
-    Fallible(FallType),
-    Ref(RefType),
-    View(ViewType),
-    Assoc(Box<AssocType>),
-    FunPtr(FunType),
-    Opaque(OpaqueType),
+impl<V, S: HirPass> TreeWalk<V, S> for OpaqueType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OpaqueType<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { colon, bound } = self;
+        let bound = bound.walk(visitor);
+        Ok(OpaqueType {
+            colon,
+            bound: bound?,
+        })
+    }
 }
 
-impl Expectable for TypeExpr {
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum TypeExpr<S: HirPass> {
+    Primitive(PrimitiveType),
+    Instance(TypeInstance<S>),
+    Fallible(FallType<S>),
+    Ref(RefType<S>),
+    View(ViewType<S>),
+    Assoc(Box<AssocType<S>>),
+    FunPtr(FunType<S>),
+    Opaque(OpaqueType<S>),
+}
+
+impl<S: HirPass> Expectable for TypeExpr<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeExpr;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ComboBound {
-    pub lhs: TypeBound,
+#[derive(Debug)]
+pub struct ComboBound<S: HirPass> {
+    pub lhs: TypeBound<S>,
     pub sep: Combinator,
     pub sep_span: RelSpan,
-    pub rhs: TypeBound,
+    pub rhs: TypeBound<S>,
 }
 
-impl AstNode for ComboBound {
+impl<S: HirPass> AstNode for ComboBound<S>
+where
+    TypeBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.lhs.span_start()
     }
@@ -1020,22 +1627,52 @@ impl AstNode for ComboBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.lhs.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound<S>
+where
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.lhs.visit_spans(None, brack_depth, visit);
         visit(self.sep_span, Syntax::Normal);
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct NegativeBound {
-    /// `!`
-    pub not: RelSpan,
-    pub rhs: TypeBound,
+impl<V, S: HirPass> TreeWalk<V, S> for ComboBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ComboBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            lhs,
+            sep,
+            sep_span,
+            rhs,
+        } = self;
+        let lhs = lhs.walk(visitor);
+        let rhs = rhs.walk(visitor);
+        Ok(ComboBound {
+            lhs: lhs?,
+            sep,
+            sep_span,
+            rhs: rhs?,
+        })
+    }
 }
 
-impl AstNode for NegativeBound {
+#[derive(Debug)]
+pub struct NegativeBound<S: HirPass> {
+    /// `!`
+    pub not: RelSpan,
+    pub rhs: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for NegativeBound<S>
+where
+    TypeBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.not.start
     }
@@ -1045,21 +1682,40 @@ impl AstNode for NegativeBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound<S>
+where
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.not, Syntax::Normal);
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExactTypeBound {
-    /// `only`
-    pub kw: RelSpan,
-    pub ty: TypeExpr,
+impl<V, S: HirPass> TreeWalk<V, S> for NegativeBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = NegativeBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { not, rhs } = self;
+        let rhs = rhs.walk(visitor);
+        Ok(NegativeBound { not, rhs: rhs? })
+    }
 }
 
-impl AstNode for ExactTypeBound {
+#[derive(Debug)]
+pub struct ExactTypeBound<S: HirPass> {
+    /// `only`
+    pub kw: RelSpan,
+    pub ty: TypeExpr<S>,
+}
+
+impl<S: HirPass> AstNode for ExactTypeBound<S>
+where
+    TypeExpr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1069,21 +1725,40 @@ impl AstNode for ExactTypeBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ColonBound {
-    /// `:`
-    pub colon: RelSpan,
-    pub bound: TypeBound,
+impl<V, S: HirPass> TreeWalk<V, S> for ExactTypeBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ExactTypeBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(ExactTypeBound { kw, ty: ty? })
+    }
 }
 
-impl AstNode for ColonBound {
+#[derive(Debug)]
+pub struct ColonBound<S: HirPass> {
+    /// `:`
+    pub colon: RelSpan,
+    pub bound: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for ColonBound<S>
+where
+    TypeBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -1093,23 +1768,45 @@ impl AstNode for ColonBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound<S>
+where
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Normal);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MemberBound {
+impl<V, S: HirPass> TreeWalk<V, S> for ColonBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ColonBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { colon, bound } = self;
+        let bound = bound.walk(visitor);
+        Ok(ColonBound {
+            colon,
+            bound: bound?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct MemberBound<S: HirPass> {
     /// `has`
     pub kw: RelSpan,
     /// Identifier
     pub member: RelSpan,
-    pub req: Option<ColonBound>,
+    pub req: Option<ColonBound<S>>,
 }
 
-impl AstNode for MemberBound {
+impl<S: HirPass> AstNode for MemberBound<S>
+where
+    ColonBound<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1123,18 +1820,38 @@ impl AstNode for MemberBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for MemberBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for MemberBound<S>
+where
+    ColonBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.member, Syntax::Param);
+        visit(self.member, hint.unwrap_or(Syntax::Param));
         if let Some(req) = &self.req {
-            req.visit_spans(brack_depth, visit);
+            req.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
+impl<V, S: HirPass> TreeWalk<V, S> for MemberBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = MemberBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, member, req } = self;
+        let req = req.walk(visitor);
+        Ok(MemberBound {
+            kw,
+            member,
+            req: req?,
+        })
+    }
+}
+
 /// UNDER CONSTRUCTION
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct OverloadBound {
     // TODO
 }
@@ -1150,23 +1867,37 @@ impl AstNode for OverloadBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OverloadBound {
-    fn visit_spans(&self, _brack_depth: u8, _visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, _visit: &mut F) {
         todo!()
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExprBound {
+impl<V, S: HirPass> TreeWalk<V, S> for OverloadBound
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OverloadBound;
+
+    fn walk(self, _visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        todo!()
+    }
+}
+
+#[derive(Debug)]
+pub struct ExprBound<S: HirPass> {
     /// `for`
     pub kw: RelSpan,
     /// Identifier
-    pub name: RelSpan,
+    pub param: S::VarDcl,
     /// `:`
     pub colon: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<S>,
 }
 
-impl AstNode for ExprBound {
+impl<S: HirPass> AstNode for ExprBound<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1176,25 +1907,56 @@ impl AstNode for ExprBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound<S>
+where
+    S::VarDcl: VisitSpans<F>,
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Param);
+        self.param
+            .visit_spans(Some(Syntax::Param), brack_depth, visit);
         visit(self.colon, Syntax::Keyword);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct GroupedBound {
+impl<V, S: HirPass> TreeWalk<V, S> for ExprBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ExprBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            param,
+            colon,
+            expr,
+        } = self;
+        visitor.push_layer();
+        let param = visitor.visit_var_dcl(param);
+        let expr = expr.walk(visitor);
+        visitor.pop_layer();
+        Ok(ExprBound {
+            kw,
+            param: param?,
+            colon,
+            expr: expr?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct GroupedBound<S: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub inner: TypeBound,
+    pub inner: TypeBound<S>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for GroupedBound {
+impl<S: HirPass> AstNode for GroupedBound<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -1204,27 +1966,48 @@ impl AstNode for GroupedBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound<S>
+where
+    TypeBound<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.inner.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.inner
+            .visit_spans(hint, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum TypeBound {
-    Combo(Box<ComboBound>),
-    Not(Box<NegativeBound>),
-    Exact(Box<ExactTypeBound>),
-    Has(Box<MemberBound>),
-    Shape(Box<FunType>),
-    Supports(Box<OverloadBound>),
-    Satisfies(Box<ExprBound>),
-    Group(Box<GroupedBound>),
+impl<V, S: HirPass> TreeWalk<V, S> for GroupedBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GroupedBound<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, inner, close } = self;
+        let inner = inner.walk(visitor);
+        Ok(GroupedBound {
+            open,
+            inner: inner?,
+            close,
+        })
+    }
 }
 
-impl Expectable for TypeBound {
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum TypeBound<S: HirPass> {
+    Combo(Box<ComboBound<S>>),
+    Not(Box<NegativeBound<S>>),
+    Exact(Box<ExactTypeBound<S>>),
+    Has(Box<MemberBound<S>>),
+    Shape(Box<FunType<S>>),
+    Supports(Box<OverloadBound>),
+    Satisfies(Box<ExprBound<S>>),
+    Group(Box<GroupedBound<S>>),
+}
+
+impl<S: HirPass> Expectable for TypeBound<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeBound;
 }
 
@@ -1284,38 +2067,60 @@ impl From<LiteralKind> for TokenKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Literal {
-    pub kind: LiteralKind,
+pub struct Literal<S: HirPass> {
+    pub kind: S::Literal,
     pub span: RelSpan,
 }
 
-impl AstNode for Literal {
+impl<S: HirPass> AstNode for Literal<S> {
     fn span(&self) -> RelSpan {
         self.span
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
-        if let LiteralKind::Number(Some(neg)) = self.kind {
-            visit(neg, Syntax::NumberLiteral);
+impl GetSyntax for LiteralKind {
+    fn syntax(&self) -> Syntax {
+        match self {
+            Self::None | Self::Nevr | Self::Bool(_) => Syntax::LanguageDefined,
+            Self::Number(_) => Syntax::NumberLiteral,
+            Self::Char => Syntax::CharLiteral,
+            Self::Text => Syntax::TextLiteral,
+            Self::Macro => Syntax::MacroName,
         }
-        visit(
-            self.span,
-            match self.kind {
-                LiteralKind::None | LiteralKind::Nevr | LiteralKind::Bool(_) => {
-                    Syntax::LanguageDefined
-                }
-                LiteralKind::Number(_) => Syntax::NumberLiteral,
-                LiteralKind::Char => Syntax::CharLiteral,
-                LiteralKind::Text => Syntax::TextLiteral,
-                LiteralKind::Macro => Syntax::MacroName,
-            },
-        );
     }
 }
 
-impl Expectable for Literal {
+impl GetSyntax for LinkedLiteralValue {
+    fn syntax(&self) -> Syntax {
+        match self {
+            Self::None | Self::Nevr | Self::Bool(_) => Syntax::LanguageDefined,
+            Self::Byte(_) | Self::Uint(_) | Self::Sint(_) | Self::Flpt(_) => Syntax::NumberLiteral,
+            Self::Char(_) => Syntax::CharLiteral,
+            Self::Text(_) => Syntax::TextLiteral,
+        }
+    }
+}
+
+impl<S: HirPass<Literal: GetSyntax>, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal<S> {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
+        needs_review!((), "what about the negative sign span?");
+        visit(self.span, self.kind.syntax());
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Literal<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Literal<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kind, span } = self;
+        let kind = visitor.visit_literal(kind);
+        Ok(Literal { kind: kind?, span })
+    }
+}
+
+impl<S: HirPass> Expectable for Literal<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Literal;
 }
 
@@ -1410,7 +2215,7 @@ impl AstNode for Directive {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Directive {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.kw_span, Syntax::LanguageDefined);
     }
 }
@@ -1434,13 +2239,13 @@ impl AstNode for ModPathPart {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ModPathPart {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.ident, Syntax::Modname);
         visit(self.sep, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct Member {
     /// Identifier
     pub ident: RelSpan,
@@ -1453,8 +2258,19 @@ impl AstNode for Member {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Member {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.ident, Syntax::Variable); // TODO: it depends; a member could be a function
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Member
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Member;
+
+    fn walk(self, _visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        needs_review!(Ok(self), "missing implementation")
     }
 }
 
@@ -1486,71 +2302,95 @@ impl AstNode for Variable {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         if let Some(path) = &self.path {
             for part in path {
-                part.visit_spans(brack_depth, visit);
+                part.visit_spans(None, brack_depth, visit);
             }
         }
         visit(
             self.ident,
-            if self.is_me() {
+            hint.unwrap_or(if self.is_me() {
                 Syntax::LanguageVariable
             } else {
                 Syntax::Variable
-            },
+            }),
         );
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum BlockExpr {
-    If(Box<IfStmt>),
-    Pick(Box<PickStmt>),
-    Loop(Box<LoopBlock>),
-    Block(BlockStmt),
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum BlockExpr<S: HirPass> {
+    If(Box<IfStmt<S>>),
+    Pick(Box<PickStmt<S>>),
+    Loop(Box<LoopBlock<S>>),
+    Block(BlockStmt<S>),
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Expr {
-    Block(BlockExpr),
-    Binary(Box<Binary>),
-    Unary(Box<Unary>),
-    Index(Box<Subscript>),
-    Call(Box<FnCall>),
-    Literal(Literal),
+#[derive(Debug, AstNodeEnum, VisitSpansEnum)]
+pub enum Expr<S: HirPass> {
+    Block(BlockExpr<S>),
+    Binary(Box<Binary<S>>),
+    Unary(Box<Unary<S>>),
+    Index(Box<Subscript<S>>),
+    Call(Box<FnCall<S>>),
+    Literal(Literal<S>),
     /// Array literal
-    Sequence(Box<Sequence>),
+    Sequence(Box<Sequence<S>>),
     // TODO: `rec` literal
     Directive(Directive),
     Member(Member),
-    Variable(Variable),
-    Grouping(Box<Grouping>),
-    Type(Box<TypeExpr>),
+    Variable(S::VarRef),
+    Grouping(Box<Grouping<S>>),
+    Type(Box<TypeExpr<S>>),
 }
 
-impl Expectable for Expr {
+impl<V, S: HirPass> TreeWalk<V, S> for Expr<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Expr<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Block(x) => x.walk(visitor).map(Expr::Block),
+            Self::Binary(x) => x.walk(visitor).map(Expr::Binary),
+            Self::Unary(x) => x.walk(visitor).map(Expr::Unary),
+            Self::Index(x) => x.walk(visitor).map(Expr::Index),
+            Self::Call(x) => x.walk(visitor).map(Expr::Call),
+            Self::Literal(x) => x.walk(visitor).map(Expr::Literal),
+            Self::Sequence(x) => x.walk(visitor).map(Expr::Sequence),
+            Self::Directive(x) => Ok(Expr::Directive(x)),
+            Self::Member(x) => x.walk(visitor).map(Expr::Member),
+            Self::Variable(x) => visitor.visit_var_ref(x).map(Expr::Variable),
+            Self::Grouping(x) => x.walk(visitor).map(Expr::Grouping),
+            Self::Type(x) => x.walk(visitor).map(Expr::Type),
+        }
+    }
+}
+
+impl<S: HirPass> Expectable for Expr<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Expr;
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum OrBody {
-    More(IfStmt),
-    Last(BlockStmt),
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum OrBody<S: HirPass> {
+    More(IfStmt<S>),
+    Last(BlockStmt<S>),
 }
 
-impl Expectable for OrBody {
+impl<S: HirPass> Expectable for OrBody<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::BlockOrIf;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct OrStmt {
+#[derive(Debug)]
+pub struct OrStmt<S: HirPass> {
     /// `or`
     pub kw: RelSpan,
-    pub body: OrBody,
+    pub body: OrBody<S>,
 }
 
-impl AstNode for OrStmt {
+impl<S: HirPass> AstNode for OrStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1560,23 +2400,39 @@ impl AstNode for OrStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt<S>
+where
+    OrBody<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct IfStmt {
-    /// `if`
-    pub kw: RelSpan,
-    pub pred: Expr,
-    pub then: BlockStmt,
-    pub or: Option<Box<OrStmt>>,
+impl<V, S: HirPass> TreeWalk<V, S> for OrStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OrStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, body } = self;
+        let body = body.walk(visitor);
+        Ok(OrStmt { kw, body: body? })
+    }
 }
 
-impl AstNode for IfStmt {
+#[derive(Debug)]
+pub struct IfStmt<S: HirPass> {
+    /// `if`
+    pub kw: RelSpan,
+    pub pred: Expr<S>,
+    pub then: BlockStmt<S>,
+    pub or: Option<Box<OrStmt<S>>>,
+}
+
+impl<S: HirPass> AstNode for IfStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1590,26 +2446,54 @@ impl AstNode for IfStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+    OrStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.pred.visit_spans(brack_depth, visit);
-        self.then.visit_spans(brack_depth, visit);
+        self.pred.visit_spans(None, brack_depth, visit);
+        self.then.visit_spans(None, brack_depth, visit);
         if let Some(or) = &self.or {
-            or.visit_spans(brack_depth, visit);
+            or.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct PickPatternDefault {
+impl<V, S: HirPass> TreeWalk<V, S> for IfStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = IfStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, pred, then, or } = self;
+        let pred = pred.walk(visitor);
+        let then = then.walk(visitor);
+        let or = or.walk(visitor);
+        Ok(IfStmt {
+            kw,
+            pred: pred?,
+            then: then?,
+            or: or?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct PickPatternDefault<S: HirPass> {
     /// `or`
     pub kw: RelSpan,
     /// Ident
-    pub name: RelSpan,
+    pub name: S::VarDcl,
 }
 
-impl AstNode for PickPatternDefault {
+impl<S: HirPass> AstNode for PickPatternDefault<S>
+where
+    S::VarDcl: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.span_start()
     }
@@ -1619,21 +2503,41 @@ impl AstNode for PickPatternDefault {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault<S>
+where
+    S::VarDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Variable);
+        self.name
+            .visit_spans(Some(Syntax::Variable), brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct OrPattern {
-    /// Must have at least 1 element.
-    /// Separated by `|` (which is not stored)
-    pub options: Vec<PickPatternValue>,
+impl<V, S: HirPass> TreeWalk<V, S> for PickPatternDefault<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickPatternDefault<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, name } = self;
+        let name = visitor.visit_var_dcl(name);
+        Ok(PickPatternDefault { kw, name: name? })
+    }
 }
 
-impl AstNode for OrPattern {
+#[derive(Debug)]
+pub struct OrPattern<S: HirPass> {
+    /// Must have at least 1 element.
+    /// Separated by `|` (which is not stored)
+    pub options: Vec<PickPatternValue<S>>,
+}
+
+impl<S: HirPass> AstNode for OrPattern<S>
+where
+    PickPatternValue<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.options
             .first()
@@ -1649,36 +2553,71 @@ impl AstNode for OrPattern {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern<S>
+where
+    PickPatternValue<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self { options } = self;
         for option in options {
-            option.visit_spans(brack_depth, visit);
+            option.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum PickPatternValue {
-    Constant(Variable),
-    Literal(Literal),
+impl<V, S: HirPass> TreeWalk<V, S> for OrPattern<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OrPattern<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { options } = self;
+        let options = options
+            .into_iter()
+            .map(|option| option.walk(visitor))
+            .collect::<Result<Vec<_>, _>>();
+        Ok(OrPattern { options: options? })
+    }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum PickPattern {
-    Values(OrPattern),
-    Default(PickPatternDefault),
+#[derive(Debug, AstNodeEnum, VisitSpansEnum)]
+pub enum PickPatternValue<S: HirPass> {
+    Constant(S::VarRef),
+    Literal(Literal<S>),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct PickArm {
-    pub pattern: PickPattern,
+impl<V, S: HirPass> TreeWalk<V, S> for PickPatternValue<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickPatternValue<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Constant(x) => visitor.visit_var_ref(x).map(PickPatternValue::Constant),
+            Self::Literal(x) => x.walk(visitor).map(PickPatternValue::Literal),
+        }
+    }
+}
+
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum PickPattern<S: HirPass> {
+    Values(OrPattern<S>),
+    Default(PickPatternDefault<S>),
+}
+
+#[derive(Debug)]
+pub struct PickArm<S: HirPass> {
+    pub pattern: PickPattern<S>,
     /// `=>`
     pub arrow: RelSpan,
-    pub then: BlockStmt,
+    pub then: BlockStmt<S>,
 }
 
-impl AstNode for PickArm {
+impl<S: HirPass> AstNode for PickArm<S>
+where
+    PickPattern<S>: AstNode,
+    BlockStmt<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.pattern.span_start()
     }
@@ -1688,27 +2627,53 @@ impl AstNode for PickArm {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.pattern.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm<S>
+where
+    PickPattern<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.pattern.visit_spans(None, brack_depth, visit);
         visit(self.arrow, Syntax::Normal);
-        self.then.visit_spans(brack_depth, visit);
+        self.then.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct PickStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for PickArm<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickArm<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            pattern,
+            arrow,
+            then,
+        } = self;
+        let pattern = pattern.walk(visitor);
+        let then = then.walk(visitor);
+        Ok(PickArm {
+            pattern: pattern?,
+            arrow,
+            then: then?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct PickStmt<S: HirPass> {
     /// `pick`
     pub kw: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<S>,
     /// `{`
     pub open: RelSpan,
-    pub arms: Vec<PickArm>,
+    pub arms: Vec<PickArm<S>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for PickStmt {
+impl<S: HirPass> AstNode for PickStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1718,29 +2683,59 @@ impl AstNode for PickStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+    PickArm<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for arm in &self.arms {
-            arm.visit_spans(inner_depth, visit);
+            arm.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DferParam {
+impl<V, S: HirPass> TreeWalk<V, S> for PickStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            expr,
+            open,
+            arms,
+            close,
+        } = self;
+        let expr = expr.walk(visitor);
+        let arms = arms.walk(visitor);
+        Ok(PickStmt {
+            kw,
+            expr: expr?,
+            open,
+            arms: arms?,
+            close,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct DferParam<S: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub param: BindingPattern,
+    pub param: BindingPattern<S>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for DferParam {
+impl<S: HirPass> AstNode for DferParam<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -1750,23 +2745,44 @@ impl AstNode for DferParam {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam<S>
+where
+    BindingPattern<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.param.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.param
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeclDfer {
-    /// `dfer`
-    pub kw: RelSpan,
-    pub param: Option<DferParam>,
-    pub on_pop: BlockStmt,
+impl<V, S: HirPass> TreeWalk<V, S> for DferParam<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DferParam<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, param, close } = self;
+        let param = param.walk(visitor);
+        Ok(DferParam {
+            open,
+            param: param?,
+            close,
+        })
+    }
 }
 
-impl AstNode for DeclDfer {
+#[derive(Debug)]
+pub struct DeclDfer<S: HirPass> {
+    /// `dfer`
+    pub kw: RelSpan,
+    pub param: Option<DferParam<S>>,
+    pub on_pop: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for DeclDfer<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1776,18 +2792,40 @@ impl AstNode for DeclDfer {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer<S>
+where
+    DferParam<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(param) = &self.param {
-            param.visit_spans(brack_depth, visit);
+            param.visit_spans(None, brack_depth, visit);
         }
-        self.on_pop.visit_spans(brack_depth, visit);
+        self.on_pop.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum LoopKind {
+impl<V, S: HirPass> TreeWalk<V, S> for DeclDfer<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclDfer<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, param, on_pop } = self;
+        let param = param.walk(visitor);
+        let on_pop = on_pop.walk(visitor);
+        Ok(DeclDfer {
+            kw,
+            param: param?,
+            on_pop: on_pop?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum LoopKind<S: HirPass> {
     /// `kw` is `loop`
     Loop,
 
@@ -1797,32 +2835,81 @@ pub enum LoopKind {
     /// `kw` is `rep`
     Rep {
         /// The condition on which the loop will continue
-        pred: Expr,
+        pred: Expr<S>,
     },
 
     /// `kw` is `for`
     For {
         /// The variable `iter` items are stored in
-        bind: BindingPattern,
+        bind: BindingPattern<S>,
         /// `in`
         in_kw: RelSpan,
         /// An expression which produces an iterable value
         /// (i.e. a value which overloads `++`)
-        iter: Expr,
+        iter: Expr<S>,
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LoopBlock {
-    pub label: Option<ScopeLabel>,
-    /// variant-dependent
-    pub kw: RelSpan,
-    pub kind: LoopKind,
-    /// the code that gets repeated
-    pub block: BlockStmt,
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopKind<S>
+where
+    Expr<S>: VisitSpans<F>,
+    BindingPattern<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Loop | Self::Cord => {}
+            Self::Rep { pred } => pred.visit_spans(hint, brack_depth, visit),
+            Self::For { bind, in_kw, iter } => {
+                bind.visit_spans(Some(Syntax::Variable), brack_depth, visit);
+                visit(*in_kw, Syntax::FlowKeyword);
+                iter.visit_spans(None, brack_depth, visit);
+            }
+        }
+    }
 }
 
-impl AstNode for LoopBlock {
+impl<V, S: HirPass> TreeWalk<V, S> for LoopKind<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = LoopKind<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        Ok(match self {
+            Self::Loop => LoopKind::Loop,
+            Self::Cord => LoopKind::Cord,
+            Self::Rep { pred } => {
+                let pred = pred.walk(visitor);
+                LoopKind::Rep { pred: pred? }
+            }
+            Self::For { bind, in_kw, iter } => {
+                let bind = bind.walk(visitor);
+                let iter = iter.walk(visitor);
+                LoopKind::For {
+                    bind: bind?,
+                    in_kw,
+                    iter: iter?,
+                }
+            }
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct LoopBlock<S: HirPass> {
+    pub label: Option<ScopeLabel<S>>,
+    /// variant-dependent
+    pub kw: RelSpan,
+    pub kind: LoopKind<S>,
+    /// the code that gets repeated
+    pub block: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for LoopBlock<S>
+where
+    ScopeLabel<S>: AstNode,
+    BlockStmt<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         if let Some(label) = &self.label {
             label.span_start()
@@ -1836,41 +2923,61 @@ impl AstNode for LoopBlock {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock<S>
+where
+    ScopeLabel<S>: VisitSpans<F>,
+    LoopKind<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         visit(self.kw, Syntax::FlowKeyword);
-        match &self.kind {
-            LoopKind::Loop | LoopKind::Cord => {}
-            LoopKind::Rep { pred } => {
-                pred.visit_spans(brack_depth, visit);
-            }
-            LoopKind::For { bind, in_kw, iter } => {
-                bind.visit_spans(brack_depth, visit);
-                visit(*in_kw, Syntax::FlowKeyword);
-                iter.visit_spans(brack_depth, visit);
-            }
-        }
-        self.block.visit_spans(brack_depth, visit);
+        self.kind.visit_spans(None, brack_depth, visit);
+        self.block.visit_spans(None, brack_depth, visit);
     }
 }
 
-impl Expectable for LoopBlock {
+impl<V, S: HirPass> TreeWalk<V, S> for LoopBlock<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = LoopBlock<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            label,
+            kw,
+            kind,
+            block,
+        } = self;
+        let label = label.walk(visitor);
+        let kind = kind.walk(visitor);
+        let block = block.walk(visitor);
+        Ok(LoopBlock {
+            label: label?,
+            kw,
+            kind: kind?,
+            block: block?,
+        })
+    }
+}
+
+impl<S: HirPass> Expectable for LoopBlock<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::LoopBlock;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FailStmt {
+#[derive(Debug)]
+pub struct FailStmt<S: HirPass> {
     /// `fail`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<S>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for FailStmt {
+impl<S: HirPass> AstNode for FailStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1880,26 +2987,46 @@ impl AstNode for FailStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct GiveStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for FailStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FailStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, value, semi } = self;
+        let value = value.walk(visitor);
+        Ok(FailStmt {
+            kw,
+            value: value?,
+            semi,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct GiveStmt<S: HirPass> {
     /// `give`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<S>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for GiveStmt {
+impl<S: HirPass> AstNode for GiveStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1909,26 +3036,46 @@ impl AstNode for GiveStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct EmitStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for GiveStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GiveStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, value, semi } = self;
+        let value = value.walk(visitor);
+        Ok(GiveStmt {
+            kw,
+            value: value?,
+            semi,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct EmitStmt<S: HirPass> {
     /// `emit`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<S>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for EmitStmt {
+impl<S: HirPass> AstNode for EmitStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1938,27 +3085,47 @@ impl AstNode for EmitStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DoneStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for EmitStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = EmitStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, value, semi } = self;
+        let value = value.walk(visitor);
+        Ok(EmitStmt {
+            kw,
+            value: value?,
+            semi,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct DoneStmt<S: HirPass> {
     /// `done`
     pub kw: RelSpan,
-    pub label: Option<Label>,
-    pub value: Option<Expr>,
+    pub label: Option<S::LabelRef>,
+    pub value: Option<Expr<S>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for DoneStmt {
+impl<S: HirPass> AstNode for DoneStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1968,29 +3135,57 @@ impl AstNode for DoneStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt<S>
+where
+    S::LabelRef: VisitSpans<F>,
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for DoneStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DoneStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            label,
+            value,
+            semi,
+        } = self;
+        let label = label.map(|x| visitor.visit_label_ref(x)).transpose();
+        let value = value.walk(visitor);
+        Ok(DoneStmt {
+            kw,
+            label: label?,
+            value: value?,
+            semi,
+        })
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SkipStmt {
+pub struct SkipStmt<S: HirPass> {
     /// `skip`
     pub kw: RelSpan,
-    pub label: Option<Label>,
+    pub label: Option<S::LabelRef>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for SkipStmt {
+impl<S: HirPass> AstNode for SkipStmt<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2000,27 +3195,47 @@ impl AstNode for SkipStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt<S>
+where
+    S::LabelRef: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct BlockStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for SkipStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = SkipStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, label, semi } = self;
+        let label = label.map(|x| visitor.visit_label_ref(x)).transpose();
+        Ok(SkipStmt {
+            kw,
+            label: label?,
+            semi,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct BlockStmt<S: HirPass> {
     /// `{`
     pub open: RelSpan,
-    pub body: Vec<Decl>,
-    pub out: Option<Box<Expr>>,
+    pub body: Vec<Decl<S>>,
+    pub out: Option<Box<Expr<S>>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for BlockStmt {
+impl<S: HirPass> AstNode for BlockStmt<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -2030,8 +3245,12 @@ impl AstNode for BlockStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt<S>
+where
+    Decl<S>: VisitSpans<F>,
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self {
             open,
             ref body,
@@ -2041,27 +3260,54 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
         visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for decl in body {
-            decl.visit_spans(inner_depth, visit);
+            decl.visit_spans(None, inner_depth, visit);
         }
         if let Some(out) = out {
-            out.visit_spans(inner_depth, visit);
+            out.visit_spans(hint, inner_depth, visit);
         }
         visit(close, Syntax::Bracket(brack_depth));
     }
 }
 
-impl Expectable for BlockStmt {
+impl<V, S: HirPass> TreeWalk<V, S> for BlockStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = BlockStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            open,
+            body,
+            out,
+            close,
+        } = self;
+        let body = body.walk(visitor);
+        let out = out.walk(visitor);
+        Ok(BlockStmt {
+            open,
+            body: body?,
+            out: out?,
+            close,
+        })
+    }
+}
+
+impl<S: HirPass> Expectable for BlockStmt<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::BlockStmt;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExprStmt {
-    pub expr: Expr,
+#[derive(Debug)]
+pub struct ExprStmt<S: HirPass> {
+    pub expr: Expr<S>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for ExprStmt {
+impl<S: HirPass> AstNode for ExprStmt<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.expr.span_start()
     }
@@ -2071,151 +3317,156 @@ impl AstNode for ExprStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.expr.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.expr.visit_spans(None, brack_depth, visit);
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Stmt {
-    Expr(ExprStmt),
-    If(IfStmt),
-    Pick(PickStmt),
-    Loop(LoopBlock),
-    Fail(FailStmt),
-    Give(GiveStmt),
-    Emit(EmitStmt),
-    Done(DoneStmt),
-    Skip(SkipStmt),
-    Block(BlockStmt),
+impl<V, S: HirPass> TreeWalk<V, S> for ExprStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ExprStmt<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { expr, semi } = self;
+        let expr = expr.walk(visitor);
+        Ok(ExprStmt { expr: expr?, semi })
+    }
 }
 
-impl Expectable for Stmt {
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum Stmt<S: HirPass> {
+    Expr(ExprStmt<S>),
+    If(IfStmt<S>),
+    Pick(PickStmt<S>),
+    Loop(LoopBlock<S>),
+    Fail(FailStmt<S>),
+    Give(GiveStmt<S>),
+    Emit(EmitStmt<S>),
+    Done(DoneStmt<S>),
+    Skip(SkipStmt<S>),
+    Block(BlockStmt<S>),
+}
+
+impl<S: HirPass> Expectable for Stmt<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Statement;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Program {
-    pub units: Vec<ProgramUnit>,
+#[derive(Debug)]
+pub struct Program<S: HirPass> {
+    pub units: Vec<ProgramUnit<S>>,
 }
 
-impl std::ops::Deref for Program {
-    type Target = Vec<ProgramUnit>;
+impl<S: HirPass> std::ops::Deref for Program<S> {
+    type Target = Vec<ProgramUnit<S>>;
 
     fn deref(&self) -> &Self::Target {
         &self.units
     }
 }
 
-impl std::ops::DerefMut for Program {
+impl<S: HirPass> std::ops::DerefMut for Program<S> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.units
     }
 }
 
-impl IntoIterator for Program {
-    type Item = ProgramUnit;
-    type IntoIter = std::vec::IntoIter<ProgramUnit>;
+impl<S: HirPass> IntoIterator for Program<S> {
+    type Item = ProgramUnit<S>;
+    type IntoIter = std::vec::IntoIter<ProgramUnit<S>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.into_iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm Program {
-    type Item = &'prgm ProgramUnit;
-    type IntoIter = std::slice::Iter<'prgm, ProgramUnit>;
+impl<'prgm, S: HirPass> IntoIterator for &'prgm Program<S> {
+    type Item = &'prgm ProgramUnit<S>;
+    type IntoIter = std::slice::Iter<'prgm, ProgramUnit<S>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm mut Program {
-    type Item = &'prgm mut ProgramUnit;
-    type IntoIter = std::slice::IterMut<'prgm, ProgramUnit>;
+impl<'prgm, S: HirPass> IntoIterator for &'prgm mut Program<S> {
+    type Item = &'prgm mut ProgramUnit<S>;
+    type IntoIter = std::slice::IterMut<'prgm, ProgramUnit<S>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.iter_mut()
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProgramUnit {
+#[derive(Debug)]
+pub struct ProgramUnit<S: HirPass> {
     pub file: FileId,
-    pub decls: Vec<Decl>,
+    pub decls: Vec<Decl<S>>,
 }
 
-impl std::ops::Deref for ProgramUnit {
-    type Target = Vec<Decl>;
+impl<S: HirPass> std::ops::Deref for ProgramUnit<S> {
+    type Target = Vec<Decl<S>>;
 
     fn deref(&self) -> &Self::Target {
         &self.decls
     }
 }
 
-impl std::ops::DerefMut for ProgramUnit {
+impl<S: HirPass> std::ops::DerefMut for ProgramUnit<S> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.decls
     }
 }
 
-impl IntoIterator for ProgramUnit {
-    type Item = Decl;
-    type IntoIter = std::vec::IntoIter<Decl>;
+impl<V, S: HirPass> TreeWalk<V, S> for ProgramUnit<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ProgramUnit<V::Output>;
 
-    fn into_iter(self) -> Self::IntoIter {
-        self.decls.into_iter()
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { file, decls } = self;
+        let decls = decls.walk(visitor);
+        Ok(ProgramUnit {
+            file,
+            decls: decls?,
+        })
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm ProgramUnit {
-    type Item = &'prgm Decl;
-    type IntoIter = std::slice::Iter<'prgm, Decl>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.decls.iter()
-    }
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum Decl<S: HirPass> {
+    Mod(DeclMod<S>),
+    On(DeclOn<S>),
+    Var(DeclVar<S>),
+    Fun(DeclFun<S>),
+    Type(DeclType<S>),
+    Dfer(DeclDfer<S>),
+    Stmt(Stmt<S>),
 }
 
-impl<'prgm> IntoIterator for &'prgm mut ProgramUnit {
-    type Item = &'prgm mut Decl;
-    type IntoIter = std::slice::IterMut<'prgm, Decl>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.decls.iter_mut()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Decl {
-    Mod(DeclMod),
-    On(DeclOn),
-    Var(DeclVar),
-    Fun(DeclFun),
-    Type(DeclType),
-    Dfer(DeclDfer),
-    Stmt(Stmt),
-}
-
-impl Expectable for Decl {
+impl<S: HirPass> Expectable for Decl<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Declaration;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DeclMod {
+pub struct DeclMod<S: HirPass> {
     // TBD: visibility?
     /// `mod`
     pub kw: RelSpan,
     /// Identifier
-    pub name: RelSpan,
+    pub name: S::ModDcl,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for DeclMod {
+impl<S: HirPass> AstNode for DeclMod<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2225,25 +3476,49 @@ impl AstNode for DeclMod {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclMod {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclMod<S>
+where
+    S::ModDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Modname);
+        self.name
+            .visit_spans(Some(Syntax::Modname), brack_depth, visit);
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeclOn {
-    /// `on`
-    pub kw: RelSpan,
-    pub params: Option<GenericParams>,
-    pub ty: TypeExpr,
-    pub iff: Option<IffClause>,
-    pub body: BlockStmt,
+impl<V, S: HirPass> TreeWalk<V, S> for DeclMod<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclMod<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, name, semi } = self;
+        let name = visitor.visit_mod_dcl(name);
+        Ok(DeclMod {
+            kw,
+            name: name?,
+            semi,
+        })
+    }
 }
 
-impl AstNode for DeclOn {
+#[derive(Debug)]
+pub struct DeclOn<S: HirPass> {
+    /// `on`
+    pub kw: RelSpan,
+    pub params: Option<GenericParams<S>>,
+    pub target: TypeExpr<S>,
+    pub iff: Option<IffClause<S>>,
+    pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for DeclOn<S>
+where
+    BlockStmt<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2253,33 +3528,67 @@ impl AstNode for DeclOn {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn<S>
+where
+    GenericParams<S>: VisitSpans<F>,
+    TypeExpr<S>: VisitSpans<F>,
+    IffClause<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         if let Some(params) = &self.params {
-            params.visit_spans(brack_depth, visit);
+            params.visit_spans(None, brack_depth, visit);
         }
-        self.ty.visit_spans(brack_depth, visit);
+        self.target.visit_spans(None, brack_depth, visit);
         if let Some(iff) = &self.iff {
-            iff.visit_spans(brack_depth, visit);
+            iff.visit_spans(None, brack_depth, visit);
         }
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeclVar {
+impl<V, S: HirPass> TreeWalk<V, S> for DeclOn<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclOn<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            params,
+            target,
+            iff,
+            body,
+        } = self;
+        let params = params.walk(visitor);
+        let target = target.walk(visitor);
+        let iff = iff.walk(visitor);
+        let body = body.walk(visitor);
+
+        Ok(DeclOn {
+            kw,
+            params: params?,
+            target: target?,
+            iff: iff?,
+            body: body?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct DeclVar<S: HirPass> {
     /// `uni`, `let`, or `pvt`
     pub kw: VarKeyword,
     pub kw_span: RelSpan,
-    pub binding: BindingPattern,
-    pub ty: Option<TypeAnnotation>,
-    pub assignment: Option<Assignment>,
+    pub binding: BindingPattern<S>,
+    pub ty: Option<TypeAnnotation<S>>,
+    pub assignment: Option<Assignment<S>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for DeclVar {
+impl<S: HirPass> AstNode for DeclVar<S> {
     fn span_start(&self) -> uspan {
         self.kw_span.start
     }
@@ -2289,32 +3598,78 @@ impl AstNode for DeclVar {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar<S>
+where
+    BindingPattern<S>: VisitSpans<F>,
+    TypeAnnotation<S>: VisitSpans<F>,
+    Assignment<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw_span, Syntax::Keyword);
-        self.binding.visit_spans(brack_depth, visit); // TODO: highlight depending on keyword
+        self.binding.visit_spans(
+            Some(match self.kw {
+                VarKeyword::Let => Syntax::Variable,
+                VarKeyword::Uni => Syntax::Uniform,
+                VarKeyword::Pvt => Syntax::Constant,
+            }),
+            brack_depth,
+            visit,
+        );
         if let Some(ty) = &self.ty {
-            ty.visit_spans(brack_depth, visit);
+            ty.visit_spans(None, brack_depth, visit);
         }
         if let Some(assignment) = &self.assignment {
-            assignment.visit_spans(brack_depth, visit);
+            assignment.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
 }
 
-/// Same syntax as [`Field`], for now.
-/// Guaranteed not to use visibility modifiers in the future, and uses [`Syntax::Param`] instead of [`Syntax::Field`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct FnParam {
-    /// Ident
-    pub name: RelSpan,
-    pub ty: TypeAnnotation,
+impl<V, S: HirPass> TreeWalk<V, S> for DeclVar<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclVar<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            kw_span,
+            binding,
+            ty,
+            assignment,
+            semi,
+        } = self;
+        let binding = binding.walk(visitor);
+        let ty = ty.walk(visitor);
+        let assignment = assignment.walk(visitor);
+        Ok(DeclVar {
+            kw,
+            kw_span,
+            binding: binding?,
+            ty: ty?,
+            assignment: assignment?,
+            semi,
+        })
+    }
 }
 
-impl AstNode for FnParam {
+/// Same syntax as [`Field`], for now.
+/// Guaranteed not to use visibility modifiers in the future, and uses [`Syntax::Param`] instead of [`Syntax::Field`].
+#[derive(Debug)]
+pub struct FnParam<S: HirPass> {
+    /// Ident
+    pub name: S::VarDcl,
+    pub ty: TypeAnnotation<S>,
+}
+
+impl<S: HirPass> AstNode for FnParam<S>
+where
+    S::VarDcl: AstNode,
+    TypeAnnotation<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
-        self.name.start
+        self.name.span_start()
     }
 
     fn span_end(&self) -> uspan {
@@ -2322,50 +3677,97 @@ impl AstNode for FnParam {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        visit(self.name, Syntax::Param);
-        self.ty.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam<S>
+where
+    S::VarDcl: VisitSpans<F>,
+    TypeAnnotation<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.name
+            .visit_spans(Some(Syntax::Param), brack_depth, visit);
+        self.ty.visit_spans(hint, brack_depth, visit);
     }
 }
 
+impl<V, S: HirPass> TreeWalk<V, S> for FnParam<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FnParam<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { name, ty } = self;
+        let name = visitor.visit_var_dcl(name);
+        let ty = ty.walk(visitor);
+        Ok(FnParam {
+            name: name?,
+            ty: ty?,
+        })
+    }
+}
+
+// TBD: is this a VarDcl?
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SelfParam {
+pub struct SelfParam<S: HirPass> {
     /// `me`
-    pub span: RelSpan,
+    pub span: S::VarDcl,
 }
 
-impl AstNode for SelfParam {
+impl<S: HirPass> AstNode for SelfParam<S>
+where
+    S::VarDcl: AstNode,
+{
     fn span(&self) -> RelSpan {
+        self.span.span()
+    }
+}
+
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SelfParam<S>
+where
+    S::VarDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         self.span
+            .visit_spans(Some(Syntax::LanguageVariable), brack_depth, visit);
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SelfParam {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
-        visit(self.span, Syntax::LanguageVariable);
+impl<V, S: HirPass> TreeWalk<V, S> for SelfParam<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = SelfParam<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { span } = self;
+        let span = visitor.visit_var_dcl(span);
+        Ok(SelfParam { span: span? })
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FnSignature {
+#[derive(Debug)]
+pub struct FnSignature<S: HirPass> {
     /// `fun`
     pub kw: RelSpan,
     /// Ident
-    pub name: RelSpan,
-    pub generics: Option<GenericParams>,
+    pub name: S::ItemDcl,
+    pub generics: Option<GenericParams<S>>,
     /// `(`
     pub open: RelSpan,
-    pub self_param: Option<SelfParam>,
+    pub self_param: Option<SelfParam<S>>,
     /// Comma-separated (commas are not stored)
-    pub params: Vec<FnParam>,
+    pub params: Vec<FnParam<S>>,
     /// `)`
     pub close: RelSpan,
-    pub ret: Option<FunRet>,
-    pub iff: Option<IffClause>,
+    pub ret: Option<FunRet<S>>,
+    pub iff: Option<IffClause<S>>,
 }
 
-impl AstNode for FnSignature {
+impl<S: HirPass> AstNode for FnSignature<S>
+where
+    IffClause<S>: AstNode,
+    FunRet<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2381,38 +3783,89 @@ impl AstNode for FnSignature {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature<S>
+where
+    S::ItemDcl: VisitSpans<F>,
+    GenericParams<S>: VisitSpans<F>,
+    SelfParam<S>: VisitSpans<F>,
+    FnParam<S>: VisitSpans<F>,
+    FunRet<S>: VisitSpans<F>,
+    IffClause<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Callable);
+        self.name
+            .visit_spans(Some(Syntax::Callable), brack_depth, visit);
         if let Some(generics) = &self.generics {
-            generics.visit_spans(brack_depth, visit);
+            generics.visit_spans(None, brack_depth, visit);
         }
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         if let Some(self_param) = &self.self_param {
-            self_param.visit_spans(brack_depth, visit);
+            self_param.visit_spans(None, brack_depth, visit);
         }
         for param in &self.params {
-            param.visit_spans(inner_depth, visit);
+            param.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
         if let Some(ret) = &self.ret {
-            ret.visit_spans(brack_depth, visit);
+            ret.visit_spans(None, brack_depth, visit);
         }
         if let Some(iff) = &self.iff {
-            iff.visit_spans(brack_depth, visit);
+            iff.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DefFun {
-    pub head: FnSignature,
-    pub body: BlockStmt,
+impl<V, S: HirPass> TreeWalk<V, S> for FnSignature<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FnSignature<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            name,
+            generics,
+            open,
+            self_param,
+            params,
+            close,
+            ret,
+            iff,
+        } = self;
+        let name = visitor.visit_item_dcl(name);
+        let generics = generics.walk(visitor);
+        let self_param = self_param.walk(visitor);
+        let params = params.walk(visitor);
+        let ret = ret.walk(visitor);
+        let iff = iff.walk(visitor);
+        Ok(FnSignature {
+            kw,
+            name: name?,
+            generics: generics?,
+            open,
+            self_param: self_param?,
+            params: params?,
+            close,
+            ret: ret?,
+            iff: iff?,
+        })
+    }
 }
 
-impl AstNode for DefFun {
+#[derive(Debug)]
+pub struct DefFun<S: HirPass> {
+    pub head: FnSignature<S>,
+    pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for DefFun<S>
+where
+    FnSignature<S>: AstNode,
+    BlockStmt<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.head.span_start()
     }
@@ -2422,21 +3875,45 @@ impl AstNode for DefFun {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.head.visit_spans(brack_depth, visit);
-        self.body.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun<S>
+where
+    FnSignature<S>: VisitSpans<F>,
+    BlockStmt<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.head.visit_spans(None, brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AnnounceFun {
-    pub head: FnSignature,
+impl<V, S: HirPass> TreeWalk<V, S> for DefFun<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DefFun<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { head, body } = self;
+        let head = head.walk(visitor);
+        let body = body.walk(visitor);
+        Ok(DefFun {
+            head: head?,
+            body: body?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct AnnounceFun<S: HirPass> {
+    pub head: FnSignature<S>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for AnnounceFun {
+impl<S: HirPass> AstNode for AnnounceFun<S>
+where
+    FnSignature<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.head.span_start()
     }
@@ -2446,50 +3923,89 @@ impl AstNode for AnnounceFun {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.head.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun<S>
+where
+    FnSignature<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.head.visit_spans(None, brack_depth, visit);
         visit(self.semi, Syntax::Normal);
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum DeclFun {
-    Declare(AnnounceFun),
-    Define(DefFun),
+impl<V, S: HirPass> TreeWalk<V, S> for AnnounceFun<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = AnnounceFun<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { head, semi } = self;
+        let head = head.walk(visitor);
+        Ok(AnnounceFun { head: head?, semi })
+    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct BindingPattern {
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum DeclFun<S: HirPass> {
+    Declare(AnnounceFun<S>),
+    Define(DefFun<S>),
+}
+
+#[derive(Debug)]
+pub struct BindingPattern<S: HirPass> {
     // TBD: what else can a pattern be?
-    pub ident: RelSpan,
+    pub ident: S::VarDcl,
 }
 
-impl AstNode for BindingPattern {
+impl<S: HirPass> AstNode for BindingPattern<S>
+where
+    S::VarDcl: AstNode,
+{
     fn span(&self) -> RelSpan {
+        self.ident.span()
+    }
+}
+
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BindingPattern<S>
+where
+    S::VarDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         self.ident
+            .visit_spans(Some(Syntax::Variable), brack_depth, visit);
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BindingPattern {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
-        visit(self.ident, Syntax::Variable);
+impl<V, S: HirPass> TreeWalk<V, S> for BindingPattern<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = BindingPattern<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { ident } = self;
+        let ident = visitor.visit_var_dcl(ident);
+        Ok(BindingPattern { ident: ident? })
     }
 }
 
-impl Expectable for BindingPattern {
+impl<S: HirPass> Expectable for BindingPattern<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::Pattern;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypeAnnotation {
+#[derive(Debug)]
+pub struct TypeAnnotation<S: HirPass> {
     /// `:`
     pub colon: RelSpan,
     // TODO: should type annotations be different from type expressions?
-    pub ty: TypeExpr,
+    pub ty: TypeExpr<S>,
 }
 
-impl AstNode for TypeAnnotation {
+impl<S: HirPass> AstNode for TypeAnnotation<S>
+where
+    TypeExpr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -2499,25 +4015,44 @@ impl AstNode for TypeAnnotation {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation<S>
+where
+    TypeExpr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Normal);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
-impl Expectable for TypeAnnotation {
+impl<V, S: HirPass> TreeWalk<V, S> for TypeAnnotation<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = TypeAnnotation<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { colon, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(TypeAnnotation { colon, ty: ty? })
+    }
+}
+
+impl<S: HirPass> Expectable for TypeAnnotation<S> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeAnnotation;
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Assignment {
+#[derive(Debug)]
+pub struct Assignment<S: HirPass> {
     /// `=`
     pub op: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<S>,
 }
 
-impl AstNode for Assignment {
+impl<S: HirPass> AstNode for Assignment<S>
+where
+    Expr<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.op.start
     }
@@ -2527,10 +4062,26 @@ impl AstNode for Assignment {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment<S>
+where
+    Expr<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.op, Syntax::Normal);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Assignment<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Assignment<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { op, expr } = self;
+        let expr = expr.walk(visitor);
+        Ok(Assignment { op, expr: expr? })
     }
 }
 
@@ -2553,20 +4104,23 @@ impl AstNode for Label {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Label {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.dot, Syntax::Normal);
         visit(self.name, Syntax::Label);
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScopeLabel {
-    pub label: Label,
+pub struct ScopeLabel<S: HirPass> {
+    pub label: S::LabelDcl,
     /// `:`
     pub colon: RelSpan,
 }
 
-impl AstNode for ScopeLabel {
+impl<S: HirPass> AstNode for ScopeLabel<S>
+where
+    S::LabelDcl: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.label.span_start()
     }
@@ -2576,10 +4130,29 @@ impl AstNode for ScopeLabel {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ScopeLabel {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.label.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ScopeLabel<S>
+where
+    S::LabelDcl: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.label.visit_spans(hint, brack_depth, visit);
         visit(self.colon, Syntax::Normal);
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for ScopeLabel<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ScopeLabel<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { label, colon } = self;
+        let label = visitor.visit_label_dcl(label);
+        Ok(ScopeLabel {
+            label: label?,
+            colon,
+        })
     }
 }
 
@@ -2634,18 +4207,18 @@ impl TryFrom<TokenKind> for VarKeyword {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeclRec {
+#[derive(Debug)]
+pub struct DeclRec<S: HirPass> {
     // TODO: visibility?
     /// `rec`
     pub kw: RelSpan,
     /// Identifier
-    pub name: RelSpan,
-    pub generics: Option<GenericParams>,
-    pub body: FieldSet,
+    pub name: S::ItemDcl,
+    pub generics: Option<GenericParams<S>>,
+    pub body: FieldSet<S>,
 }
 
-impl AstNode for DeclRec {
+impl<S: HirPass> AstNode for DeclRec<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2655,26 +4228,60 @@ impl AstNode for DeclRec {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec<S>
+where
+    S::ItemDcl: VisitSpans<F>,
+    GenericParams<S>: VisitSpans<F>,
+    FieldSet<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Typename);
+        self.name
+            .visit_spans(Some(Syntax::Typename), brack_depth, visit);
         if let Some(generics) = &self.generics {
-            generics.visit_spans(brack_depth, visit);
+            generics.visit_spans(None, brack_depth, visit);
         }
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Field {
+impl<V, S: HirPass> TreeWalk<V, S> for DeclRec<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclRec<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            name,
+            generics,
+            body,
+        } = self;
+        let name = visitor.visit_item_dcl(name);
+        let generics = generics.walk(visitor);
+        let body = body.walk(visitor);
+        Ok(DeclRec {
+            kw,
+            name: name?,
+            generics: generics?,
+            body: body?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Field<S: HirPass> {
     // TODO: visibility?
     /// Identifier
     pub name: RelSpan,
-    pub ty: TypeAnnotation,
+    pub ty: TypeAnnotation<S>,
 }
 
-impl AstNode for Field {
+impl<S: HirPass> AstNode for Field<S>
+where
+    TypeAnnotation<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
         self.name.start
     }
@@ -2684,24 +4291,40 @@ impl AstNode for Field {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        visit(self.name, Syntax::Field);
-        self.ty.visit_spans(brack_depth, visit);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field<S>
+where
+    TypeAnnotation<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        visit(self.name, hint.unwrap_or(Syntax::Field));
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FieldSet {
+impl<V, S: HirPass> TreeWalk<V, S> for Field<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Field<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { name, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(Field { name, ty: ty? })
+    }
+}
+
+#[derive(Debug)]
+pub struct FieldSet<S: HirPass> {
     /// `{`
     pub open: RelSpan,
     /// Comma-separated, but commas are not stored
-    pub fields: Vec<Field>,
+    pub fields: Vec<Field<S>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for FieldSet {
+impl<S: HirPass> AstNode for FieldSet<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -2711,27 +4334,55 @@ impl AstNode for FieldSet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet<S>
+where
+    Field<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for field in &self.fields {
-            field.visit_spans(inner_depth, visit);
+            field.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CatDisc {
-    /// Identifier
-    pub name: RelSpan,
-    pub val: Option<Assignment>,
+impl<V, S: HirPass> TreeWalk<V, S> for FieldSet<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FieldSet<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            open,
+            fields,
+            close,
+        } = self;
+        let fields = fields.walk(visitor);
+        Ok(FieldSet {
+            open,
+            fields: fields?,
+            close,
+        })
+    }
 }
 
-impl AstNode for CatDisc {
+#[derive(Debug)]
+pub struct CatDisc<S: HirPass> {
+    /// Identifier
+    pub name: S::ItemDcl,
+    pub val: Option<Assignment<S>>,
+}
+
+impl<S: HirPass> AstNode for CatDisc<S>
+where
+    S::ItemDcl: AstNode,
+    Assignment<S>: AstNode,
+{
     fn span_start(&self) -> uspan {
-        self.name.start
+        self.name.span_start()
     }
 
     fn span_end(&self) -> uspan {
@@ -2743,26 +4394,48 @@ impl AstNode for CatDisc {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        visit(self.name, Syntax::Typename);
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc<S>
+where
+    S::ItemDcl: VisitSpans<F>,
+    Assignment<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.name
+            .visit_spans(Some(Syntax::Typename), brack_depth, visit);
         if let Some(val) = &self.val {
-            val.visit_spans(brack_depth, visit);
+            val.visit_spans(None, brack_depth, visit);
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CatDiscSet {
+impl<V, S: HirPass> TreeWalk<V, S> for CatDisc<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = CatDisc<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { name, val } = self;
+        let name = visitor.visit_item_dcl(name);
+        let val = val.walk(visitor);
+        Ok(CatDisc {
+            name: name?,
+            val: val?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct CatDiscSet<S: HirPass> {
     /// `{`
     pub open: RelSpan,
     /// Comma-separated, but commas aren't kept
-    pub items: Vec<CatDisc>,
+    pub items: Vec<CatDisc<S>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for CatDiscSet {
+impl<S: HirPass> AstNode for CatDiscSet<S> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -2772,27 +4445,47 @@ impl AstNode for CatDiscSet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet<S>
+where
+    CatDisc<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for item in &self.items {
-            item.visit_spans(inner_depth, visit);
+            item.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct DeclCat {
+impl<V, S: HirPass> TreeWalk<V, S> for CatDiscSet<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = CatDiscSet<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, items, close } = self;
+        let items = items.walk(visitor);
+        Ok(CatDiscSet {
+            open,
+            items: items?,
+            close,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct DeclCat<S: HirPass> {
     /// `cat`
     pub kw: RelSpan,
     /// Identifier
-    pub name: RelSpan,
-    pub discriminants: CatDiscSet,
+    pub name: S::ItemDcl,
+    pub discriminants: CatDiscSet<S>,
 }
 
-impl AstNode for DeclCat {
+impl<S: HirPass> AstNode for DeclCat<S> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2802,18 +4495,45 @@ impl AstNode for DeclCat {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+impl<S: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat<S>
+where
+    S::ItemDcl: VisitSpans<F>,
+    CatDiscSet<S>: VisitSpans<F>,
+{
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Typename);
-        self.discriminants.visit_spans(brack_depth, visit);
+        self.name
+            .visit_spans(Some(Syntax::Typename), brack_depth, visit);
+        self.discriminants.visit_spans(None, brack_depth, visit);
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum DeclType {
-    Rec(DeclRec),
-    Cat(DeclCat),
+impl<V, S: HirPass> TreeWalk<V, S> for DeclCat<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = DeclCat<V::Output>;
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            name,
+            discriminants,
+        } = self;
+        let name = visitor.visit_item_dcl(name);
+        let discriminants = discriminants.walk(visitor);
+        Ok(DeclCat {
+            kw,
+            name: name?,
+            discriminants: discriminants?,
+        })
+    }
+}
+
+#[derive(Debug, AstNodeEnum, VisitSpansEnum, Walkable)]
+pub enum DeclType<S: HirPass> {
+    Rec(DeclRec<S>),
+    Cat(DeclCat<S>),
     // TODO: subtypes
     // TODO: supertypes
     // TODO: category types

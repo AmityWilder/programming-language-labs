@@ -51,13 +51,13 @@ rep i + 1u < szof tokens {
     let lexeme = tokens[i];
     let kind = tokens[i + 1u];
     let color = pick kind {
-        \comment => { 90 }
-        \invalid => { 91 }
-        \number  => { 92 }
-        \string  => { 93 }
-        \keyword => { 94 }
-        \ident   => { 96 }
-        or _ => { 0 }
+        \comment => { 90b }
+        \invalid => { 91b }
+        \number  => { 92b }
+        \string  => { 93b }
+        \keyword => { 94b }
+        \ident   => { 96b }
+        or _ => { 0b }
     };
     prnt("\x1b[", color, 'm', lexeme);
     i += 2u;
@@ -65,4 +65,5 @@ rep i + 1u < szof tokens {
 prnt("\x1b[0m\n");
 
 prnt("finished\n");
+std::debug_heap();
 del(tokens);

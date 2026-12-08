@@ -21,39 +21,37 @@ fun tokenize(code: text) -> @[Token] {
     rep !!code { // do while `code` is non-empty
         let first = code++; // iterate `code`, assigning the next character into `first`.
         let kind;
-        let lexeme = "" + first;
+        let lexeme = std::to_string(first);
         \assert{!!first}{"`!!code` should ensure `code++` will have an output"}
         if mango::char_ty::is_ws(first) {
             kind = \wspace;
-            for ch in code {
-                if mango::char_ty::is_ws(ch) {
-                    lexeme += ch;
+            // repeat while `code` is non-empty
+            rep !!code {
+                let x = mango::char_ty::is_ws(code[0u]);
+                prnt("std thinks ", code[0u], " is", if x { "" } or { "n't" }, " whitespace\n");
+                if x {
+                    lexeme += code++; // pop the first character from `code` and append it to `lexeme`
                 } or {
-                    // TODO: seems a bit expensive...
-                    code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
-                    done;
+                    done; // break out of the loop
                 }
             }
         } or if first == '/' & code[0u] == '/' { // `code[0u]` peeks the next character because `first` was already popped
             kind = \comment;
-            for ch in code {
-                if ch == '\n' !| ch == '\r' {
-                    lexeme += ch;
-                } or {
-                    // TODO: seems a bit expensive...
-                    code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
-                    done; // break out of the `for` loop
+            // repeat while `code` is non-empty
+            rep !!code {
+                pick code[0u] {
+                    '\n' | '\r' => { lexeme += code++; } // pop the first character from `code` and append it to `lexeme`
+                    or _ => { done; } // break out of the loop
                 }
             }
         } or if mango::char_ty::is_numn't_word(first) {
             kind = \ident;
-            for ch in code {
-                if mango::char_ty::is_word(ch) {
-                    lexeme += ch;
+            // repeat while `code` is non-empty
+            rep !!code {
+                if mango::char_ty::is_word(code[0u]) {
+                    lexeme += code++; // pop the first character from `code` and append it to `lexeme`
                 } or {
-                    // TODO: seems a bit expensive...
-                    code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
-                    done; // break out of the `for` loop
+                    done; // break out of the loop
                 }
             }
             if lexeme == "let" | lexeme == "print" | lexeme == "if" | lexeme == "else" {
@@ -61,33 +59,32 @@ fun tokenize(code: text) -> @[Token] {
             }
         } or if mango::char_ty::is_num(first) {
             kind = \number;
-            for ch in code {
-                if mango::char_ty::is_word(ch) {
-                    lexeme += ch;
+            // repeat while `code` is non-empty
+            rep !!code {
+                if mango::char_ty::is_word(code[0u]) {
+                    lexeme += code++; // pop the first character from `code` and append it to `lexeme`
                 } or {
-                    // TODO: seems a bit expensive...
-                    code = ch + code; // put the character back into `code` to simulate having peeked instead of consumed it
-                    done; // break out of the `for` loop
+                    done; // break out of the loop
                 }
             }
         } or if first == '"' {
             kind = \string;
             for ch in code {
+                // TODO: what about escapes?
                 lexeme += ch;
                 if ch == '"' { done; } // break out of the `for` loop
-                // no `or` case putting `ch` back in because we want to include the closing-`"` delimiter
             }
-        } or if first == ';' | first == '='
-            | first == '+' | first == '-' | first == '*' | first == ','
-            | first == '!' | first == '|' | first == '&' | first == '^'
-            | first == '>' | first == '<' | first == '{' | first == '}'
-            | first == '[' | first == ']' | first == '(' | first == ')'
-        {
-            kind = \punc;
-            // TODO: multi-character punctuation
         } or {
-            kind = \invalid;
-            // invalid always takes only one character
+            pick first {
+                ';' | '=' | '+' | '-' | '*' | ',' | '!' | '|' | '&' | '^' | '>' | '<' | '{' | '}' | '[' | ']' | '(' | ')' => {
+                    kind = \punc;
+                    // TODO: multi-character punctuation
+                }
+                or _ => {
+                    kind = \invalid;
+                    // invalid always takes only one character
+                }
+            }
         }
         \assert{!!kind}{"should have assigned a kind by this point\n lexeme: " + lexeme}
         // grow `tokens` by 1 element (1 unit for the text field, 1 unit for the byte field)

@@ -33,6 +33,8 @@ pub enum Syntax {
     Label,
     /// A local variable
     Variable,
+    /// A static variable
+    Uniform,
     /// A structure field
     Field,
     /// A function parameter
@@ -93,6 +95,8 @@ pub struct SyntaxStyle<T, A> {
     pub label: T,
     /// Style for [`Syntax::Variable`]
     pub variable: T,
+    /// Style for [`Syntax::Uniform`]
+    pub uniform: T,
     /// Style for [`Syntax::Field`]
     pub field: T,
     /// Style for [`Syntax::Param`]
@@ -146,6 +150,7 @@ where
             Syntax::LanguageVariable => &self.language_variable,
             Syntax::Label => &self.label,
             Syntax::Variable => &self.variable,
+            Syntax::Uniform => &self.uniform,
             Syntax::Field => &self.field,
             Syntax::Param => &self.param,
             Syntax::Constant => &self.constant,
@@ -190,6 +195,7 @@ impl<const N: usize> SyntaxStyle<Style, [Style; N]> {
             language_variable: Style::new(),
             label: Style::new(),
             variable: Style::new(),
+            uniform: Style::new(),
             field: Style::new(),
             param: Style::new(),
             constant: Style::new(),
@@ -225,6 +231,7 @@ impl SyntaxStyle<Style, &[Style]> {
             language_variable: Style::new(),
             label: Style::new(),
             variable: Style::new(),
+            uniform: Style::new(),
             field: Style::new(),
             param: Style::new(),
             constant: Style::new(),

@@ -6,6 +6,8 @@ def \assert_eq($a $b $msg) {{
         fail "assertion `left == right` failed: " + $msg
             + "\n  left: " + a
             + "\n right: " + b;
+    } or {
+        prnt($msg, " passed\n");
     }
 }}
 

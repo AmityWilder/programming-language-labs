@@ -1,3 +1,4 @@
+#![cfg(false)] // TODO
 #![deny(
     clippy::rest_pat_in_fully_bound_structs,
     clippy::rest_pattern_accessible_field,
@@ -10,7 +11,7 @@
 use crate::{
     SYNTAX_STYLE_ANSI,
     analyzer::{
-        scope::hir::{self, HirUnit},
+        scope::hir::{self},
         static_env::{
             ItemId, ModId,
             scope::{Item, ScopeEnvironment, ScopeId},
@@ -29,7 +30,10 @@ use crate::{
         },
     },
     parse::ast,
-    src_code::{map::SourceMap, span::FileId},
+    src_code::{
+        map::SourceMap,
+        span::{FileId, RelSpan},
+    },
 };
 use std::fmt::{self, Write};
 
@@ -1216,6 +1220,18 @@ impl<S: hir::HirPass> HirDisplay for hir::FnCall<S> {
     }
 }
 
+impl HirDisplay for RelSpan {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        _env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        f.write_str(&source[file][*self])
+    }
+}
+
 impl HirDisplay for hir::UnlinkedDecl {
     fn fmt(
         &self,
@@ -1242,7 +1258,7 @@ impl HirDisplay for hir::LinkedDecl {
     }
 }
 
-impl HirDisplay for hir::UnlinkedMod {
+impl HirDisplay for ast::DeclMod {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1250,13 +1266,12 @@ impl HirDisplay for hir::UnlinkedMod {
         _env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(decl) = self;
         // TBD: are kw and semi needed?
-        let ast::DeclMod {
+        let Self {
             kw: _,
             name,
             semi: _,
-        } = decl;
+        } = self;
         f.write_str(&source[file][*name])
     }
 }
@@ -1274,7 +1289,7 @@ impl HirDisplay for hir::LinkedMod {
     }
 }
 
-impl HirDisplay for hir::UnlinkedLiteral {
+impl HirDisplay for ast::Literal {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1282,8 +1297,7 @@ impl HirDisplay for hir::UnlinkedLiteral {
         _env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(inner) = self;
-        let ast::Literal { kind: _, span } = inner;
+        let Self { kind: _, span } = self;
         f.write_str(&source[file][*span])
     }
 }
@@ -1378,7 +1392,7 @@ impl HirDisplay for hir::Directive {
     }
 }
 
-impl HirDisplay for hir::UnlinkedVar {
+impl HirDisplay for ast::Variable {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1386,8 +1400,7 @@ impl HirDisplay for hir::UnlinkedVar {
         _env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(var) = self;
-        let crate::parse::ast::Variable { path, ident } = var;
+        let Self { path, ident } = self;
         if let Some(path) = path {
             for part in path {
                 write!(f, "{}{}", &source[file][part.ident], Punctuation::PathSep)?;
@@ -1636,7 +1649,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ForStmt<S> {
     }
 }
 
-impl HirDisplay for hir::UnlinkedLabel {
+impl HirDisplay for ast::Label {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1644,7 +1657,7 @@ impl HirDisplay for hir::UnlinkedLabel {
         _env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(name) = self;
+        let Self { dot: _, name } = self;
         write!(f, ".{}", &source[file][*name])
     }
 }
