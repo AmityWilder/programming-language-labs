@@ -1775,14 +1775,25 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "group", x))
     }
 
-    /// `generic_params -> "<" ( IDENT ( "," IDENT )* ( "," )? )? ">"`
+    /// `generic_param -> IDENT`
+    fn generic_param(&mut self) -> Option<Result<ast::GenericParam>> {
+        // TODO: constants
+        push_parse_call!(self, "generic_param");
+        self.pull_if_eq(TokenKind::Ident)
+            .map(|x| Ok(ast::GenericParam::Type(x)))
+            .inspect_always(|x| pop_parse_call!(self, "generic_param", x))
+    }
+
+    /// `generic_params -> "<" ( generic_param ( "," generic_param )* ( "," )? )? ">"`
     fn generic_params(&mut self) -> Option<Result<ast::GenericParams>> {
         push_parse_call!(self, "generic_params");
         self.pull_if_delim(Bracket::Angle, |parser| {
             parser.pull_terminated(Punctuation::Comma, |parser| {
-                parser
-                    .is_next_not_angle_close()
-                    .then(|| parser.try_pull_eq(TokenKind::Ident))
+                if parser.is_next_not_angle_close() {
+                    parser.generic_param()
+                } else {
+                    None
+                }
             })
         })
         .map_inner(|(open, list, close)| ast::GenericParams { open, list, close })

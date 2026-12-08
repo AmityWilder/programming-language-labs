@@ -774,7 +774,7 @@ fn comp_file(
         let mut skipped_tokens = code.tokens().iter().peekable();
         let mut prev_end = 0;
         for decl in &unit.decls {
-            decl.visit_spans(0, &mut |span: RelSpan, syn: Syntax| {
+            decl.visit_spans(None, 0, &mut |span: RelSpan, syn: Syntax| {
                 #[cfg(debug_assertions)]
                 let mut curr_end = span.start; // if no tokens are visited, default to the value that is legitimate
                 while skipped_tokens

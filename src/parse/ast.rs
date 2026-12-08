@@ -39,7 +39,7 @@ pub trait AstNode {
 }
 
 pub trait VisitSpans<F: FnMut(RelSpan, Syntax)> {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F);
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F);
 }
 
 impl AstNode for RelSpan {
@@ -97,9 +97,9 @@ macro_rules! VisitSpansEnum {
         }
     } => {
         impl<F: FnMut(RelSpan, Syntax)> $crate::parse::ast::VisitSpans<F> for $Enum {
-            fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+            fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
                 match self {
-                    $(Self::$Variant(x) => x.visit_spans(brack_depth, visit)),*
+                    $(Self::$Variant(x) => x.visit_spans(hint, brack_depth, visit)),*
                 }
             }
         }
@@ -161,8 +161,8 @@ impl AstNode for Binary {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.lhs.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.lhs.visit_spans(None, brack_depth, visit);
         visit(
             self.op_span,
             match self.op {
@@ -178,7 +178,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
                 _ => Syntax::Normal,
             },
         );
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -217,7 +217,7 @@ impl AstNode for Unary {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let op_syn = match self.op {
             Operator::Coalesce => Syntax::FlowKeyword,
 
@@ -232,12 +232,12 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
         };
         match self.side {
             OpSide::Postfix => {
-                self.operand.visit_spans(brack_depth, visit);
+                self.operand.visit_spans(None, brack_depth, visit);
                 visit(self.op_span, op_syn);
             }
             OpSide::Prefix => {
                 visit(self.op_span, op_syn);
-                self.operand.visit_spans(brack_depth, visit);
+                self.operand.visit_spans(None, brack_depth, visit);
             }
         }
     }
@@ -274,10 +274,11 @@ impl AstNode for Subscript {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.arr.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.arr.visit_spans(None, brack_depth, visit);
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.index.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.index
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -310,32 +311,18 @@ impl AstNode for FnCall {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self {
             ref fun,
             open,
             ref args,
             close,
         } = *self;
-        // HACK: assumes that any name being called is a function
-        if let Expr::Variable(Variable {
-            // [`Some`] here only represents "not the `me` keyword",
-            // not the absense of a path. there may still be no path.
-            path: Some(ref path),
-            ident,
-        }) = *fun
-        {
-            for part in path {
-                part.visit_spans(brack_depth, visit);
-            }
-            visit(ident, Syntax::Callable);
-        } else {
-            fun.visit_spans(brack_depth, visit);
-        }
+        fun.visit_spans(Some(Syntax::Callable), brack_depth, visit);
         visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for arg in args {
-            arg.visit_spans(inner_depth, visit);
+            arg.visit_spans(None, inner_depth, visit);
         }
         visit(close, Syntax::Bracket(brack_depth));
     }
@@ -367,9 +354,10 @@ impl AstNode for Grouping {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.expr.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.expr
+            .visit_spans(hint, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -399,10 +387,10 @@ impl AstNode for Sequence {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         for item in &self.items {
-            item.visit_spans(brack_depth.wrapping_add(1), visit);
+            item.visit_spans(None, brack_depth.wrapping_add(1), visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -562,10 +550,38 @@ impl TryFrom<TokenKind> for Option<TypenameKeyword> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum GenericParam {
+    Type(RelSpan),
+    // TODO: constant
+}
+
+impl AstNode for GenericParam {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Type(span) => span.start,
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Type(span) => span.end,
+        }
+    }
+}
+
+impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParam {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Type(name) => visit(*name, Syntax::Typename),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct GenericParams {
     /// `<`
     pub open: RelSpan,
-    pub list: Vec<RelSpan>,
+    pub list: Vec<GenericParam>,
     /// `>`
     pub close: RelSpan,
 }
@@ -581,10 +597,11 @@ impl AstNode for GenericParams {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        for &item in &self.list {
-            visit(item, Syntax::Typename);
+        let inner_depth = brack_depth.wrapping_add(1);
+        for item in &self.list {
+            item.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -610,11 +627,11 @@ impl AstNode for GenericArgs {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for item in &self.list {
-            item.visit_spans(inner_depth, visit);
+            item.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -639,10 +656,10 @@ impl AstNode for TypeBoundClause {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.ty.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.ty.visit_spans(None, brack_depth, visit);
         visit(self.colon, Syntax::Normal);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -667,10 +684,10 @@ impl AstNode for IffClause {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IffClause {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.iff, Syntax::Keyword);
         for bound in &self.bounds {
-            bound.visit_spans(brack_depth, visit);
+            bound.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -688,7 +705,7 @@ impl AstNode for PrimitiveType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PrimitiveType {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.span, Syntax::Primitive);
     }
 }
@@ -720,10 +737,10 @@ impl AstNode for TypeInstance {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.name.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.name.visit_spans(None, brack_depth, visit);
         if let Some(args) = &self.args {
-            args.visit_spans(brack_depth, visit);
+            args.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -750,8 +767,8 @@ impl AstNode for FallType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.then_ty.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.then_ty.visit_spans(None, brack_depth, visit);
         visit(self.pipe, Syntax::Keyword); // TBD: what syntax should this be?
         visit(self.ty_span, Syntax::Primitive);
     }
@@ -776,9 +793,9 @@ impl AstNode for RefType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.sym, Syntax::Keyword); // TBD: what syntax should this be?
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -800,9 +817,9 @@ impl AstNode for ArrCount {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.semi, Syntax::Normal);
-        self.count.visit_spans(brack_depth, visit);
+        self.count.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -827,12 +844,12 @@ impl AstNode for ViewType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
-        self.item.visit_spans(inner_depth, visit);
+        self.item.visit_spans(None, inner_depth, visit);
         if let Some(count) = &self.count {
-            count.visit_spans(inner_depth, visit);
+            count.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -858,9 +875,10 @@ impl AstNode for GroupedType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.inner.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.inner
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -890,10 +908,10 @@ impl AstNode for AssocType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.base.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.base.visit_spans(None, brack_depth, visit);
         visit(self.sep, Syntax::Normal);
-        self.assoc.visit_spans(brack_depth, visit);
+        self.assoc.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -915,9 +933,9 @@ impl AstNode for FunRet {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.arrow, Syntax::Normal);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -948,16 +966,16 @@ impl AstNode for FunType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for param in &self.params {
-            param.visit_spans(inner_depth, visit);
+            param.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
         if let Some(ret) = self.ret.as_deref() {
-            ret.visit_spans(brack_depth, visit);
+            ret.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -980,9 +998,9 @@ impl AstNode for OpaqueType {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Keyword);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1021,10 +1039,10 @@ impl AstNode for ComboBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.lhs.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.lhs.visit_spans(None, brack_depth, visit);
         visit(self.sep_span, Syntax::Normal);
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1046,9 +1064,9 @@ impl AstNode for NegativeBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.not, Syntax::Normal);
-        self.rhs.visit_spans(brack_depth, visit);
+        self.rhs.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1070,9 +1088,9 @@ impl AstNode for ExactTypeBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1094,9 +1112,9 @@ impl AstNode for ColonBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Normal);
-        self.bound.visit_spans(brack_depth, visit);
+        self.bound.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1124,11 +1142,11 @@ impl AstNode for MemberBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for MemberBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.member, Syntax::Param);
         if let Some(req) = &self.req {
-            req.visit_spans(brack_depth, visit);
+            req.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -1150,7 +1168,7 @@ impl AstNode for OverloadBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OverloadBound {
-    fn visit_spans(&self, _brack_depth: u8, _visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, _visit: &mut F) {
         todo!()
     }
 }
@@ -1177,11 +1195,11 @@ impl AstNode for ExprBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.name, Syntax::Param);
         visit(self.colon, Syntax::Keyword);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1205,9 +1223,10 @@ impl AstNode for GroupedBound {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.inner.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.inner
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -1296,7 +1315,7 @@ impl AstNode for Literal {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         if let LiteralKind::Number(Some(neg)) = self.kind {
             visit(neg, Syntax::NumberLiteral);
         }
@@ -1410,7 +1429,7 @@ impl AstNode for Directive {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Directive {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.kw_span, Syntax::LanguageDefined);
     }
 }
@@ -1434,7 +1453,7 @@ impl AstNode for ModPathPart {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ModPathPart {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.ident, Syntax::Modname);
         visit(self.sep, Syntax::Normal);
     }
@@ -1453,8 +1472,8 @@ impl AstNode for Member {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Member {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
-        visit(self.ident, Syntax::Variable); // TODO: it depends; a member could be a function
+    fn visit_spans(&self, hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
+        visit(self.ident, hint.unwrap_or(Syntax::Variable)); // NOTE: a member could be a function
     }
 }
 
@@ -1486,10 +1505,10 @@ impl AstNode for Variable {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         if let Some(path) = &self.path {
             for part in path {
-                part.visit_spans(brack_depth, visit);
+                part.visit_spans(None, brack_depth, visit);
             }
         }
         visit(
@@ -1497,7 +1516,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
             if self.is_me() {
                 Syntax::LanguageVariable
             } else {
-                Syntax::Variable
+                hint.unwrap_or(Syntax::Variable)
             },
         );
     }
@@ -1551,9 +1570,9 @@ impl AstNode for OrStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1581,12 +1600,12 @@ impl AstNode for IfStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.pred.visit_spans(brack_depth, visit);
-        self.then.visit_spans(brack_depth, visit);
+        self.pred.visit_spans(None, brack_depth, visit);
+        self.then.visit_spans(None, brack_depth, visit);
         if let Some(or) = &self.or {
-            or.visit_spans(brack_depth, visit);
+            or.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -1614,7 +1633,7 @@ impl AstNode for PickPatternDefault {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         if let Some(name) = self.name {
             visit(name, Syntax::Variable);
@@ -1646,10 +1665,10 @@ impl AstNode for OrPattern {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self { options } = self;
         for option in options {
-            option.visit_spans(brack_depth, visit);
+            option.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -1685,10 +1704,10 @@ impl AstNode for PickArm {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.pattern.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.pattern.visit_spans(None, brack_depth, visit);
         visit(self.arrow, Syntax::Normal);
-        self.then.visit_spans(brack_depth, visit);
+        self.then.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1715,13 +1734,13 @@ impl AstNode for PickStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for arm in &self.arms {
-            arm.visit_spans(inner_depth, visit);
+            arm.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -1747,9 +1766,10 @@ impl AstNode for DferParam {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
-        self.param.visit_spans(brack_depth.wrapping_add(1), visit);
+        self.param
+            .visit_spans(None, brack_depth.wrapping_add(1), visit);
         visit(self.close, Syntax::Bracket(brack_depth));
     }
 }
@@ -1773,12 +1793,12 @@ impl AstNode for DeclDfer {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(param) = &self.param {
-            param.visit_spans(brack_depth, visit);
+            param.visit_spans(None, brack_depth, visit);
         }
-        self.on_pop.visit_spans(brack_depth, visit);
+        self.on_pop.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1833,23 +1853,23 @@ impl AstNode for LoopBlock {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         visit(self.kw, Syntax::FlowKeyword);
         match &self.kind {
             LoopKind::Loop | LoopKind::Cord => {}
             LoopKind::Rep { pred } => {
-                pred.visit_spans(brack_depth, visit);
+                pred.visit_spans(None, brack_depth, visit);
             }
             LoopKind::For { bind, in_kw, iter } => {
-                bind.visit_spans(brack_depth, visit);
+                bind.visit_spans(None, brack_depth, visit);
                 visit(*in_kw, Syntax::FlowKeyword);
-                iter.visit_spans(brack_depth, visit);
+                iter.visit_spans(None, brack_depth, visit);
             }
         }
-        self.block.visit_spans(brack_depth, visit);
+        self.block.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -1877,10 +1897,10 @@ impl AstNode for FailStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -1906,10 +1926,10 @@ impl AstNode for GiveStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -1935,10 +1955,10 @@ impl AstNode for EmitStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -1965,13 +1985,13 @@ impl AstNode for DoneStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         if let Some(value) = &self.value {
-            value.visit_spans(brack_depth, visit);
+            value.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -1997,10 +2017,10 @@ impl AstNode for SkipStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::FlowKeyword);
         if let Some(label) = &self.label {
-            label.visit_spans(brack_depth, visit);
+            label.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -2027,7 +2047,7 @@ impl AstNode for BlockStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self {
             open,
             ref body,
@@ -2037,10 +2057,10 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
         visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for decl in body {
-            decl.visit_spans(inner_depth, visit);
+            decl.visit_spans(None, inner_depth, visit);
         }
         if let Some(out) = out {
-            out.visit_spans(inner_depth, visit);
+            out.visit_spans(None, inner_depth, visit);
         }
         visit(close, Syntax::Bracket(brack_depth));
     }
@@ -2068,8 +2088,8 @@ impl AstNode for ExprStmt {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.expr.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.expr.visit_spans(None, brack_depth, visit);
         visit(self.semi, Syntax::Normal);
     }
 }
@@ -2222,7 +2242,7 @@ impl AstNode for DeclMod {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclMod {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.name, Syntax::Modname);
         visit(self.semi, Syntax::Normal);
@@ -2250,16 +2270,16 @@ impl AstNode for DeclOn {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         if let Some(params) = &self.params {
-            params.visit_spans(brack_depth, visit);
+            params.visit_spans(None, brack_depth, visit);
         }
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
         if let Some(iff) = &self.iff {
-            iff.visit_spans(brack_depth, visit);
+            iff.visit_spans(None, brack_depth, visit);
         }
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2286,14 +2306,14 @@ impl AstNode for DeclVar {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw_span, Syntax::Keyword);
-        self.binding.visit_spans(brack_depth, visit); // TODO: highlight depending on keyword
+        self.binding.visit_spans(None, brack_depth, visit); // TODO: highlight depending on keyword
         if let Some(ty) = &self.ty {
-            ty.visit_spans(brack_depth, visit);
+            ty.visit_spans(None, brack_depth, visit);
         }
         if let Some(assignment) = &self.assignment {
-            assignment.visit_spans(brack_depth, visit);
+            assignment.visit_spans(None, brack_depth, visit);
         }
         visit(self.semi, Syntax::Normal);
     }
@@ -2319,9 +2339,9 @@ impl AstNode for FnParam {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.name, Syntax::Param);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2338,7 +2358,7 @@ impl AstNode for SelfParam {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SelfParam {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.span, Syntax::LanguageVariable);
     }
 }
@@ -2378,26 +2398,26 @@ impl AstNode for FnSignature {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.name, Syntax::Callable);
         if let Some(generics) = &self.generics {
-            generics.visit_spans(brack_depth, visit);
+            generics.visit_spans(None, brack_depth, visit);
         }
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         if let Some(self_param) = &self.self_param {
-            self_param.visit_spans(brack_depth, visit);
+            self_param.visit_spans(None, brack_depth, visit);
         }
         for param in &self.params {
-            param.visit_spans(inner_depth, visit);
+            param.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
         if let Some(ret) = &self.ret {
-            ret.visit_spans(brack_depth, visit);
+            ret.visit_spans(None, brack_depth, visit);
         }
         if let Some(iff) = &self.iff {
-            iff.visit_spans(brack_depth, visit);
+            iff.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -2419,9 +2439,9 @@ impl AstNode for DefFun {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.head.visit_spans(brack_depth, visit);
-        self.body.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.head.visit_spans(None, brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2443,8 +2463,8 @@ impl AstNode for AnnounceFun {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.head.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.head.visit_spans(None, brack_depth, visit);
         visit(self.semi, Syntax::Normal);
     }
 }
@@ -2468,7 +2488,7 @@ impl AstNode for BindingPattern {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BindingPattern {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.ident, Syntax::Variable);
     }
 }
@@ -2496,9 +2516,9 @@ impl AstNode for TypeAnnotation {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.colon, Syntax::Normal);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2524,9 +2544,9 @@ impl AstNode for Assignment {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.op, Syntax::Normal);
-        self.expr.visit_spans(brack_depth, visit);
+        self.expr.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2549,7 +2569,7 @@ impl AstNode for Label {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Label {
-    fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         visit(self.dot, Syntax::Normal);
         visit(self.name, Syntax::Label);
     }
@@ -2573,8 +2593,8 @@ impl AstNode for ScopeLabel {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ScopeLabel {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
-        self.label.visit_spans(brack_depth, visit);
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        self.label.visit_spans(None, brack_depth, visit);
         visit(self.colon, Syntax::Normal);
     }
 }
@@ -2652,13 +2672,13 @@ impl AstNode for DeclRec {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.name, Syntax::Typename);
         if let Some(generics) = &self.generics {
-            generics.visit_spans(brack_depth, visit);
+            generics.visit_spans(None, brack_depth, visit);
         }
-        self.body.visit_spans(brack_depth, visit);
+        self.body.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2681,9 +2701,9 @@ impl AstNode for Field {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.name, Syntax::Field);
-        self.ty.visit_spans(brack_depth, visit);
+        self.ty.visit_spans(None, brack_depth, visit);
     }
 }
 
@@ -2708,11 +2728,11 @@ impl AstNode for FieldSet {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for field in &self.fields {
-            field.visit_spans(inner_depth, visit);
+            field.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -2740,10 +2760,10 @@ impl AstNode for CatDisc {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.name, Syntax::Typename);
         if let Some(val) = &self.val {
-            val.visit_spans(brack_depth, visit);
+            val.visit_spans(None, brack_depth, visit);
         }
     }
 }
@@ -2769,11 +2789,11 @@ impl AstNode for CatDiscSet {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
         for item in &self.items {
-            item.visit_spans(inner_depth, visit);
+            item.visit_spans(None, inner_depth, visit);
         }
         visit(self.close, Syntax::Bracket(brack_depth));
     }
@@ -2799,10 +2819,10 @@ impl AstNode for DeclCat {
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat {
-    fn visit_spans(&self, brack_depth: u8, visit: &mut F) {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
         visit(self.name, Syntax::Typename);
-        self.discriminants.visit_spans(brack_depth, visit);
+        self.discriminants.visit_spans(None, brack_depth, visit);
     }
 }
 

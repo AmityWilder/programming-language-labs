@@ -231,14 +231,15 @@ impl LispDisplay for ast::DeclType {
     }
 }
 
+impl LispDisplay for ast::GenericParam {
+    fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
 impl LispDisplay for ast::GenericParams {
     fn fmt(&self, source: &SourceCode, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        LispCall::new("generic_params", source, f)
-            .write_arg_iter(
-                self.list.iter().map(|&name| (name, Syntax::Typename)),
-                source,
-            )
-            .finish()
+        todo!()
     }
 }
 
