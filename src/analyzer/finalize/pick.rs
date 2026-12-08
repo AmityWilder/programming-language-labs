@@ -9,7 +9,10 @@ use crate::{
     exec::{EnvOffset, FunId, mir},
     lex::token::keyword::Keyword,
     needs_review,
-    src_code::{map::SourceMap, span::FileId},
+    src_code::{
+        map::SourceMap,
+        span::{FileId, RelSpan},
+    },
     types::{byte, sint, uint},
 };
 use hir::LinkedLiteralValue as LitVal;
@@ -106,7 +109,7 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
 
 fn remap(
     thens: &mut Vec<mir::Block>,
-    default_param: Option<EnvOffset>,
+    default_param: Option<Option<EnvOffset>>,
     pats: &[hir::PickPatternValue<hir::FinalPass>],
     mut intermediate: Vec<usize>,
 ) -> Option<mir::JumpRemap> {
@@ -292,10 +295,10 @@ fn convert_arms(
     env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
     arms: impl IntoIterator<Item = hir::PickArm<hir::FinalPass>>,
-) -> Result<(PatternVec, Vec<mir::Block>, Option<EnvOffset>), CheckDiagnostics> {
+) -> Result<(PatternVec, Vec<mir::Block>, Option<Option<EnvOffset>>), CheckDiagnostics> {
     let mut pats: PatternVec = Vec::new();
     let mut thens: Vec<mir::Block> = Vec::new();
-    let mut default_arm: Option<(hir::LinkedDecl, mir::Block)> = None;
+    let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::Block)> = None;
     for arm in arms {
         let hir::PickArm { pat, expr } = arm;
         let (expr, _) = expr.finalize(funcs, source, file, env, diagnostics)?;
@@ -314,32 +317,41 @@ fn convert_arms(
                 }
             }
 
-            hir::PickPattern::Default(pat) => {
+            hir::PickPattern::Default { kw, bind } => {
                 if let Some((existing, _)) = &default_arm {
                     // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
-                    let span = env
-                        .get_decl(pat.0)
-                        .expect("passes should not provide an invalid decl ID")
-                        .0
-                        .decl;
-                    let prev = env
-                        .get_decl(existing.0)
-                        .expect("passes should not provide an invalid decl ID")
-                        .0
-                        .decl;
+                    let span = bind.map_or_else(
+                        || kw.within_file(file),
+                        |id| {
+                            env.get_decl(id.0)
+                                .expect("passes should not provide an invalid decl ID")
+                                .0
+                                .decl
+                        },
+                    );
+                    let prev = existing.1.map_or_else(
+                        // NOTE: assumes pick pattern arms cannot inhabit multiple files
+                        || existing.0.within_file(file),
+                        |id| {
+                            env.get_decl(id.0)
+                                .expect("passes should not provide an invalid decl ID")
+                                .0
+                                .decl
+                        },
+                    );
                     diagnostics.push(Diagnostic::new(
                         span,
                         DiagnosticKind::UnreachablePattern { prev },
                     ));
                 } else {
-                    default_arm = Some((pat, expr));
+                    default_arm = Some(((kw, bind), expr));
                 }
             }
         }
     }
-    let default_param = default_arm.map(|(param, then)| {
+    let default_param = default_arm.map(|((_, param), then)| {
         thens.push(then);
-        env.get_env_id(param.0)
+        param.map(|param| env.get_env_id(param.0))
     });
     Ok((pats, thens, default_param))
 }

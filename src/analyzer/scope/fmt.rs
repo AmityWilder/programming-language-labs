@@ -1522,7 +1522,13 @@ impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
     ) -> fmt::Result {
         match self {
             Self::Values(inner) => inner.fmt(source, file, env, f),
-            Self::Default(inner) => inner.fmt(source, file, env, f),
+            Self::Default { kw: _, bind } => {
+                write!(f, "{} ", Keyword::Or)?;
+                if let Some(bind) = bind {
+                    bind.fmt(source, file, env, f)?;
+                }
+                Ok(())
+            }
         }
     }
 }

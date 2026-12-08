@@ -967,14 +967,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "pick_value_pattern", x))
     }
 
-    /// `default_pattern -> ( "or" )? IDENT`
+    /// `default_pattern -> "or" ( IDENT )?`
     pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault>> {
         push_parse_call!(self, "default_pattern");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
                 Ok(ast::PickPatternDefault {
                     kw,
-                    name: self.try_pull_eq(TokenKind::Ident)?,
+                    name: self.pull_if_eq(TokenKind::Ident),
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "default_pattern", x))

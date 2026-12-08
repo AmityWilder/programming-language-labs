@@ -927,12 +927,11 @@ impl MirDisplay for mir::JumpTable {
                 if let Some(default_var) = default_var
                     && i == last_idx
                 {
-                    write!(
-                        f,
-                        "{} ",
-                        SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Or)
-                    )?;
-                    default_var.fmt(f)?;
+                    write!(f, "{}", SYNTAX_STYLE_ANSI.read().keyword.style(Keyword::Or))?;
+                    if let Some(default_var) = default_var {
+                        f.write_str(" ")?;
+                        default_var.fmt(f)?;
+                    }
                 } else {
                     let style = SYNTAX_STYLE_ANSI.read().number_literal;
                     write!(f, "{}{i}{UNSIGNED_SUFFIX}{}", style.begin(), style.end())?;

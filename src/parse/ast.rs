@@ -1596,7 +1596,7 @@ pub struct PickPatternDefault {
     /// `or`
     pub kw: RelSpan,
     /// Ident
-    pub name: RelSpan,
+    pub name: Option<RelSpan>,
 }
 
 impl AstNode for PickPatternDefault {
@@ -1605,14 +1605,20 @@ impl AstNode for PickPatternDefault {
     }
 
     fn span_end(&self) -> uspan {
-        self.name.span_end()
+        if let Some(name) = self.name {
+            name.span_end()
+        } else {
+            self.kw.span_end()
+        }
     }
 }
 
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
     fn visit_spans(&self, _brack_depth: u8, visit: &mut F) {
         visit(self.kw, Syntax::Keyword);
-        visit(self.name, Syntax::Variable);
+        if let Some(name) = self.name {
+            visit(name, Syntax::Variable);
+        }
     }
 }
 

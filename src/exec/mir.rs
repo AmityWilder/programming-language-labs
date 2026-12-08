@@ -693,7 +693,7 @@ pub struct JumpTable {
     /// Converts the output of `transformer` to an index in `thens`
     pub remap: Option<JumpRemap>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
-    pub default_var: Option<EnvOffset>,
+    pub default_var: Option<Option<EnvOffset>>,
     pub thens: Box<[Block]>,
 }
 
@@ -765,7 +765,7 @@ impl JumpTable {
                 acc
             })
         );
-        if let Some(var) = default_var
+        if let Some(Some(var)) = default_var
             && thens.len().checked_sub(1) == Some(idx)
         {
             env.assign(env.rel_to_abs(*var).ok_or(Failure::StackOverflow)?, val);
