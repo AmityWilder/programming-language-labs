@@ -477,7 +477,7 @@ pub enum DiagnosticKind {
 pub enum DiagnosticCategory {
     Lexical,
     Preprocessor,
-    Grammatical,
+    Syntax,
     StaticAnalysis,
     Runtime,
 }
@@ -487,7 +487,7 @@ impl DiagnosticCategory {
         match self {
             Self::Lexical => "LEX",
             Self::Preprocessor => "PRE",
-            Self::Grammatical => "GRA",
+            Self::Syntax => "GRA",
             Self::StaticAnalysis => "CMP",
             Self::Runtime => "RUN",
         }
@@ -613,7 +613,7 @@ impl DiagnosticKind {
             | Self::ExcessCloseBracket { .. }
             | Self::MissingCloseBracket { .. }
             | Self::MissingToken { .. }
-            | Self::UnexpectedToken { .. } => DiagnosticCategory::Grammatical,
+            | Self::UnexpectedToken { .. } => DiagnosticCategory::Syntax,
 
             Self::DivByZero { .. }
             | Self::Incompatible { .. }

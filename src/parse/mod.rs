@@ -469,7 +469,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
 
     /// Does not consume the next token
     fn unexpected(&mut self, expected: ExpectedToken) -> CheckDiagnostics {
-        self.error(|_, kind| {
+        self.diagnose_next(|_, kind| {
             if kind.is_some() {
                 DiagnosticKind::UnexpectedToken { expected }
             } else {
@@ -478,7 +478,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
         })
     }
 
-    fn error<F>(&mut self, err: F) -> CheckDiagnostics
+    fn diagnose_next<F>(&mut self, err: F) -> CheckDiagnostics
     where
         F: FnOnce(&mut Self, Option<(RelSpan, TokenKind)>) -> DiagnosticKind,
     {
@@ -1023,9 +1023,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     body: if self.is_next_eq(TokenKind::Ident) {
                         use Keyword::{Or, Pick, If};
                         use crate::error::{Severity, DiagnosticCategory, inline::CodeRef};
-                        return Err(self.error(|parser, _| DiagnosticKind::Other {
+                        return Err(self.diagnose_next(|parser, _| DiagnosticKind::Other {
                             severity: Severity::Error,
-                            category: DiagnosticCategory::Grammatical,
+                            category: DiagnosticCategory::Syntax,
                             msg: format!("an `{Or}` can only be followed by a binding in the default case of a `{Pick}` statement"),
                             inline: Some("nothing to bind"),
                             refs: pick_span
@@ -1045,28 +1045,79 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     },
                 })
             })
-            .inspect(|res| if let Ok(or) = res && let Some(pick_span) = pick_span {
+            .inspect(|res| {
                 use Keyword::{Or, Pick, If};
                 use crate::error::{Severity, DiagnosticCategory, inline::CodeRef};
-                self.diagnostics.push(
-                    Diagnostic::new(
-                        or.span().within_file(self.file),
-                        DiagnosticKind::Other {
-                            severity: Severity::Warning,
-                            category: DiagnosticCategory::Grammatical,
-                            msg: format!("this `{Or}` could be mistaken for the default case of a `{Pick}` statement, \
-                                but is actually attached to an `{If}` statement"),
-                            inline: Some("not a default case"),
-                            refs: [
-                                CodeRef::new(Severity::Info, pick_span.within_file(self.file), "within this `pick` statement"),
-                                CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
-                            ].to_vec(),
-                            help: Some(format!(
-                                "consider enclosing the entire `{If}`/`{Or}` statement in braces for clarity if this is the intent,\n\
-                                or just the `{If}` statement if this is meant to be a default for the pick statement.")),
-                        }
-                    )
-                );
+                if let Ok(or) = res {
+                    if let Some(pick_span) = pick_span {
+                        self.diagnostics.push(
+                            Diagnostic::new(
+                                or.span().within_file(self.file),
+                                DiagnosticKind::Other {
+                                    severity: Severity::Warning,
+                                    category: DiagnosticCategory::Syntax,
+                                    msg: format!("this `{Or}` could be mistaken for the default case of a `{Pick}` statement, \
+                                        but is actually attached to an `{If}` statement"),
+                                    inline: Some("not a default case"),
+                                    refs: [
+                                        CodeRef::new(Severity::Info, pick_span.within_file(self.file), "within this `pick` statement"),
+                                        CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
+                                    ].to_vec(),
+                                    help: Some(format!(
+                                        "consider enclosing the entire `{If}`/`{Or}` statement in braces for clarity if this is the intent,\n\
+                                        or just the `{If}` statement if this is meant to be a default for the pick statement.")),
+                                }
+                            )
+                        );
+                    } else if self.is_next_eq(Keyword::Or) {
+                        // can't be in a pick statement, because it might be the default case
+                        self.diagnose_next(|parser, _| {
+                            DiagnosticKind::Other {
+                                severity: Severity::Error,
+                                category: DiagnosticCategory::Syntax,
+                                msg: format!("additional `{Or}` case after all cases were exhausted"),
+                                inline: Some("excess case"),
+                                refs: {
+                                    let (end, (msg, default)) = match &or.body {
+                                        ast::BlockExpr::If(_) => unreachable!("should have consumed the `or`"),
+                                        // TODO: why isn't this being reached?
+                                        ast::BlockExpr::Pick(x) => (x.kw.end, (
+                                            "all remaining cases enter a `pick` statement",
+                                            x.arms.iter().find_map(|arm| match &arm.pattern {
+                                                ast::PickPattern::Default(pat) => Some(pat.kw),
+                                                ast::PickPattern::Values(_) => None,
+                                            }),
+                                        )),
+                                        ast::BlockExpr::Loop(x) => (x.kw.end, (match &x.kind {
+                                            ast::LoopKind::Loop => "all remaining cases enter a `loop`",
+                                            ast::LoopKind::Cord => "all remaining cases enter a `cord`",
+                                            ast::LoopKind::Rep { .. } => "all remaining cases enter a `rep` loop",
+                                            ast::LoopKind::For { .. } => "all remaining cases enter a `for` loop",
+                                        }, None)),
+                                        ast::BlockExpr::Block(x) => (x.open.end, ("unconditionally exhausts all remaining cases", None)),
+                                    };
+                                    std::iter::once(CodeRef::new(
+                                        Severity::Info,
+                                        RelSpan(std::range::Range {
+                                            start: or.kw.start,
+                                            end,
+                                        })
+                                        .within_file(parser.file),
+                                        msg,
+                                    ))
+                                    .chain(default.map(|span| CodeRef::new(
+                                        Severity::Info,
+                                        span.within_file(parser.file),
+                                        "unconditionally exhausts all remaining `pick` cases",
+                                    )))
+                                    .collect()
+                                },
+                                help: Some("either remove this case or add a condition to the previous one".to_owned()),
+                            }
+                        });
+                        self.sync(); // skip past the bad "or" case since we already handled it here
+                    }
+                }
             })
             .inspect_always(|x| pop_parse_call!(self, "or_statement", x))
     }
