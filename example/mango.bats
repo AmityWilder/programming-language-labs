@@ -1,6 +1,7 @@
 mod char_ty;
 mod dbg;
 mod lex;
+mod parse;
 
 // TODO: replace this with a `cat`
 def \invalid {0b}
@@ -66,6 +67,8 @@ rep i + 1u < szof tokens {
     i += 2u;
 }
 prnt("\x1b[0m\n");
+
+let ast = mango::parse::parse(tokens);
 
 prnt("finished\n");
 del(tokens);

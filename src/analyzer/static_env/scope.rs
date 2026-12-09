@@ -175,6 +175,17 @@ impl ItemKind {
                 | Self::BoundParam
         )
     }
+
+    pub const fn is_type(self) -> bool {
+        matches!(
+            self,
+            Self::Rec | Self::Cat | Self::SubType | Self::SuperType | Self::Alt
+        )
+    }
+
+    pub const fn is_label(self) -> bool {
+        matches!(self, Self::Label)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -617,6 +628,12 @@ impl Module {
         }
     }
 
+    /// Insert a variable with an existing ID into the current scope. \
+    /// Infallible because duplicate names shadow each other and a global scope is guaranteed.
+    pub fn decl_var(&mut self, name: String, id: VarId) {
+        self.curr_layer_mut().curr_scope_mut().vars.decl(name, id);
+    }
+
     /// Insert an item with an existing ID into the current scope. \
     /// Returns [`Err`] if an item with `name` already exists at the current scope.
     pub fn decl_item(&mut self, name: String, id: ItemId) -> Result<(), DuplicateItemError> {
@@ -643,34 +660,21 @@ impl Module {
         }
     }
 
-    /// Insert a variable with an existing ID into the current scope. \
-    /// Infallible because duplicate names shadow each other and a global scope is guaranteed.
-    pub fn decl_var(&mut self, name: String, id: VarId) {
-        self.curr_layer_mut().curr_scope_mut().vars.decl(name, id);
+    pub fn lookup_var(&self, name: &str) -> impl Iterator<Item = VarId> {
+        self.curr_layer()
+            .scope_iter()
+            .rev()
+            .filter_map(|scope| scope.vars.get(name))
+            .copied()
     }
 
-    pub fn lookup_item(&self, name: &str) -> Option<ItemId> {
-        #[cfg(all(debug_assertions, false))]
-        println!("looking for item `{name}`...");
-
-        let res = self
-            .exports
+    pub fn lookup_item(&self, name: &str) -> impl Iterator<Item = ItemId> {
+        self.exports
             .scope_iter()
             .chain(self.scope_iter())
             .rev()
-            .find_map(|scope| {
-                #[cfg(all(debug_assertions, false))]
-                println!("    looking in {scope:?}");
-                scope.items.get(name)
-            })
-            .copied();
-        #[cfg(all(debug_assertions, false))]
-        if let Some(res) = &res {
-            println!("  found: `{res}`");
-        } else {
-            println!("  no match found");
-        }
-        res
+            .filter_map(|scope| scope.items.get(name))
+            .copied()
     }
 
     pub fn lookup_label(&self, name: &str) -> Option<LabelId> {
@@ -679,25 +683,6 @@ impl Module {
             .rev()
             .find(|(label, _)| label == name)
             .map(|(_, id)| *id)
-    }
-
-    pub fn lookup_var(&self, name: &str) -> Option<VarId> {
-        #[cfg(all(debug_assertions, false))]
-        println!("looking for variable `{name}`...");
-
-        let res = self
-            .curr_layer()
-            .scope_iter()
-            .rev()
-            .find_map(|scope| scope.vars.get(name))
-            .copied();
-        #[cfg(all(debug_assertions, false))]
-        if let Some(res) = &res {
-            println!("  found: `{res}`");
-        } else {
-            println!("  no match found");
-        }
-        res
     }
 
     pub fn push_layer(&mut self) -> &mut Layer {

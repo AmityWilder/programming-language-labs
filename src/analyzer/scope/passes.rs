@@ -1,7 +1,11 @@
 use crate::{
     analyzer::{
         scope::hir::{self, HirPass, TreeWalk as _, UnlinkedPass},
-        static_env::{ModId, scope::ScopeEnvironment, stack::StackEnvironment},
+        static_env::{
+            ModId,
+            scope::{ItemKind, ScopeEnvironment},
+            stack::StackEnvironment,
+        },
     },
     error::{
         CheckDiagnostics, Diagnostic, DiagnosticCategory::StaticAnalysis, DiagnosticKind, Severity,
@@ -468,6 +472,7 @@ impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
         self.env[mod_id]
             .lookup_item(name)
             .map(|id| hir::LinkedVar { span, id })
+            .next()
             .ok_or_else(|| {
                 self.diagnostics.push(needs_review!(
                     Diagnostic::new(ident, DiagnosticKind::UnknownVar),
@@ -483,21 +488,6 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
 
     fn visit_var_ref(&mut self, x: hir::UnlinkedVar) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedVar(ast::Variable { path, ident: span }) = x;
-        #[cfg(all(debug_assertions, false))]
-        println!(
-            "from `{}` looking for `{}` within:",
-            self.env
-                .get_module(self.mod_id)
-                .expect("should be a valid module")
-                .name,
-            path.iter()
-                .flatten()
-                .map(|ast::ModPathPart { ident, sep: _ }| ident)
-                .chain(std::iter::once(&span))
-                .map(|&span| &self.source[self.file][span])
-                .collect::<Vec<&str>>()
-                .join("::")
-        );
         let mod_id = self.lookup_mod_path(
             path.into_iter()
                 .flatten()
@@ -506,20 +496,33 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
         let ident = span.within_file(self.file);
         let name = &self.source[ident];
         let module = &self.env[mod_id];
-        #[cfg(all(debug_assertions, false))]
-        module.debug_exports();
         module
             .lookup_var(name)
-            // might be a function
-            .or_else(|| self.env[mod_id].lookup_item(name))
-            .map(|id| hir::LinkedVar { span, id })
-            .inspect(|var| {
-                #[cfg(all(debug_assertions, false))]
-                println!("found {var:?}\n");
+            .next()
+            .inspect(|&id| {
+                assert!(
+                    self.env
+                        .get_decl(id)
+                        .expect("lookup should return a valid ID")
+                        .kind
+                        .is_data(),
+                    "lookup_var should return a data ID"
+                );
             })
+            // might be a function
+            .or_else(|| {
+                self.env[mod_id].lookup_item(name).find(|&id| {
+                    let kind = self
+                        .env
+                        .get_decl(id)
+                        .expect("lookup item should return a valid ID")
+                        .kind;
+                    assert!(!kind.is_data(), "found a data item with lookup_item that wasn't found with lookup_var: {kind:?}");
+                    matches!(kind, ItemKind::Fun)
+                })
+            })
+            .map(|id| hir::LinkedVar { span, id })
             .ok_or_else(|| {
-                #[cfg(all(debug_assertions, false))]
-                panic!("  search failed");
                 self.diagnostics
                     .push(Diagnostic::new(ident, DiagnosticKind::UnknownVar));
                 CheckDiagnostics
@@ -536,24 +539,34 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
     ) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedVar(ast::Variable { path, ident }) = x;
         if let Some(path) = path {
-            if path.is_empty() {
-                let span = ident.within_file(self.file);
-                let ident = &self.source[span];
-                self.env[self.mod_id]
-                    .lookup_item(ident)
-                    .map(hir::LinkedTypename)
-                    .ok_or_else(|| {
-                        self.diagnostics.push(needs_review!(
-                            Diagnostic::new(span, DiagnosticKind::UnknownVar),
-                            "give this its own error"
-                        ));
-                        CheckDiagnostics
-                    })
-            } else {
-                Ok(todo!("type path"))
-            }
+            let mod_id = self.lookup_mod_path(
+                path.into_iter()
+                    .map(|ast::ModPathPart { ident, sep: _ }| ident),
+            )?;
+            let ident = ident.within_file(self.file);
+            let name = &self.source[ident];
+            let module = &self.env[mod_id];
+            #[cfg(all(debug_assertions, false))]
+            module.debug_exports();
+            module
+                .lookup_item(name)
+                .find(|&id| {
+                    self.env
+                        .get_decl(id)
+                        .expect("lookup_item should return a valid ID")
+                        .kind
+                        .is_type()
+                })
+                .map(hir::LinkedTypename)
+                .ok_or_else(|| {
+                    self.diagnostics.push(needs_review!(
+                        Diagnostic::new(ident, DiagnosticKind::UnknownVar),
+                        "give this its own error"
+                    ));
+                    CheckDiagnostics
+                })
         } else {
-            Ok(todo!("`me` type"))
+            todo!("`me` type")
         }
     }
 }
@@ -601,6 +614,16 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
         let name = &self.source[span];
         self.env[self.mod_id]
             .lookup_label(name)
+            .inspect(|&id| {
+                assert!(
+                    self.env
+                        .get_decl(id)
+                        .expect("lookup should return valid ID")
+                        .kind
+                        .is_label(),
+                    "lookup_label should return label ID"
+                );
+            })
             .map(hir::LinkedLabel)
             .ok_or_else(|| {
                 self.diagnostics.push(needs_review!(
