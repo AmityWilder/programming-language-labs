@@ -1115,7 +1115,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                 help: Some("either remove this case or add a condition to the previous one".to_owned()),
                             }
                         });
-                        self.sync(); // skip past the bad "or" case since we already handled it here
+                        _ = self.tokens.next(); // consume the `or` case since we already diagnosed it here.
+                        // we don't `sync` here, because the `or` case could be otherwise perfectly well-formed,
+                        // and it would be more useful to get diagnostics on its body.
+                        // the parser is context-free, and the `or` body could just as easily be a statement,
+                        // so the fact that the `or` got skipped won't cause any cascading errors.
+                        // (in fact, `sync`ing could CAUSE cascading errors, since it might skip to a declaration
+                        // within the `or`-case body, leaving a trailing `}`!)
                     }
                 }
             })
