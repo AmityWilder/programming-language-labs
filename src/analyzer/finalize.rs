@@ -1600,7 +1600,10 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
                     Some(x) => x,
                     None => Reachable(mir::Expr::default()),
                 }
-                .map(|value| mir::Fail { value })
+                .map(|value| mir::Fail {
+                    src: self.span.within_file(file).display_loc(source).to_string(),
+                    value,
+                })
             })
     }
 }

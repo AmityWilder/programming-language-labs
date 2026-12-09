@@ -1184,7 +1184,10 @@ fn compile_and_run(source_map: &mut SourceMap, config: &Cli, diagnostics: &mut V
             }
         }
         if let Err(e) = run_program(&prgm) {
-            eprintln!("runtime error: {e}");
+            eprintln!(
+                "{}runtime error\x1b[0m: {e}",
+                Style::new().foreground(Color::BrightRed).bold(true).begin(),
+            );
         }
     } else {
         debug_assert_ne!(errors, 0, "should have an error if compilation failed");
@@ -1336,7 +1339,10 @@ fn run_with_cfg(config: &Cli) {
         match std::fs::File::open(obj).and_then(|mut file| file.deserialize()) {
             Ok(prgm) => {
                 if let Err(e) = run_program(&prgm) {
-                    eprintln!("runtime error: {e}");
+                    eprintln!(
+                        "{}runtime error\x1b[0m: {e}",
+                        Style::new().foreground(Color::BrightRed).bold(true).begin(),
+                    );
                 }
             }
             Err(e) => eprintln!("failed to deserialize program: {e}"),

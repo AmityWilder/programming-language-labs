@@ -18,7 +18,11 @@ rec Token {
 
 // TODO: return vector of tokens once allocation is possible
 fun tokenize(code: text) -> @[Token] {
-    let tokens = new(0u);
+    let len = 0u;
+    // expecting an average of 4 bytes per token (`x / 4 == x >> 2`)
+    // and each token is 2 fields (lex + kind) (`x * 2 == x << 1`)
+    // so, `x / 4 * 2 == x >> 2 << 1 == x >> 1`
+    let tokens = std::vec::ctor(szof code >> 1u, len);
     rep !!code { // do while `code` is non-empty
         let first = code++; // iterate `code`, assigning the next character into `first`.
         let kind;
@@ -97,9 +101,10 @@ fun tokenize(code: text) -> @[Token] {
         \assert{!!kind}{"should have assigned a kind by this point\n lexeme: " + lexeme}
         // grow `tokens` by 1 element (1 unit for the text field, 1 unit for the byte field)
         // TODO: once Batscript uses dynamic value sizes, this definitely shouldnt be how `rec`s are allocated
-        tokens = gro(tokens, 2u); // TODO: amortize allocations instead of growing linearly
-        tokens[szof tokens - 2u] = lexeme; // `lex` field
-        tokens[szof tokens - 1u] = kind;   // `kind` field
+        std::vec::push(tokens, len, lexeme); // `lex` field
+        std::vec::push(tokens, len, kind);   // `kind` field
     }
-    tokens // implicitly return `tokens`
+    // can't output the length, so shave off the uninitalized elements
+    std::vec::shrink_to_fit(tokens, len);
+    tokens
 }

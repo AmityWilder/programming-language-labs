@@ -17,7 +17,7 @@ use crate::{
     error::CheckDiagnostics,
     lex::token::{Operator, punc::OpSide},
     needs_review,
-    parse::ast,
+    parse::ast::{self, AstNode as _},
     src_code::span::{FileId, RelSpan},
     types::{byte, flpt, sint, text, uint},
     util::OrAllErrsExt as _,
@@ -2525,20 +2525,34 @@ impl From<ast::GiveStmt> for GiveStmt<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct FailStmt<S: HirPass> {
+    pub span: RelSpan,
     pub expr: Option<Expr<S>>,
 }
 
+impl<V, S: HirPass> TreeWalk<V, S> for FailStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FailStmt<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { span, expr } = self;
+        let expr = expr.walk(visitor);
+        Ok(FailStmt { span, expr: expr? })
+    }
+}
+
 impl From<ast::FailStmt> for FailStmt<UnlinkedPass> {
-    fn from(
-        ast::FailStmt {
+    fn from(stmt: ast::FailStmt) -> Self {
+        let span = stmt.span();
+        let ast::FailStmt {
             kw: _,
             value,
             semi: _,
-        }: ast::FailStmt,
-    ) -> Self {
+        } = stmt;
         Self {
+            span,
             expr: value.map(Into::into),
         }
     }

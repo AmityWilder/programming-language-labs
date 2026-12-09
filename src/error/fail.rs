@@ -106,15 +106,7 @@ impl std::fmt::Display for Failure {
             Self::Uninitialized => write!(f, "attempted to read uninitialized memory"),
             Self::ImmutableAssignment => write!(f, "cannot assign to immutable"),
 
-            Self::Other(e) => {
-                if cfg!(debug_assertions) {
-                    // one time, I was searching all over for where the an error was coming from in Batscript language.
-                    // turns out it was coming from a `fail` statement in the Batscript program that I had forgotten about.
-                    write!(f, "user-defined: {e}")
-                } else {
-                    e.fmt(f)
-                }
-            }
+            Self::Other(e) => e.fmt(f),
         }
     }
 }

@@ -1,10 +1,14 @@
 mod vec;
 
 // TODO: replace `nevr` with generic
-fun min(a: nevr, b: nevr) -> nevr { if a < b { a } or { b } }
+fun min(a: nevr, b: nevr) -> nevr {
+    if a < b { a } or { b }
+}
 
 // TODO: replace `nevr` with generic
-fun max(a: nevr, b: nevr) -> nevr { if b < a { a } or { b } }
+fun max(a: nevr, b: nevr) -> nevr {
+    if a < b { b } or { a }
+}
 
 fun debug_heap()  { /* language-defined */ }
 fun debug_stack() { /* language-defined */ }
@@ -47,4 +51,12 @@ fun is_ascii_whitespace(c: char) -> bool {
         '\t' | '\n' | '\x0C' | '\r' | ' ' => { true }
         or => { fals }
     }
+}
+
+fun next_pow_2(n: uint) -> uint {
+    // isolate the highest significance bit
+    let k = !0u ^ (!0u >> 1u); // TODO: make this a `pvt`
+    // half it until it's at least `n`
+    rep k > n { k >>= 1u; }
+    k
 }

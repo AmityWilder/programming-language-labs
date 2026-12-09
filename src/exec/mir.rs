@@ -1652,14 +1652,16 @@ impl Give {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Fail {
+    pub src: String,
     pub value: Expr,
 }
 
 impl Serialize for Fail {
     fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
-        let Self { value } = self;
+        let Self { src, value } = self;
+        src.serialize(stream)?;
         value.serialize(stream)
     }
 }
@@ -1667,6 +1669,7 @@ impl Serialize for Fail {
 impl Deserialize for Fail {
     fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
         Ok(Self {
+            src: stream.deserialize()?,
             value: stream.deserialize()?,
         })
     }
@@ -1676,17 +1679,16 @@ impl Fail {
     fn eval(&self, funs: &FuncTable, env: &mut Environment) -> ControlFlow<Failure, Value> {
         #[cfg(all(debug_assertions, false))]
         println!("{}:{} {:#}", file!(), line!(), super::fmt::DisplayMir(self));
-        let msg = self.value.eval(funs, env)?;
+        let Self { src, value } = self;
+        let msg = value.eval(funs, env)?;
         let msg = env
             .get_read(msg)
             .unwrap_or_else(|id| invalid_id!(id, env, self));
-        ControlFlow::Err(Failure::Other(match msg {
-            Value::Fail(e) => return ControlFlow::Err(e),
-            Value::Text(x) => x,
-            Value::Var(_) => unimplemented!("should have been unraveled"),
-            // TODO: improve debug of view
-            x => format!("{x:?}"),
-        }))
+        ControlFlow::Err(match msg {
+            Value::Fail(e) => e,
+            Value::Text(x) => Failure::Other(format!("at {src}: {x}")),
+            _ => unimplemented!(),
+        })
     }
 }
 

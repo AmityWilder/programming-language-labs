@@ -1,20 +1,25 @@
 // TODO: replace `nevr` with a generic
-fun make(capacity: @uint, len: @uint) -> @[nevr] {
+fun ctor(capacity: @uint, len: @uint) -> @[nevr] {
     len = 0u;
     new(capacity)
 }
 
 // TODO: replace `nevr` with a generic
 fun push(buf: @[nevr], len: @uint, value: nevr) {
-    if len == szof buf {
-        buf = gro(buf, std::max(len, 1u));
+    if len > szof buf {
+        fail "invalid vec length; len: " + len + ", cap: " + szof buf;
     }
-    buf[len] = value;
-    len += 1u;
+    if len == szof buf {
+        buf = gro(buf, std::next_pow_2(len));
+    }
+    buf[len++] = value;
 }
 
 // TODO: replace `nevr` with a generic
 fun pop(buf: @[nevr], len: @uint) -> nevr | none {
+    if len > szof buf {
+        fail "invalid vec length; len: " + len + ", cap: " + szof buf;
+    }
     if len == 0u {
         none
     } or {
@@ -25,6 +30,9 @@ fun pop(buf: @[nevr], len: @uint) -> nevr | none {
 
 // TODO: replace `nevr` with a generic
 fun get(buf: @[nevr], len: uint, idx: uint) -> nevr | none {
+    if len > szof buf {
+        fail "invalid vec length; len: " + len + ", cap: " + szof buf;
+    }
     if idx < len {
         buf[idx]
     } or {
@@ -34,6 +42,9 @@ fun get(buf: @[nevr], len: uint, idx: uint) -> nevr | none {
 
 // TODO: replace `nevr` with a generic
 fun rm(buf: @[nevr], len: @uint, idx: uint) -> nevr {
+    if len > szof buf {
+        fail "invalid vec length; len: " + len + ", cap: " + szof buf;
+    }
     if idx < len {
         let removed = buf[idx];
         // `len` can't possibly be 0
@@ -49,7 +60,15 @@ fun rm(buf: @[nevr], len: @uint, idx: uint) -> nevr {
     }
 }
 
-fun drop(buf: @[nevr], len: @uint) {
-    len = 0u;
+// TODO: replace `nevr` with a generic
+fun shrink_to_fit(buf: @[nevr], len: @uint) {
+    if len > szof buf {
+        fail "invalid vec length; len: " + len + ", cap: " + szof buf;
+    }
+    buf = rsz(buf, len);
+}
+
+fun dtor(buf: @[nevr]) {
     del(buf);
+    buf = none; // HACK: this relies on the TEMPORARY dynamic type system
 }

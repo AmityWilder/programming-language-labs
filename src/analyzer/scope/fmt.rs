@@ -1681,7 +1681,7 @@ impl<S: hir::HirPass> HirDisplay for hir::FailStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { expr } = self;
+        let Self { span: _, expr } = self;
         write!(f, "{}", Keyword::Fail)?;
         if let Some(expr) = expr {
             f.write_str(" ")?;

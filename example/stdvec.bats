@@ -1,5 +1,5 @@
 let len = 0u;
-let vec: @[sint] = std::vec::make(0u, len);
+let vec: @[sint] = std::vec::ctor(0u, len);
 
 std::vec::push(vec, len, 5u);
 std::vec::push(vec, len, 3u);
@@ -13,3 +13,5 @@ for x in iter {
     prnt("  ", x, '\n');
 }
 prnt("finished\n");
+
+std::vec::dtor(vec);

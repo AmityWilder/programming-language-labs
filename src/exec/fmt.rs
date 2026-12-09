@@ -970,7 +970,7 @@ impl MirDisplay for mir::Give {
 
 impl MirDisplay for mir::Fail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { value } = self;
+        let Self { src: _, value } = self;
         write!(
             f,
             "{} ",
