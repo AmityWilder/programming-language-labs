@@ -1037,8 +1037,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                 .collect(),
                             help: pick_span.is_some().then(|| format!("you seem to be trying to write the default case of a `{Pick}` \
                                 statement, but the previous case is an unwrapped `{If}` expression.\n\
-                                consider enclosing the entire `{If}` statement it in braces or \
-                                check if you've added the binding by mistake.")),
+                                consider enclosing the entire `{If}` statement in braces or check if you've added the binding by mistake.")),
                         }));
                     } else {
                         self.block_expression(pick_span)
@@ -1063,7 +1062,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                 CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
                             ].to_vec(),
                             help: Some(format!(
-                                "consider enclosing the entire `{If}`/`{Or}` statement it in braces for clarity if this is the intent,\n\
+                                "consider enclosing the entire `{If}`/`{Or}` statement in braces for clarity if this is the intent,\n\
                                 or just the `{If}` statement if this is meant to be a default for the pick statement.")),
                         }
                     )

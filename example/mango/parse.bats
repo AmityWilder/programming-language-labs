@@ -92,9 +92,7 @@ fun ast_literal(iter: @[mango::lex::Token]) -> @Expr | none {
         "nil" | "true" | "false" => { true }
         or pick kind {
             \number | \string => { true }
-            //or {}
-            0b => if true { fals }
-            or { /* ... */ }
+            or {}
         }
     } {
         fail "todo";
