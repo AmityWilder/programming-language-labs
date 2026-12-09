@@ -7,7 +7,10 @@
 )]
 #![deny(unused_must_use, reason = "don't miss formatter errors")]
 
-use super::{EnvId, Value, View, mir};
+use super::{
+    EnvId, Value, View,
+    mir::{self, DefaultVar},
+};
 use crate::{
     SYNTAX_STYLE_ANSI,
     exec::{
@@ -931,15 +934,13 @@ impl MirDisplay for mir::JumpTable {
         let last_idx = thens.len().saturating_sub(1);
         for (i, x) in thens.iter().enumerate() {
             f.entry_with(|f| {
-                if let Some(default_var) = default_var
-                    && i == last_idx
-                {
+                if matches!(default_var, DefaultVar::NoVar | DefaultVar::Some(_)) && i == last_idx {
                     write!(
                         f,
                         "{}",
                         SYNTAX_STYLE_ANSI.read().flow_keyword.style(Keyword::Or)
                     )?;
-                    if let Some(default_var) = default_var {
+                    if let DefaultVar::Some(default_var) = default_var {
                         f.write_str(" ")?;
                         default_var.fmt(f)?;
                     }

@@ -15,7 +15,7 @@ def \string  {7b}
 def \punc    {8b}
 
 prnt("path: ");
-prnt; // flush stdout
+prnt(); // flush stdout
 // take input from the user
 let path = // inpt;
     // temporary, because I'm tired of typing the exact same path every time
@@ -54,14 +54,14 @@ rep i + 1u < szof tokens {
     let lexeme = tokens[i];
     let kind = tokens[i + 1u];
     let color = pick kind {
-        \comment => { 90 }
-        \invalid => { 91 }
-        \number  => { 92 }
-        \string  => { 93 }
-        \keyword => { 94 }
-        \floword => { 95 }
-        \ident   => { 96 }
-        or _ => { 0 }
+        \comment => { 90b }
+        \invalid => { 91b }
+        \number  => { 92b }
+        \string  => { 93b }
+        \keyword => { 94b }
+        \floword => { 95b }
+        \ident   => { 96b }
+        or { 0b }
     };
     prnt("\x1b[", color, 'm', lexeme);
     i += 2u;

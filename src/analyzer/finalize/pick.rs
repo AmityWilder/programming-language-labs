@@ -101,14 +101,18 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
             expr,
             transformer,
             remap,
-            default_var: default_param,
+            default_var: match default_param {
+                Some(Some(x)) => mir::DefaultVar::Some(x),
+                Some(None) => mir::DefaultVar::NoVar,
+                None => mir::DefaultVar::None,
+            },
             thens: thens.into_boxed_slice(),
         })))
     }
 }
 
-fn remap(
-    thens: &mut Vec<mir::Block>,
+fn remap<T: Default>(
+    thens: &mut Vec<T>,
     default_param: Option<Option<EnvOffset>>,
     pats: &[hir::PickPatternValue<hir::FinalPass>],
     mut intermediate: Vec<usize>,
@@ -295,13 +299,16 @@ fn convert_arms(
     env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
     arms: impl IntoIterator<Item = hir::PickArm<hir::FinalPass>>,
-) -> Result<(PatternVec, Vec<mir::Block>, Option<Option<EnvOffset>>), CheckDiagnostics> {
+) -> Result<(PatternVec, Vec<mir::BlockExpr>, Option<Option<EnvOffset>>), CheckDiagnostics> {
     let mut pats: PatternVec = Vec::new();
-    let mut thens: Vec<mir::Block> = Vec::new();
-    let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::Block)> = None;
+    let mut thens: Vec<mir::BlockExpr> = Vec::new();
+    let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::BlockExpr)> = None;
     for arm in arms {
         let hir::PickArm { pat, expr } = arm;
-        let (expr, _) = expr.finalize(funcs, source, file, env, diagnostics)?;
+        let expr = match expr.finalize(funcs, source, file, env, diagnostics)? {
+            Unreachable => todo!("pick pattern contains `never` pattern"),
+            Reachable(x) => x,
+        };
         match pat {
             hir::PickPattern::Values(hir::OrPattern { options }) => {
                 let id = thens.len(); // the position of the to-be-pushed `then`; not a valid index yet!

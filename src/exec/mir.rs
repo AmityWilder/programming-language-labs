@@ -398,6 +398,12 @@ pub enum BlockExpr {
     Block(Block),
 }
 
+impl Default for BlockExpr {
+    fn default() -> Self {
+        Self::Block(Block::default())
+    }
+}
+
 impl Serialize for BlockExpr {
     fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
         match self {
@@ -678,6 +684,44 @@ impl Deserialize for Case {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum DefaultVar<T> {
+    #[default]
+    None,
+    NoVar,
+    Some(T),
+}
+
+impl<T: Serialize> Serialize for DefaultVar<T> {
+    fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        match self {
+            Self::None => 0u8,
+            Self::NoVar => 1u8,
+            Self::Some(_) => 2u8,
+        }
+        .serialize(stream)?;
+        match self {
+            Self::Some(x) => x.serialize(stream),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl<T: Deserialize> Deserialize for DefaultVar<T> {
+    fn deserialize<R: std::io::Read>(stream: &mut R) -> std::io::Result<Self> {
+        Ok(match u8::deserialize(stream)? {
+            0u8 => Self::None,
+            1u8 => Self::NoVar,
+            2u8 => Self::Some(stream.deserialize()?),
+            x => {
+                return Err(std::io::Error::other(format!(
+                    "unknown variant for DefaultVar: {x}"
+                )));
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct JumpTable {
     pub expr: Expr,
@@ -685,8 +729,8 @@ pub struct JumpTable {
     /// Converts the output of `transformer` to an index in `thens`
     pub remap: Option<JumpRemap>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
-    pub default_var: Option<Option<EnvOffset>>,
-    pub thens: Box<[Block]>,
+    pub default_var: DefaultVar<EnvOffset>,
+    pub thens: Box<[BlockExpr]>,
 }
 
 impl Serialize for JumpTable {
@@ -757,7 +801,7 @@ impl JumpTable {
                 acc
             })
         );
-        if let Some(Some(var)) = default_var
+        if let DefaultVar::Some(var) = default_var
             && thens.len().checked_sub(1) == Some(idx)
         {
             env.assign(env.rel_to_abs(*var).ok_or(Failure::StackOverflow)?, val);

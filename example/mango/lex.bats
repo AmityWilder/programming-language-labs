@@ -64,7 +64,7 @@ fun tokenize(code: text) -> @[Token] {
             pick lexeme {
                 "let" | "fun" | "print" => { kind = \keyword; }
                 "if" | "else" | "while" | "for" => { kind = \floword; }
-                or => {}
+                or {}
             }
         } or if mango::char_ty::is_num(first) {
             kind = \number;

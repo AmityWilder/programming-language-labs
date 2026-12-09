@@ -12,7 +12,7 @@ use crate::{
     },
     util::{InspectAlways as _, OrAllErrsExt as _},
 };
-use ast::{Expectable, ExpectableExt};
+use ast::{AstNode as _, Expectable, ExpectableExt};
 
 pub mod ast;
 pub mod fmt;
@@ -469,7 +469,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
 
     /// Does not consume the next token
     fn unexpected(&mut self, expected: ExpectedToken) -> CheckDiagnostics {
-        self.error(|kind| {
+        self.error(|_, kind| {
             if kind.is_some() {
                 DiagnosticKind::UnexpectedToken { expected }
             } else {
@@ -480,15 +480,16 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
 
     fn error<F>(&mut self, err: F) -> CheckDiagnostics
     where
-        F: FnOnce(Option<TokenKind>) -> DiagnosticKind,
+        F: FnOnce(&mut Self, Option<(RelSpan, TokenKind)>) -> DiagnosticKind,
     {
-        let (span, kind) = self.peek().copied().unzip();
+        let token = self.peek().copied();
         let err = Diagnostic::new(
-            span.map_or_else(
+            token.map_or_else(
+                // TBD: should the default location be the start, or the end?
                 || RelSpan::from(self.file_len..self.file_len).within_file(self.file),
-                |rel| rel.within_file(self.file),
+                |(rel, _)| rel.within_file(self.file),
             ),
-            err(kind),
+            err(self, token),
         );
         self.diagnostics.push(err);
         CheckDiagnostics
@@ -832,7 +833,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .or_else(|| self.emit_statement().map_inner(ast::Stmt::Emit))
             .or_else(|| self.done_statement().map_inner(ast::Stmt::Done))
             .or_else(|| self.skip_statement().map_inner(ast::Stmt::Skip))
-            .or_else(|| self.if_statement().map_inner(ast::Stmt::If))
+            .or_else(|| self.if_statement(None).map_inner(ast::Stmt::If))
             .or_else(|| self.pick_statement().map_inner(ast::Stmt::Pick))
             .or_else(|| self.loop_block().map_inner(ast::Stmt::Loop))
             .inspect_always(|x| pop_parse_call!(self, "nonexpression_statement", x))
@@ -892,7 +893,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     .pull_if_delim(Bracket::Brace, |parser| {
                         let mut arms = Vec::new();
                         while parser.is_next_not_close() {
-                            arms.push(parser.pick_arm()?);
+                            arms.push(parser.pick_arm(kw)?);
                         }
                         Ok(arms)
                     })
@@ -913,16 +914,15 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_arm -> pick_pattern "=>" block_statement`
-    pub fn pick_arm(&mut self) -> Result<ast::PickArm> {
+    pub fn pick_arm(&mut self, pick_span: RelSpan) -> Result<ast::PickArm> {
         push_parse_call!(self, "pick_arm");
         self.pick_pattern()
             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
             .and_then(|pattern| {
                 Ok(ast::PickArm {
                     pattern,
-                    arrow: self.try_pull_eq(Punctuation::FatArrow)?,
                     then: self
-                        .block_statement()
+                        .block_expression(Some(pick_span))
                         .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockStmt))?,
                 })
             })
@@ -938,7 +938,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "pick_pattern", x))
     }
 
-    /// `or_pattern -> pick_value_pattern ( "|" pick_value_pattern )*`
+    /// `or_pattern -> pick_value_pattern ( "|" pick_value_pattern )* "=>"`
     pub fn or_pattern(&mut self) -> Option<Result<ast::OrPattern>> {
         push_parse_call!(self, "or_pattern");
         self.pick_value_pattern()
@@ -950,7 +950,8 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))?,
                     );
                 }
-                Ok(ast::OrPattern { options })
+                let arrow = self.try_pull_eq(Punctuation::FatArrow)?;
+                Ok(ast::OrPattern { options, arrow })
             })
             .inspect_always(|x| pop_parse_call!(self, "or_pattern", x))
     }
@@ -967,21 +968,34 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "pick_value_pattern", x))
     }
 
-    /// `default_pattern -> "or" ( IDENT )?`
+    /// `default_pattern -> "or" ( default_pattern_bind )?`
     pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault>> {
         push_parse_call!(self, "default_pattern");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
                 Ok(ast::PickPatternDefault {
                     kw,
-                    name: self.pull_if_eq(TokenKind::Ident),
+                    bind: self.default_pattern_bind().transpose()?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "default_pattern", x))
     }
 
+    /// `default_pattern_bind -> bind_pattern "=>"`
+    pub fn default_pattern_bind(&mut self) -> Option<Result<ast::PickDefaultBinding>> {
+        push_parse_call!(self, "default_pattern_bind");
+        self.bind_pattern()
+            .map(|name| {
+                Ok(ast::PickDefaultBinding {
+                    name,
+                    arrow: self.try_pull_eq(Punctuation::FatArrow)?,
+                })
+            })
+            .inspect_always(|x| pop_parse_call!(self, "default_pattern_bind", x))
+    }
+
     /// `if_statement -> "if" expression block_statement ( or_statement )?`
-    pub fn if_statement(&mut self) -> Option<Result<ast::IfStmt>> {
+    pub fn if_statement(&mut self, pick_span: Option<RelSpan>) -> Option<Result<ast::IfStmt>> {
         push_parse_call!(self, "if_statement");
         self.pull_if_eq(Keyword::If)
             .map(|kw| {
@@ -989,24 +1003,71 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     kw,
                     pred: self.expression()?,
                     then: self.block_statement().ok_or_unexpected(self)?,
-                    or: self.or_statement().transpose()?.map(Box::new),
+                    or: self.or_statement(kw, pick_span).transpose()?.map(Box::new),
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "if_statement", x))
     }
 
     /// `or_statement -> "or" block_expression`
-    pub fn or_statement(&mut self) -> Option<Result<ast::OrStmt>> {
+    pub fn or_statement(
+        &mut self,
+        if_span: RelSpan,
+        pick_span: Option<RelSpan>,
+    ) -> Option<Result<ast::OrStmt>> {
         push_parse_call!(self, "or_statement");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
                 Ok(ast::OrStmt {
                     kw,
-                    body: self
-                        .block_expression()
-                        // TODO: change error to reflect broader capabilities
-                        .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockOrIf))?,
+                    body: if self.is_next_eq(TokenKind::Ident) {
+                        use Keyword::{Or, Pick, If};
+                        use crate::error::{Severity, DiagnosticCategory, inline::CodeRef};
+                        return Err(self.error(|parser, _| DiagnosticKind::Other {
+                            severity: Severity::Error,
+                            category: DiagnosticCategory::Grammatical,
+                            msg: format!("an `{Or}` can only be followed by a binding in the default case of a `{Pick}` statement"),
+                            inline: Some("nothing to bind"),
+                            refs: pick_span
+                                .map(|span| CodeRef::new(Severity::Info, span.within_file(parser.file), "within this `pick` statement"))
+                                .into_iter()
+                                .chain(
+                                    std::iter::once(CodeRef::new(Severity::Info, if_span.within_file(parser.file), "attached to this `if` statement"))
+                                )
+                                .collect(),
+                            help: pick_span.is_some().then(|| format!("you seem to be trying to write the default case of a `{Pick}` \
+                                statement, but the previous case is an unwrapped `{If}` expression.\n\
+                                consider enclosing the entire `{If}` statement it in braces or \
+                                check if you've added the binding by mistake.")),
+                        }));
+                    } else {
+                        self.block_expression(pick_span)
+                            .ok_or_else_flat(|| self.unexpected(ExpectedToken::BlockExpr))?
+                    },
                 })
+            })
+            .inspect(|res| if let Ok(or) = res && let Some(pick_span) = pick_span {
+                use Keyword::{Or, Pick, If};
+                use crate::error::{Severity, DiagnosticCategory, inline::CodeRef};
+                self.diagnostics.push(
+                    Diagnostic::new(
+                        or.span().within_file(self.file),
+                        DiagnosticKind::Other {
+                            severity: Severity::Warning,
+                            category: DiagnosticCategory::Grammatical,
+                            msg: format!("this `{Or}` could be mistaken for the default case of a `{Pick}` statement, \
+                                but is actually attached to an `{If}` statement"),
+                            inline: Some("not a default case"),
+                            refs: [
+                                CodeRef::new(Severity::Info, pick_span.within_file(self.file), "within this `pick` statement"),
+                                CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
+                            ].to_vec(),
+                            help: Some(format!(
+                                "consider enclosing the entire `{If}`/`{Or}` statement it in braces for clarity if this is the intent, \
+                                or just the `{If}` statement if this is meant to be a default for the pick statement.")),
+                        }
+                    )
+                );
             })
             .inspect_always(|x| pop_parse_call!(self, "or_statement", x))
     }
@@ -1319,16 +1380,19 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `expression -> block_expression | or`
     pub fn expression(&mut self) -> Result<ast::Expr> {
         push_parse_call!(self, "expression");
-        self.block_expression()
+        self.block_expression(None)
             .map_inner(ast::Expr::Block)
             .unwrap_or_else(|| self.or())
             .inspect_always(|x| pop_parse_call!(self, "expression", x))
     }
 
     /// `expression -> if_statement | pick_statement | loop_block | block_statement`
-    pub fn block_expression(&mut self) -> Option<Result<ast::BlockExpr>> {
+    pub fn block_expression(
+        &mut self,
+        pick_span: Option<RelSpan>,
+    ) -> Option<Result<ast::BlockExpr>> {
         push_parse_call!(self, "block_expression");
-        self.if_statement()
+        self.if_statement(pick_span)
             .map_inner(|x| ast::BlockExpr::If(Box::new(x)))
             .or_else(|| {
                 self.pick_statement()

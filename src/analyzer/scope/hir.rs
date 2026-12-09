@@ -1081,12 +1081,17 @@ impl From<ast::PickPattern> for PickPattern<UnlinkedPass> {
     fn from(value: ast::PickPattern) -> Self {
         match value {
             ast::PickPattern::Values(x) => Self::Values(x.into()),
-            ast::PickPattern::Default(ast::PickPatternDefault { kw, name }) => Self::Default {
+            ast::PickPattern::Default(ast::PickPatternDefault { kw, bind }) => Self::Default {
                 kw,
-                bind: name.map(|ident| UnlinkedDecl {
-                    kind: ItemKind::PickDefault,
-                    ident,
-                }),
+                bind: bind.map(
+                    |ast::PickDefaultBinding {
+                         name: ast::BindingPattern { ident },
+                         arrow: _,
+                     }| UnlinkedDecl {
+                        kind: ItemKind::PickDefault,
+                        ident,
+                    },
+                ),
             },
         }
     }
@@ -1114,7 +1119,7 @@ where
 }
 
 impl From<ast::OrPattern> for OrPattern<UnlinkedPass> {
-    fn from(ast::OrPattern { options }: ast::OrPattern) -> Self {
+    fn from(ast::OrPattern { options, arrow: _ }: ast::OrPattern) -> Self {
         Self {
             options: options.into_iter().map(Into::into).collect(),
         }
@@ -2334,17 +2339,11 @@ impl From<ast::PickStmt> for PickExpr<UnlinkedPass> {
 #[derive(Debug, Walkable)]
 pub struct PickArm<S: HirPass> {
     pub pat: PickPattern<S>,
-    pub expr: BlockStmt<S>,
+    pub expr: BlockExpr<S>,
 }
 
 impl From<ast::PickArm> for PickArm<UnlinkedPass> {
-    fn from(
-        ast::PickArm {
-            pattern,
-            arrow: _,
-            then,
-        }: ast::PickArm,
-    ) -> Self {
+    fn from(ast::PickArm { pattern, then }: ast::PickArm) -> Self {
         Self {
             pat: pattern.into(),
             expr: then.into(),

@@ -234,7 +234,7 @@ expected_token! {
         Declaration = "a declaration or statement",
         Pattern = "a binding pattern",
         BlockStmt = "a block statement",
-        BlockOrIf = "an `if` keyword or a block statement",
+        BlockExpr = "a block expression (a block, `if`, `pick`, `cord`, `loop`, `rep`, or `for`)",
         Statement = "a statement",
         LoopBlock = "a loop block after the label",
         SemiOrBody = "a `;` or function body starting with `{`",

@@ -22,7 +22,7 @@ baz();
 }} or pick 0 {
     0 => { foo }
     1 => { bar }
-    or => { baz }
+    or { baz }
 })();
 
 // but only if they're being called!
@@ -39,7 +39,7 @@ let f = if true {
 }} or pick 0 {
     0 => { foo }
     1 => { bar }
-    or => { baz }
+    or { baz }
 };
 
 // ...directly

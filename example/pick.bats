@@ -26,7 +26,7 @@ fun text_pick(x: text) -> sint {
         "hello" => { 3s }
         "hi"    => { 4s }
         "hi"    => { fail "duplicate arms should be visited in the order they are declared"; }
-        or      => { 5s }
+        or         { 5s }
         ""      => { 7s } // unlike Rust, `or` is not order-dependent
     };
 }
@@ -47,7 +47,7 @@ fun adjacent_pick(x: sint) -> text {
         1s => { "banana" }
         2s => { "mango" }
         3s => { "pineapple" }
-        or => { "default" }
+        or    { "default" }
     };
 }
 
@@ -67,7 +67,7 @@ fun unsorted_pick(x: sint) -> text {
         11s => { "raspberry" }
          9s => { "pineapple" }
         13s => { "mango" }
-        or  => { "default" }
+        or     { "default" }
     };
 }
 
@@ -87,7 +87,7 @@ fun sparse_pick(x: sint) -> text {
         1s => { "banana" }
         2s => { "mango" }
         4s => { "pineapple" }
-        or => { "default" }
+        or    { "default" }
     };
 }
 
@@ -103,7 +103,7 @@ fun or_pick(x: sint) -> text {
     give pick x {
         0s | 1s | 2s => { "apple" }
         3s => { "pineapple" }
-        or => { "default" }
+        or    { "default" }
     };
 }
 
