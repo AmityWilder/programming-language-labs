@@ -1063,7 +1063,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                 CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
                             ].to_vec(),
                             help: Some(format!(
-                                "consider enclosing the entire `{If}`/`{Or}` statement it in braces for clarity if this is the intent, \
+                                "consider enclosing the entire `{If}`/`{Or}` statement it in braces for clarity if this is the intent,\n\
                                 or just the `{If}` statement if this is meant to be a default for the pick statement.")),
                         }
                     )
