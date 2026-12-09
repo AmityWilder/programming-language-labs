@@ -68,13 +68,7 @@ rep i + 1u < szof tokens {
 }
 prnt("\x1b[0m\n");
 
-if true {
-
-} or pick 0 {
-    or {}
-} or {
-
-}
+if true {} or pick 0 { or {} } or { }
 
 let ast = mango::parse::parse(tokens);
 

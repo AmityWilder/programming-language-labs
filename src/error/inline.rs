@@ -147,7 +147,7 @@ where
 }
 
 struct CodeRefsQueue<T> {
-    dferred: VecDeque<T>,
+    deferred: VecDeque<T>,
     upcoming: VecDeque<T>,
 }
 
@@ -191,7 +191,7 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
         Self {
             source,
             q: CodeRefsQueue {
-                dferred: VecDeque::from(refs),
+                deferred: VecDeque::from(refs),
                 upcoming: VecDeque::new(),
             },
         }
@@ -199,8 +199,8 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
 
     fn render(&mut self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut has_prev = false;
-        while !self.q.dferred.is_empty() {
-            std::mem::swap(&mut self.q.upcoming, &mut self.q.dferred);
+        while !self.q.deferred.is_empty() {
+            std::mem::swap(&mut self.q.upcoming, &mut self.q.deferred);
             while let Some(mut group) = CodeRefsGroup::new(self) {
                 if has_prev {
                     writeln!(f)?;
@@ -261,12 +261,14 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
             LINE_PRELUDE_STYLE.begin(),
             ""
         )?;
+        let mut curr_line = None;
+        let mut msg_acc: Vec<T> = Vec::new();
         while let Some(item) = self.q.upcoming.pop_front() {
             if let Some(prev) = self.prev_span {
                 if prev.file != item.span().file {
                     break;
                 } else if item.span().overlaps(prev) {
-                    self.q.dferred.push_back(item);
+                    self.q.deferred.push_back(item);
                     continue;
                 }
             }
@@ -330,6 +332,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                         self.curr_file.len()
                     )
                 });
+                curr_line = Some(line_span);
                 debug_assert_eq!(
                     i,
                     self.curr_file
@@ -422,10 +425,11 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 // none: still on the same line
             }
 
-            // `sep` is now only the leading whitespace on the diagnostic line
-            write!(f, "{:>1$}", "", self.curr_file[sep].chars().count())?;
-
+            let curr_line = curr_line.expect("should have updated line at least once by now");
             let msg_style = item.kind().style();
+            self.prev_span = Some(*item.span());
+
+            write!(f, "{:>1$}", "", self.curr_file[sep].chars().count())?;
             std::fmt::Display::fmt(&msg_style.style.begin(), f)?;
             let underline = msg_style.underline;
             #[cfg(debug_assertions)]
@@ -434,10 +438,56 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 // TODO: multiline
                 f.write_char(underline)?;
             }
-            write!(f, " {}", item.msg())?; // TODO: multiple in one line
+            if self
+                .q
+                .upcoming
+                .front()
+                .is_none_or(|next| next.span().start >= curr_line.end)
+            {
+                // final marking on this line
+                write!(f, " {}", item.msg())?;
+                while let Some(item) = msg_acc.pop() {
+                    let mut tail = true;
+                    for _ in 0..2 {
+                        write!(
+                            f,
+                            "\n{}{:>max_linenum_width$} |  ",
+                            LINE_PRELUDE_STYLE.begin(),
+                            ""
+                        )?;
+                        let mut prev = curr_line.start;
+                        for (item, use_bar) in msg_acc
+                            .iter()
+                            .map(|x| (x, true))
+                            .chain(std::iter::once_with(|| (&item, std::mem::take(&mut tail))))
+                        {
+                            let span = item.span();
+                            let pos = span.start;
+                            debug_assert!(pos >= prev, "should visit spans in order");
+                            #[expect(
+                                clippy::arithmetic_side_effects,
+                                reason = "`pos >= prev` implies `pos - prev` will never underflow"
+                            )]
+                            let offset = uspan_to_usize(pos - prev);
+                            debug_assert!(!span.is_empty(), "span should be non-empty");
+                            #[expect(
+                                clippy::arithmetic_side_effects,
+                                reason = "pos + 1 is at most span.end"
+                            )]
+                            (prev = pos + 1); // +1 for the `|`
+                            write!(f, "{:>offset$}", "")?;
+                            if use_bar {
+                                f.write_char('|')?;
+                            } else {
+                                std::fmt::Display::fmt(item.msg(), f)?;
+                            }
+                        }
+                    }
+                }
+            } else {
+                msg_acc.push(item);
+            }
             std::fmt::Display::fmt(&msg_style.style.end(), f)?;
-
-            self.prev_span = Some(*item.span());
         }
         write!(
             f,
