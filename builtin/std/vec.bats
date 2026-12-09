@@ -10,7 +10,7 @@ fun push(buf: @[nevr], len: @uint, value: nevr) {
         fail "invalid vec length; len: " + len + ", cap: " + szof buf;
     }
     if len == szof buf {
-        buf = gro(buf, std::next_pow_2(len));
+        buf = gro(buf, std::max(std::next_pow_2(len), 1u));
     }
     buf[len++] = value;
 }
