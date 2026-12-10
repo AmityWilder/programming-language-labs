@@ -19,7 +19,7 @@ use crate::{
     parse::ast::{self, AstNode as _},
     src_code::{
         map::SourceMap,
-        span::{FileId, RelSpan},
+        span::{FileId, RelSpan, usize_to_uspan, uspan},
     },
 };
 use std::collections::BTreeMap;
@@ -580,8 +580,19 @@ impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
         let name = &self.source[span];
         let (id, res) = self.env.decl_label(self.mod_id, name.to_owned(), span);
         if let Err(e) = res {
+            const DOT_LEN: uspan = usize_to_uspan('.'.len_utf8());
+            let mut curr = span;
+            debug_assert!(curr.start >= DOT_LEN, "label should include a dot");
+            curr.start -= DOT_LEN;
+            let mut prev = self
+                .env
+                .get_decl(e.og)
+                .expect("should exist if duplicate")
+                .decl;
+            debug_assert!(prev.start >= DOT_LEN, "label should include a dot");
+            prev.start -= DOT_LEN;
             self.diagnostics.push(Diagnostic::new(
-                span,
+                curr,
                 DiagnosticKind::Other {
                     severity: Severity::Warning,
                     category: StaticAnalysis,
@@ -590,10 +601,7 @@ impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
                     refs: [
                         CodeRef::new(
                             Severity::Info,
-                            self.env
-                                .get_decl(e.og)
-                                .expect("should exist if duplicate")
-                                .decl,
+                            prev,
                             "ancestor with the same name",
                         ),
                     ].to_vec(),

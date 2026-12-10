@@ -2839,7 +2839,7 @@ impl AstNode for Label {
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Label {
     fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
         let &Self { dot, name } = self;
-        visit(dot, Syntax::Normal);
+        visit(dot, Syntax::Label);
         visit(name, Syntax::Label);
     }
 }
