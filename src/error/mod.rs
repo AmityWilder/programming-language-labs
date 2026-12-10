@@ -428,8 +428,10 @@ pub enum DiagnosticKind {
     /// A number literal could not be evaluated as a number
     InvalidNumLiteral(NumErrorKind),
 
-    // TODO: make this more helpful
     UnknownVar,
+    UnknownFun,
+    UnknownType,
+    UnknownLabel,
 
     // TODO: make this more helpful
     /// `.0`: expected
@@ -561,6 +563,9 @@ impl DiagnosticKind {
             | Self::Unsupported { .. }
             | Self::UnsignedNeg
             | Self::UnknownVar
+            | Self::UnknownFun
+            | Self::UnknownType
+            | Self::UnknownLabel
             | Self::TypeMismatch { .. }
             | Self::TypeAmbiguity
             | Self::AssignImmutable { .. }
@@ -613,6 +618,9 @@ impl DiagnosticKind {
             | Self::Unsupported { .. }
             | Self::UnsignedNeg { .. }
             | Self::UnknownVar { .. }
+            | Self::UnknownFun { .. }
+            | Self::UnknownType { .. }
+            | Self::UnknownLabel { .. }
             | Self::TypeMismatch { .. }
             | Self::TypeAmbiguity { .. }
             | Self::AssignImmutable { .. }
@@ -664,6 +672,9 @@ impl DiagnosticKind {
             Self::Unsupported { .. } => line!(),
             Self::UnsignedNeg { .. } => line!(),
             Self::UnknownVar { .. } => line!(),
+            Self::UnknownFun { .. } => line!(),
+            Self::UnknownType { .. } => line!(),
+            Self::UnknownLabel { .. } => line!(),
             Self::TypeMismatch { .. } => line!(),
             Self::TypeAmbiguity { .. } => line!(),
             Self::AssignImmutable { .. } => line!(),
@@ -719,37 +730,31 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
         match &self.error.kind {
             DiagnosticKind::Other { msg, .. } => f.write_str(msg),
             DiagnosticKind::UnknownToken => write!(f, "unknown token"),
-            DiagnosticKind::EndlessBlockComment => {
-                write!(
-                    f,
-                    "block comment opens (`{BLOCK_COMMENT_OPEN}`) but never closes (missing `{BLOCK_COMMENT_CLOSE}`)"
-                )
-            }
+            DiagnosticKind::EndlessBlockComment => write!(
+                f,
+                "block comment opens (`{BLOCK_COMMENT_OPEN}`) but never closes (missing `{BLOCK_COMMENT_CLOSE}`)"
+            ),
             DiagnosticKind::EmptyMacroName => write!(f, "invalid macro name"),
             DiagnosticKind::EmptyMacroParam => write!(f, "invalid macro parameter name"),
             DiagnosticKind::EmptyCharLiteral => write!(f, "empty character literal"),
             DiagnosticKind::MultiCharLiteral => {
                 write!(f, "character literal may only contain one codepoint")
             }
-            DiagnosticKind::EndlessCharLiteral | DiagnosticKind::EscapedCharLiteralEnd => {
-                write!(
-                    f,
-                    "char literal opens (`{CHAR_DELIM}`) but never closes (missing unescaped `{CHAR_DELIM}`)"
-                )
-            }
+            DiagnosticKind::EndlessCharLiteral | DiagnosticKind::EscapedCharLiteralEnd => write!(
+                f,
+                "char literal opens (`{CHAR_DELIM}`) but never closes (missing unescaped `{CHAR_DELIM}`)"
+            ),
             DiagnosticKind::EndlessStringLiteral | DiagnosticKind::EscapedStringLiteralEnd => {
                 write!(
                     f,
                     "string literal opens (`{TEXT_DELIM}`) but never closes (missing unescaped `{TEXT_DELIM}`)"
                 )
             }
-            DiagnosticKind::InvalidEscape => {
-                write!(
-                    f,
-                    "unknown character escape: {:?}",
-                    &self.source[self.error.span]
-                )
-            }
+            DiagnosticKind::InvalidEscape => write!(
+                f,
+                "unknown character escape: {:?}",
+                &self.source[self.error.span]
+            ),
             DiagnosticKind::InvalidNumLiteral(e) => {
                 write!(f, "invalid number literal: {e}")
             }
@@ -792,37 +797,27 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     actual.close(),
                 )
             }
-            DiagnosticKind::ExcessCloseBracket { actual, .. } => {
-                write!(
-                    f,
-                    "too many close brackets: expected none, found `{}`",
-                    actual.close()
-                )
-            }
-            DiagnosticKind::MissingCloseBracket { expect, .. } => {
-                write!(
-                    f,
-                    "missing close bracket: expected `{}`, found none",
-                    expect.close()
-                )
-            }
+            DiagnosticKind::ExcessCloseBracket { actual, .. } => write!(
+                f,
+                "too many close brackets: expected none, found `{}`",
+                actual.close()
+            ),
+            DiagnosticKind::MissingCloseBracket { expect, .. } => write!(
+                f,
+                "missing close bracket: expected `{}`, found none",
+                expect.close()
+            ),
             DiagnosticKind::MissingToken {
                 expected: expect, ..
-            } => {
-                write!(f, "missing {expect}")
-            }
+            } => write!(f, "missing {expect}"),
             DiagnosticKind::UnexpectedToken {
                 expected: expect, ..
-            } => {
-                write!(
-                    f,
-                    "expected {expect}, found `{}`",
-                    &self.source[self.error.span]
-                )
-            }
-            DiagnosticKind::DivByZero { .. } => {
-                write!(f, "divide by zero")
-            }
+            } => write!(
+                f,
+                "expected {expect}, found `{}`",
+                &self.source[self.error.span]
+            ),
+            DiagnosticKind::DivByZero { .. } => write!(f, "divide by zero"),
             DiagnosticKind::Incompatible { op, l_ty, r_ty, .. } => {
                 write!(f, "{l_ty} is not compatible with {r_ty} for `{op}`")
             }
@@ -835,43 +830,38 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
             DiagnosticKind::UnknownVar => {
                 write!(f, "cannot find variable within this scope")
             }
+            DiagnosticKind::UnknownFun => {
+                write!(f, "cannot find function within this scope")
+            }
+            DiagnosticKind::UnknownType => {
+                write!(f, "cannot find type within this scope")
+            }
+            DiagnosticKind::UnknownLabel => {
+                write!(f, "cannot find label within this scope")
+            }
             DiagnosticKind::TypeMismatch(ts) => {
                 write!(f, "type mismatch: expected {}, found {}", ts.0, ts.1)
             }
-            DiagnosticKind::TypeAmbiguity => {
-                write!(f, "type is ambiguous")
-            }
-            DiagnosticKind::AssignImmutable(_) => {
-                write!(f, "cannot assign to immutable")
-            }
-            DiagnosticKind::FallibleBlockExpr => {
-                write!(
-                    f,
-                    "only `{}` and `{}` are supported loop expressions",
-                    Keyword::Loop,
-                    Keyword::Cord
-                )
-            }
-            DiagnosticKind::TypeTooBig => {
-                write!(
-                    f,
-                    "type size exceeds {} bytes; too big to store on a {}-bit system",
-                    std::mem::size_of::<usize>(),
-                    usize::BITS
-                )
-            }
-            DiagnosticKind::IllegalUnsized(_) => {
-                write!(
-                    f,
-                    "runtime-sized type stored in a statically-sized location"
-                )
-            }
-            DiagnosticKind::UnreachablePattern { .. } => {
-                write!(f, "unreachable pattern")
-            }
-            DiagnosticKind::Fail(_) => {
-                write!(f, "unhandled failure")
-            }
+            DiagnosticKind::TypeAmbiguity => write!(f, "type is ambiguous"),
+            DiagnosticKind::AssignImmutable(_) => write!(f, "cannot assign to immutable"),
+            DiagnosticKind::FallibleBlockExpr => write!(
+                f,
+                "only `{}` and `{}` are supported loop expressions",
+                Keyword::Loop,
+                Keyword::Cord
+            ),
+            DiagnosticKind::TypeTooBig => write!(
+                f,
+                "type size exceeds {} bytes; too big to store on a {}-bit system",
+                std::mem::size_of::<usize>(),
+                usize::BITS
+            ),
+            DiagnosticKind::IllegalUnsized(_) => write!(
+                f,
+                "runtime-sized type stored in a statically-sized location"
+            ),
+            DiagnosticKind::UnreachablePattern { .. } => write!(f, "unreachable pattern"),
+            DiagnosticKind::Fail(_) => write!(f, "unhandled failure"),
         }
     }
 
@@ -922,6 +912,9 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
             DiagnosticKind::DivByZero { .. } => "dividing by 0",
             DiagnosticKind::UnsignedNeg => "unsigned can't be negated",
             DiagnosticKind::UnknownVar => "unknown variable",
+            DiagnosticKind::UnknownFun => "unknown function",
+            DiagnosticKind::UnknownType => "unknown type",
+            DiagnosticKind::UnknownLabel => "unknown label",
             DiagnosticKind::TypeMismatch(_) => "incorrect type",
             DiagnosticKind::TypeAmbiguity => "type must be known at this point",
             DiagnosticKind::AssignImmutable(_) => "does not resolve to a mutable value",
@@ -937,12 +930,8 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
         let src = &self.source[self.error.span];
         match &self.error.kind {
             DiagnosticKind::Other { help, .. } => f.write_str(help.as_deref().expect("caller should ensure there is a message")),
-            DiagnosticKind::UnknownToken => {
-                write!(f, "try removing the character")
-            }
-            DiagnosticKind::EndlessBlockComment => {
-                write!(f, "try adding `{BLOCK_COMMENT_CLOSE}`")
-            }
+            DiagnosticKind::UnknownToken => write!(f, "try removing the character"),
+            DiagnosticKind::EndlessBlockComment => write!(f, "try adding `{BLOCK_COMMENT_CLOSE}`"),
             DiagnosticKind::EmptyMacroName => write!(f, "try adding an identifier after the `{MACRO_PREFIX}`"),
             DiagnosticKind::EmptyMacroParam => write!(f, "try adding an identifier after the `{MACRO_PARAM_PREFIX}`"),
             DiagnosticKind::EmptyCharLiteral => {
@@ -1043,12 +1032,10 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     ),
                 }
             }
-            DiagnosticKind::MacroUndefined => {
-                write!(
-                    f,
-                    "try moving the definition ahead of this usage or fix the errors in the definition"
-                )
-            }
+            DiagnosticKind::MacroUndefined => write!(
+                f,
+                "try moving the definition ahead of this usage or fix the errors in the definition"
+            ),
             DiagnosticKind::MacroParamUndefined { head, .. } => {
                     if head.is_some() {
                         write!(f,
@@ -1058,18 +1045,14 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     write!(f, "remove the `$` if it isn't for a macro, or check if a macro is expanding incorrectly")
 
             }
-            DiagnosticKind::RecursiveMacro { .. } => {
-                write!(
-                    f,
-                    "macros can't be defined recursively. they do not have base cases, so it will always be infinite recursion"
-                )
-            }
-            DiagnosticKind::OversizePreproc { .. } => {
-                write!(
-                    f,
-                    "check if a macro is expanding to something larger than you may have expected"
-                )
-            }
+            DiagnosticKind::RecursiveMacro { .. } => write!(
+                f,
+                "macros can't be defined recursively. they do not have base cases, so it will always be infinite recursion"
+            ),
+            DiagnosticKind::OversizePreproc { .. } => write!(
+                f,
+                "check if a macro is expanding to something larger than you may have expected"
+            ),
             DiagnosticKind::NonBoolPrePredicate { actual, .. } => {
                 match actual {
                     PreVal::Typename(_) => {
@@ -1095,12 +1078,10 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     },
                 }
             }
-            DiagnosticKind::InvalidPreOperator => {
-                write!(
-                    f,
-                    "some operations that are valid at runtime are not valid in preprocessing. check if the operation is supported, or if you may have made a typo."
-                )
-            }
+            DiagnosticKind::InvalidPreOperator => write!(
+                f,
+                "some operations that are valid at runtime are not valid in preprocessing. check if the operation is supported, or if you may have made a typo."
+            ),
             DiagnosticKind::PreIncompatible { op, l_ty, r_ty, .. } => {
                 write!(f, "try changing operators, converting types, or wrapping something in parentheses")?;
                 match op {
@@ -1121,24 +1102,16 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     _ => Ok(())
                 }
             }
-            DiagnosticKind::PreUnsupported { .. } => {
-                write!(f, "try a different operator or convert the type")
-            }
-            DiagnosticKind::InvalidPreLiteral => {
-                write!(
-                    f,
-                    "only bool, uint, sint, and macro names are legal literal types within preprocessing."
-                )
-            }
-            DiagnosticKind::InvalidPreType => {
-                write!(
-                    f,
-                    "only `bool`, `uint`, `sint`, `flpt`, `char`, and `text` are valid typenames within preprocessing."
-                )
-            }
-            DiagnosticKind::PreOrType => {
-                write!(f, "\"or-types\" are not legal within preprocessing.")
-            }
+            DiagnosticKind::PreUnsupported { .. } => write!(f, "try a different operator or convert the type"),
+            DiagnosticKind::InvalidPreLiteral => write!(
+                f,
+                "only bool, uint, sint, and macro names are legal literal types within preprocessing."
+            ),
+            DiagnosticKind::InvalidPreType => write!(
+                f,
+                "only `bool`, `uint`, `sint`, `flpt`, `char`, and `text` are valid typenames within preprocessing."
+            ),
+            DiagnosticKind::PreOrType => write!(f, "\"or-types\" are not legal within preprocessing."),
             DiagnosticKind::IncorrectCloseBracket { failure, .. } => {
                 let (expect, actual) = failure.decompose();
                 write!(
@@ -1153,25 +1126,19 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     actual.close(),
                 )
             }
-            DiagnosticKind::ExcessCloseBracket { actual, .. } => {
-                write!(
-                    f,
-                    "try removing the `{}` or add a `{}` before it",
-                    actual.close(),
-                    actual.open()
-                )
-            }
-            DiagnosticKind::MissingCloseBracket { expect, .. } => {
-                write!(
-                    f,
-                    "try inserting a `{}` or remove the `{}`",
-                    expect.close(),
-                    expect.open(),
-                )
-            }
-            DiagnosticKind::MissingToken { expected: expect, .. } => {
-                write!(f, "try inserting {expect}")
-            }
+            DiagnosticKind::ExcessCloseBracket { actual, .. } => write!(
+                f,
+                "try removing the `{}` or add a `{}` before it",
+                actual.close(),
+                actual.open()
+            ),
+            DiagnosticKind::MissingCloseBracket { expect, .. } => write!(
+                f,
+                "try inserting a `{}` or remove the `{}`",
+                expect.close(),
+                expect.open(),
+            ),
+            DiagnosticKind::MissingToken { expected: expect, .. } => write!(f, "try inserting {expect}"),
             DiagnosticKind::UnexpectedToken { expected: expect, .. } => {
                 let actual = &self.source[self.error.span];
                 write!(
@@ -1179,9 +1146,7 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     "try inserting {expect} before the `{actual}` or remove the `{actual}`"
                 )
             }
-            DiagnosticKind::DivByZero { .. } => {
-                write!(f, "ensure the right side cannot be 0")
-            }
+            DiagnosticKind::DivByZero { .. } => write!(f, "ensure the right side cannot be 0"),
             DiagnosticKind::Incompatible { candidates, op, .. } => {
                 write!(f, "try changing operators, converting types, or wrapping something in parentheses")?;
                 if candidates.is_empty() {
@@ -1245,62 +1210,54 @@ impl<'smap, 'err> ContextDiagnostic<'smap, 'err> {
                     Ok(())
                 }
             }
-            DiagnosticKind::UnsignedNeg => {
-                write!(f, "remove the `-` or convert the integer to signed")
+            DiagnosticKind::UnsignedNeg => write!(f, "remove the `-` or convert the integer to signed"),
+            // TODO: we should be able to identify similarly-named declarations that are just unreachable
+            DiagnosticKind::UnknownVar => write!(
+                f,
+                "check if the variable is declared in a separate layer, a scope that has popped, \
+                or if you are using it before it has been declared, if it has been declared at all"
+            ),
+            DiagnosticKind::UnknownFun | DiagnosticKind::UnknownType => write!(
+                f,
+                "check if the variable is declared in a layer or scope that has popped, \
+                if it has been declared at all"
+            ),
+            DiagnosticKind::UnknownLabel => write!(
+                f,
+                "check if the label declaration is reachable from this reference (you can only jump to ancestors \
+                within the same layer), if it has been declared at all"
+            ),
+            DiagnosticKind::TypeMismatch(_) => write!(
+                f,
+                "check if you are using a different type from what you intended, or create a new variable to shadow this one"
+            ),
+            DiagnosticKind::TypeAmbiguity => write!(
+                f,
+                "try annotating the type or use an expression with an explicit type"
+            ),
+            DiagnosticKind::AssignImmutable(x) => match x {
+                ImmutableAssignment::Expression => write!(f, "try replacing this with an expression that resolves to a mutable reference"),
+                ImmutableAssignment::Assignment => write!(f, "assignments cannot be chained, try breaking them up into separate statements"),
+                ImmutableAssignment::Literal => write!(f, "literals cannot be assigned, perhaps you meant to put this on the right side?"),
+                ImmutableAssignment::Keyword(kw) => write!(f, "`{kw}` is a reserved keyword, and doesn't resolve to a mutable value"),
             }
-            DiagnosticKind::UnknownVar => {
-                write!(
-                    f,
-                    "check if the variable is in a tighter scope than where you are trying to use it"
-                )
-            }
-            DiagnosticKind::TypeMismatch(_) => {
-                write!(
-                    f,
-                    "check if you are using a different type from what you intended, or create a new variable to shadow this one"
-                )
-            }
-            DiagnosticKind::TypeAmbiguity => {
-                write!(
-                    f,
-                    "try annotating the type or use an expression with an explicit type"
-                )
-            }
-            DiagnosticKind::AssignImmutable(x) => {
-                match x {
-                    ImmutableAssignment::Expression => write!(f, "try replacing this with an expression that resolves to a mutable reference"),
-                    ImmutableAssignment::Assignment => write!(f, "assignments cannot be chained, try breaking them up into separate statements"),
-                    ImmutableAssignment::Literal => write!(f, "literals cannot be assigned, perhaps you meant to put this on the right side?"),
-                    ImmutableAssignment::Keyword(kw) => write!(f, "`{kw}` is a reserved keyword, and doesn't resolve to a mutable value"),
-                }
-            }
-            DiagnosticKind::FallibleBlockExpr => {
-                write!(
-                    f,
-                    "try changing the expression to a `loop` or `cord` or remove the assignment"
-                )
-            }
-            DiagnosticKind::TypeTooBig => {
-                write!(
-                    f,
-                    "consider making the type smaller (I have no idea how it got so big)"
-                )
-            }
-            DiagnosticKind::IllegalUnsized(_) => {
-                write!(
-                    f,
-                    "try adding indirection, or replace the type with a statically-sized one"
-                )
-            }
-            DiagnosticKind::UnreachablePattern { .. } => {
-                write!(
-                    f,
-                    "consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm"
-                )
-            }
-            DiagnosticKind::Fail(_) => {
-                write!(f, "try handling the error")
-            }
+            DiagnosticKind::FallibleBlockExpr => write!(
+                f,
+                "try changing the expression to a `loop` or `cord` or remove the assignment"
+            ),
+            DiagnosticKind::TypeTooBig => write!(
+                f,
+                "consider making the type smaller (I have no idea how it got so big)"
+            ),
+            DiagnosticKind::IllegalUnsized(_) => write!(
+                f,
+                "try adding indirection, or replace the type with a statically-sized one"
+            ),
+            DiagnosticKind::UnreachablePattern { .. } => write!(
+                f,
+                "consider removing this arm, changing its pattern, or rearranging the arm if it is a subset of another arm"
+            ),
+            DiagnosticKind::Fail(_) => write!(f, "try handling the error"),
         }
     }
 

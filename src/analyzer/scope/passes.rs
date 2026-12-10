@@ -474,9 +474,12 @@ impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
             .map(|id| hir::LinkedVar { span, id })
             .next()
             .ok_or_else(|| {
-                self.diagnostics.push(needs_review!(
-                    Diagnostic::new(ident, DiagnosticKind::UnknownVar),
-                    "give this a distinct error"
+                self.diagnostics.push(Diagnostic::new(
+                    ident,
+                    needs_review!(
+                        DiagnosticKind::UnknownFun,
+                        "does visit_item_ref visit anything other than functions?"
+                    ),
                 ));
                 CheckDiagnostics
             })
@@ -559,10 +562,8 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
                 })
                 .map(hir::LinkedTypename)
                 .ok_or_else(|| {
-                    self.diagnostics.push(needs_review!(
-                        Diagnostic::new(ident, DiagnosticKind::UnknownVar),
-                        "give this its own error"
-                    ));
+                    self.diagnostics
+                        .push(Diagnostic::new(ident, DiagnosticKind::UnknownType));
                     CheckDiagnostics
                 })
         } else {
@@ -634,10 +635,8 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
             })
             .map(hir::LinkedLabel)
             .ok_or_else(|| {
-                self.diagnostics.push(needs_review!(
-                    Diagnostic::new(span, DiagnosticKind::UnknownVar),
-                    "should get its own diagnostic separate from vars"
-                ));
+                self.diagnostics
+                    .push(Diagnostic::new(span, DiagnosticKind::UnknownLabel));
                 CheckDiagnostics
             })
     }
