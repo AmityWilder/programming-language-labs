@@ -1,5 +1,6 @@
 use super::span::FileId;
 use crate::{
+    highlight::syntax::Syntax,
     lex::token::{TokenKind, TokenTable},
     needs_review,
     src_code::span::{RelSpan, Span, usize_to_uspan, uspan},
@@ -561,6 +562,7 @@ pub struct SourceCode {
     lines: Vec<uspan>,
     has_trailing_newline: bool,
     tokens: Option<TokenTable>,
+    highlight: Option<Vec<Option<Syntax>>>,
     preproc: Option<FileId>,
 }
 
@@ -605,6 +607,7 @@ impl SourceCode {
                 src,
                 mac,
                 tokens: None,
+                highlight: None,
                 preproc: None,
             })
         } else {
@@ -612,8 +615,9 @@ impl SourceCode {
         }
     }
 
-    pub const fn set_tokens(&mut self, tokens: TokenTable) {
+    pub fn set_tokens(&mut self, tokens: TokenTable) {
         debug_assert!(self.tokens.is_none(), "should not reassign tokens");
+        self.highlight = Some(vec![None; tokens.tokens.len()]);
         self.tokens = Some(tokens);
     }
 
@@ -621,6 +625,34 @@ impl SourceCode {
         self.tokens
             .as_ref()
             .expect("should not access tokens before initialization")
+    }
+
+    pub const fn highlight(&self) -> &[Option<Syntax>] {
+        self.highlight
+            .as_deref()
+            .expect("should not access tokens before initialization")
+    }
+
+    pub fn highlight_tokens(
+        &self,
+    ) -> impl Iterator<Item = ((RelSpan, TokenKind), &Option<Syntax>)> {
+        let (tokens, highlight) = self
+            .tokens
+            .as_ref()
+            .zip(self.highlight.as_ref())
+            .expect("should not access tokens before initialization");
+        tokens.iter().zip(highlight.iter())
+    }
+
+    pub fn highlight_tokens_mut(
+        &mut self,
+    ) -> impl Iterator<Item = ((RelSpan, TokenKind), &mut Option<Syntax>)> {
+        let (tokens, highlight) = self
+            .tokens
+            .as_ref()
+            .zip(self.highlight.as_mut())
+            .expect("should not access tokens before initialization");
+        tokens.iter().zip(highlight.iter_mut())
     }
 
     pub const fn set_preproc(&mut self, preproc: FileId) {

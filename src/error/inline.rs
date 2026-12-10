@@ -4,6 +4,7 @@ use crate::{
     SYNTAX_STYLE_ANSI,
     error::Severity,
     highlight::{
+        TokenHighlight as _,
         style::{Color, Style, StyleWrapper as _},
         write_highlight,
     },
@@ -14,7 +15,106 @@ use crate::{
         span::{RelSpan, Span, usize_to_uspan, uspan_to_usize},
     },
 };
-use std::{collections::VecDeque, fmt::Write as _, range::Range};
+use std::{
+    collections::VecDeque,
+    fmt::{self, Write},
+    range::Range,
+};
+
+const LINE_PRELUDE_STYLE: Style = Style::new().foreground(Color::BrightBlue).bold(true);
+
+/// WIP
+pub mod helpers {
+    use super::*;
+
+    struct Indented<'buf> {
+        buf: &'buf mut (dyn 'buf + fmt::Write),
+        on_newline: bool,
+        max_linenum_width: usize,
+        /// Memory across lines
+        style: Style,
+        unfinished_ansi: String,
+    }
+
+    impl<'buf> Indented<'buf> {
+        fn wrap<'slot, 'fmt>(
+            f: &'fmt mut fmt::Formatter<'_>,
+            slot: &'slot mut Option<Self>,
+            max_linenum_width: usize,
+        ) -> fmt::Formatter<'slot>
+        where
+            'fmt: 'buf + 'slot,
+        {
+            fmt::FormattingOptions::new()
+                .alternate(f.alternate()) // <- the only option that's important in this situation
+                .create_formatter(slot.insert(Self {
+                    buf: f,
+                    on_newline: true,
+                    max_linenum_width,
+                    style: Style::new(),
+                    unfinished_ansi: String::new(),
+                }))
+        }
+
+        fn write_prelude(&mut self) -> fmt::Result {
+            let max_linenum_width = self.max_linenum_width;
+            write!(
+                self.buf,
+                "{}{:>max_linenum_width$} |{}{}  ",
+                LINE_PRELUDE_STYLE.begin(),
+                "",
+                LINE_PRELUDE_STYLE.end(),
+                self.style.begin(),
+            )
+        }
+    }
+
+    impl Write for Indented<'_> {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            for line in s.split_inclusive('\n') {
+                if self.on_newline {
+                    self.write_prelude()?;
+                    self.unfinished_ansi.clear();
+                }
+                self.on_newline = line.ends_with('\n');
+                self.buf.write_str(line)?;
+                self.unfinished_ansi.push_str(
+                    line.find(|c| !matches!(c, '\x1b' | '[' | '0'..='9' | ';' | 'm'))
+                        .map_or(line, |len| &line[..len]),
+                );
+            }
+            Ok(())
+        }
+
+        fn write_char(&mut self, c: char) -> fmt::Result {
+            if self.on_newline {
+                self.write_prelude()?;
+                self.unfinished_ansi.clear();
+            }
+            self.on_newline = c == '\n';
+            self.buf.write_char(c)?;
+
+            if c == '\x1b' {
+                self.unfinished_ansi.clear();
+                self.unfinished_ansi.push(c);
+            } else if !self.unfinished_ansi.is_empty() {
+                if matches!(c, '\x1b' | '[' | '0'..='9' | ';' | 'm') {
+                    self.unfinished_ansi.push(c);
+                    if c == 'm' {
+                        if let Ok(style) = self.unfinished_ansi.parse::<Style>() {
+                            self.style |= style;
+                        }
+                        self.unfinished_ansi.clear();
+                    }
+                } else {
+                    self.unfinished_ansi.clear();
+                }
+            }
+            Ok(())
+        }
+    }
+}
+// use helpers::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct MessageStyle {
@@ -199,7 +299,7 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
 
     fn render(&mut self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut has_prev = false;
-        while !self.q.deferred.is_empty() {
+        while !(self.q.deferred.is_empty() && self.q.upcoming.is_empty()) {
             std::mem::swap(&mut self.q.upcoming, &mut self.q.deferred);
             while let Some(mut group) = CodeRefsGroup::new(self) {
                 if has_prev {
@@ -251,8 +351,116 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
         }
     }
 
+    fn peek(&mut self) -> Option<&T> {
+        while let Some(item) = self.q.upcoming.front().filter(|item| {
+            self.prev_span
+                .is_none_or(|prev| prev.file != item.span().file)
+        }) {
+            if self.prev_span.is_some_and(|prev| {
+                // note: multiline should only defer if there was a previous span!
+                item.span().start < prev.end || self.curr_file[item.span().rel].contains('\n')
+            }) {
+                self.q.deferred.push_back(
+                    self.q
+                        .upcoming
+                        .pop_front()
+                        .expect("guarded by loop condition"),
+                );
+            } else {
+                return Some(item);
+            }
+        }
+        None
+    }
+
+    fn next(&mut self) -> Option<T> {
+        while let Some(item) = self.q.upcoming.pop_front_if(|item| {
+            self.prev_span
+                .is_none_or(|prev| prev.file != item.span().file)
+        }) {
+            if self.prev_span.is_some_and(|prev| {
+                // note: multiline should only defer if there was a previous span!
+                item.span().start < prev.end || self.curr_file[item.span().rel].contains('\n')
+            }) {
+                self.q.deferred.push_back(item);
+            } else {
+                return Some(item);
+            }
+        }
+        None
+    }
+
+    fn fmt_source_line(
+        &mut self,
+        line_span: RelSpan,
+        f: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        // the first and last tokens might contain a newline
+        let mut syns = self
+            .curr_file
+            .highlight_tokens()
+            .filter_map(|(x, y)| y.map(|y| (x, y)))
+            .peekable();
+        let mut span_tokens = self
+            .curr_file
+            .tokens()
+            .lines(self.curr_file)
+            .overlapping(line_span)
+            .map(|(span, kind)| {
+                let lex = &self.curr_file[span];
+                while syns.next_if(|((x, _), _)| x.end <= span.start).is_some() {}
+                let syn = syns.next_if(|((x, _), _)| x.overlaps(span)).map(|(_, x)| x);
+                (lex, kind, syn)
+            })
+            .collect::<VecDeque<_>>();
+        // remove trailing whitespace
+        let trailing_whitespace = span_tokens
+            .iter()
+            .rev()
+            .take_while(|&(_, kind, _)| matches!(kind, TokenKind::WSpace))
+            .count();
+        #[expect(
+            clippy::arithmetic_side_effects,
+            reason = "trailing_whitespace is a subset of line_tokens"
+        )]
+        span_tokens.truncate(span_tokens.len() - trailing_whitespace);
+        let first = span_tokens.pop_front();
+        let last = span_tokens.pop_back();
+        let line_tokens = first
+            .into_iter()
+            .map(|(lex, kind, syn)|{
+                #[expect(
+                    clippy::string_slice,
+                    reason = "rfind should return a valid index"
+                )]
+                #[expect(
+                    clippy::arithmetic_side_effects,
+                    reason = "`i` is the position of this character, so adding that char's length is at most the length of `lex`"
+                )]
+                let lex = lex.rfind('\n').map_or(lex, |i| &lex[i + '\n'.len_utf8()..]);
+                (lex, kind, syn)
+            })
+            .chain(span_tokens)
+            .chain(last.into_iter().map(|(lex, kind, syn)| {
+                #[expect(
+                    clippy::string_slice,
+                    reason = "find should return a valid index"
+                )]
+                let lex = lex.find('\n').map_or(lex, |i| &lex[..i]).trim_suffix('\r');
+                (lex, kind, syn)
+            }))
+            .filter(|(lex, _, _)| !lex.is_empty())
+            .inspect(|(lex, _, _)| {
+                debug_assert!(
+                    !lex.contains(['\n', '\r']),
+                    "should have no linebreaks\n token: {lex:?}"
+                );
+            })
+            .map(|(lex, kind, syn)| syn.map_or_else(|| (lex, kind).get_syntax(), |syn| (lex, syn)));
+        write_highlight(line_tokens, f, &*SYNTAX_STYLE_ANSI.read())
+    }
+
     fn render(&mut self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const LINE_PRELUDE_STYLE: Style = Style::new().foreground(Color::BrightBlue).bold(true);
         let max_linenum = self.curr_file.line_lens().len();
         let max_linenum_width = max_linenum.to_string().len();
         write!(
@@ -263,16 +471,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
         )?;
         let mut curr_line = None;
         let mut msg_acc: Vec<T> = Vec::new();
-        while let Some(item) = self.q.upcoming.pop_front() {
-            if let Some(prev) = self.prev_span {
-                if prev.file != item.span().file {
-                    break;
-                } else if item.span().overlaps(prev) {
-                    self.q.deferred.push_back(item);
-                    continue;
-                }
-            }
-
+        while let Some(item) = self.next() {
             let prev_end = self.prev_span.map_or(0, |prev| {
                 debug_assert_eq!(
                     prev.file,
@@ -357,63 +556,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                     i.strict_add(1),
                     LINE_PRELUDE_STYLE.end(),
                 )?;
-                // the first and last tokens might contain a newline
-                let mut line_tokens = self
-                    .curr_file
-                    .tokens()
-                    .lines(self.curr_file)
-                    .overlapping(line_span)
-                    .map(|(span, kind)| (&self.curr_file[span], kind))
-                    .collect::<VecDeque<_>>();
-                // remove trailing whitespace
-                while line_tokens
-                    .pop_back_if(|&mut (_, kind)| kind == TokenKind::WSpace)
-                    .is_some()
-                {}
-                let first = line_tokens.pop_front();
-                let last = line_tokens.pop_back();
-                let line_tokens = first
-                    .into_iter()
-                    .map(|(lex, kind)| {
-                        (
-                            lex.rfind('\n').map_or(
-                                lex,
-                                #[expect(
-                                    clippy::string_slice,
-                                    reason = "rfind should return a valid index"
-                                )]
-                                #[expect(
-                                    clippy::arithmetic_side_effects,
-                                    reason = "`i` is the position of this character, so adding that char's length is at most the length of `lex`"
-                                )]
-                                |i| &lex[i + '\n'.len_utf8()..],
-                            ),
-                            kind,
-                        )
-                    })
-                    .chain(line_tokens)
-                    .chain(last.into_iter().map(|(lex, kind)| {
-                        let lex = lex.find('\n').map_or(
-                                lex,
-                                #[expect(
-                                    clippy::string_slice,
-                                    reason = "find should return a valid index"
-                                )]
-                                |i| &lex[..i],
-                            ).trim_suffix('\r');
-                        (
-                            lex,
-                            kind,
-                        )
-                    }))
-                    .filter(|(lex, _)| !lex.is_empty())
-                    .inspect(|(lex, _)| {
-                        debug_assert!(
-                            !lex.contains(['\n', '\r']),
-                            "should have no linebreaks\n token: {lex:?}"
-                        );
-                    });
-                write_highlight(line_tokens, f, &*SYNTAX_STYLE_ANSI.read())?;
+                self.fmt_source_line(line_span, f)?;
                 write!(
                     f,
                     "\n{}{:>max_linenum_width$} |{}  ",
@@ -438,13 +581,11 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                 // TODO: multiline
                 f.write_char(underline)?;
             }
+            // final marking on this line
             if self
-                .q
-                .upcoming
-                .front()
+                .peek()
                 .is_none_or(|next| next.span().start >= curr_line.end)
             {
-                // final marking on this line
                 write!(f, " {}", item.msg())?;
                 while let Some(item) = msg_acc.pop() {
                     let mut tail = true;

@@ -1086,6 +1086,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType {
 
 #[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
 pub enum TypeExpr {
+    Group(Box<GroupedType>),
     Primitive(PrimitiveType),
     Instance(TypeInstance),
     Fallible(FallType),

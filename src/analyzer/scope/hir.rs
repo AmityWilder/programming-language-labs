@@ -1016,6 +1016,7 @@ pub enum TypeExpr<S: HirPass> {
 impl From<ast::TypeExpr> for TypeExpr<UnlinkedPass> {
     fn from(value: ast::TypeExpr) -> Self {
         match value {
+            ast::TypeExpr::Group(inner) => inner.inner.into(),
             ast::TypeExpr::Primitive(inner) => Self::Primitive(inner.into()),
             ast::TypeExpr::Instance(inner) => Self::Instance(inner.into()),
             ast::TypeExpr::Fallible(inner) => Self::Fallible(Box::new(inner.into())),

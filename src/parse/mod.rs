@@ -2001,8 +2001,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                 args: self.generic_args().transpose()?,
                             })
                         }
-                        // TBD: is the `<>` is important?
-                        ast::AssocTypeSource::Grouped(ast::GroupedType { inner, .. }) => inner,
+                        ast::AssocTypeSource::Grouped(group) => {
+                            ast::TypeExpr::Group(Box::new(group))
+                        }
                     }
                 })
             })

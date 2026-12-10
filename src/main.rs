@@ -771,55 +771,48 @@ fn comp_file(
 
     // semantic highlighted
     if config.semantic_highlight {
+        // calculate semantic highlighting
+        {
+            let mut tokens = source[id].highlight_tokens_mut();
+            for decl in &unit.decls {
+                decl.visit_spans(None, 0, &mut |span: RelSpan, syn: Syntax| {
+                    if let Some((_, highlight)) = tokens.find(|((next, _), _)| {
+                        debug_assert!(
+                            next.start <= span.start,
+                            "visit_spans should visit spans in order\
+                            \n highlight_tokens_mut: {next:?}\
+                            \n          visit_spans: {span:?}",
+                        );
+                        *next == span
+                    }) {
+                        *highlight = Some(syn);
+                    } else if cfg!(debug_assertions) {
+                        panic!("visit_spans should not visit an unreachable span");
+                    }
+                });
+            }
+        }
+
+        // print semantic highlighting
         println!();
         let id = unit.file;
         let code = &source[id];
         println!("\x1b[0m{}:", code.loc());
-        let mut tokens = Vec::with_capacity(code.tokens().tokens.len());
-        let mut skipped_tokens = code.tokens().iter().peekable();
-        let mut prev_end = 0;
-        for decl in &unit.decls {
-            decl.visit_spans(None, 0, &mut |span: RelSpan, syn: Syntax| {
-                #[cfg(debug_assertions)]
-                let mut curr_end = span.start; // if no tokens are visited, default to the value that is legitimate
-                while skipped_tokens
-                    .next_if(|(x, _)| x.end <= prev_end)
-                    .inspect(|(x, _)| {
-                        #[cfg(debug_assertions)]
-                        (curr_end = x.end);
-                    })
-                    .is_some()
-                {
-                    // ignore; these were already handled by visit_spans
-                }
-                tokens.extend(
-                    std::iter::from_fn(|| skipped_tokens.next_if(|(x, _)| x.end <= span.start))
-                        .inspect(|(x, _)| {
-                            #[cfg(debug_assertions)]
-                            (curr_end = x.end);
-                        })
-                        .map(|(span, kind)| (&code[span], kind).get_syntax()),
-                );
-                #[cfg(debug_assertions)]
-                debug_assert_eq!(curr_end, span.start, "missed some token(s)");
-                prev_end = span.end;
-                tokens.push((&code[span], syn));
-            });
-        }
-        tokens.extend(
-            skipped_tokens
-                .skip_while(|(x, _)| x.end <= prev_end)
-                .map(|(span, kind)| (&code[span], kind).get_syntax()),
-        ); // consume remaining tokens
         print_highlighted(
             source,
             code,
-            tokens,
+            code.highlight_tokens().map(|((span, kind), syn)| {
+                syn.map_or_else(
+                    || (&code[span], kind).get_syntax(),
+                    |syn| (&code[span], syn),
+                )
+            }),
             code.expansions(),
             &*SYNTAX_STYLE_ANSI.read(),
         );
         println!();
     }
+    let code = &source[id];
 
     let unit: hir::HirUnit<hir::UnlinkedPass> = unit.into();
 
