@@ -1,7 +1,7 @@
 use crate::{
     analyzer::types::bounds::Combinator,
     error::ExpectedToken,
-    highlight::syntax::Syntax,
+    highlight::syntax::{GetSyntax as _, Syntax},
     lex::token::{Operator, TokenKind, keyword::Keyword, punc::OpSide},
     src_code::span::{FileId, RelSpan, uspan},
 };
@@ -169,21 +169,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
             ref rhs,
         } = self;
         lhs.visit_spans(None, brack_depth, visit);
-        visit(
-            op_span,
-            match op {
-                Operator::Coalesce => Syntax::FlowKeyword,
-
-                Operator::Exists
-                | Operator::Convert
-                | Operator::Transmute
-                | Operator::Incr
-                | Operator::Decr
-                | Operator::Szof => Syntax::Keyword,
-
-                _ => Syntax::Normal,
-            },
-        );
+        visit(op_span, op.syntax());
         rhs.visit_spans(None, brack_depth, visit);
     }
 }
@@ -230,18 +216,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
             ref operand,
             side,
         } = self;
-        let op_syn = match op {
-            Operator::Coalesce => Syntax::FlowKeyword,
-
-            Operator::Exists
-            | Operator::Convert
-            | Operator::Transmute
-            | Operator::Incr
-            | Operator::Decr
-            | Operator::Szof => Syntax::Keyword,
-
-            _ => Syntax::Normal,
-        };
+        let op_syn = op.syntax();
         match side {
             OpSide::Postfix => {
                 operand.visit_spans(None, brack_depth, visit);

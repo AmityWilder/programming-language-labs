@@ -262,15 +262,15 @@ impl GetSyntax for Operator {
                 Syntax::FlowKeyword
             }
 
-            Self::Exists
+            Self::Assign
+            | Self::Exists
             | Self::Convert
             | Self::Transmute
             | Self::Incr
             | Self::Decr
             | Self::Szof => Syntax::Keyword,
 
-            Self::Assign
-            | Self::And
+            Self::And
             | Self::Or
             | Self::Nand
             | Self::Nor
