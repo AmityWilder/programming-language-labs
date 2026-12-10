@@ -1826,7 +1826,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
         for option in options {
             option.visit_spans(None, brack_depth, visit);
         }
-        visit(arrow, Syntax::Normal);
+        visit(arrow, Syntax::FlowKeyword);
     }
 }
 
@@ -2838,7 +2838,7 @@ impl AstNode for Assignment {
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { op, ref expr } = self;
-        visit(op, Syntax::Normal);
+        visit(op, Syntax::Keyword);
         expr.visit_spans(None, brack_depth, visit);
     }
 }

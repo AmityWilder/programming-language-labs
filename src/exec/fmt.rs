@@ -419,7 +419,8 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::Inpt
                     | mir::BuiltinOp::__DbgEnv
                     | mir::BuiltinOp::__DbgStack
-                    | mir::BuiltinOp::__DbgHeap => Arity::Nullary,
+                    | mir::BuiltinOp::__DbgHeap
+                    | mir::BuiltinOp::__Time => Arity::Nullary,
 
                     mir::BuiltinOp::Exists
                     | mir::BuiltinOp::Not
@@ -546,12 +547,14 @@ impl MirDisplay for mir::Operation {
                     mir::BuiltinOp::__DbgEnv => "__dbg_env",
                     mir::BuiltinOp::__DbgStack => "__dbg_stack",
                     mir::BuiltinOp::__DbgHeap => "__dbg_heap",
+                    mir::BuiltinOp::__Time => "__time",
                 };
                 let sym_syn = 'syn: {
                     match op {
                         mir::BuiltinOp::__DbgEnv
                         | mir::BuiltinOp::__DbgStack
                         | mir::BuiltinOp::__DbgHeap
+                        | mir::BuiltinOp::__Time
                         | mir::BuiltinOp::Call => break 'syn Syntax::LanguageDefined,
 
                         mir::BuiltinOp::Convert(_, _) => TokenEq::Punctuation(Punctuation::Convert),

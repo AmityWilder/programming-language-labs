@@ -213,6 +213,7 @@ pub enum BuiltinOp {
     __DbgHeap,
     __DbgStack,
     __DbgEnv,
+    __Time,
 }
 
 impl Serialize for BuiltinOp {
@@ -281,6 +282,7 @@ impl Serialize for BuiltinOp {
             Self::__DbgHeap => 60u8,
             Self::__DbgStack => 61u8,
             Self::__DbgEnv => 62u8,
+            Self::__Time => 63u8,
         }
         .serialize(stream)?;
         match self {
@@ -360,6 +362,7 @@ impl Deserialize for BuiltinOp {
             60u8 => Self::__DbgHeap,
             61u8 => Self::__DbgStack,
             62u8 => Self::__DbgEnv,
+            63u8 => Self::__Time,
             x => {
                 return Err(std::io::Error::other(format!(
                     "unknown variant for BuiltinOp: {x}"
@@ -1323,34 +1326,6 @@ impl BuiltinOp {
         args: Vec<Value>,
     ) -> ControlFlow<Failure, Value> {
         ControlFlow::Ok(match self {
-            Self::Assign
-            | Self::AndAssign
-            | Self::OrAssign
-            | Self::XorAssign
-            | Self::NandAssign
-            | Self::NorAssign
-            | Self::XnorAssign
-            | Self::AddAssign
-            | Self::SubAssign
-            | Self::MulAssign
-            | Self::PowAssign
-            | Self::DivAssign
-            | Self::RemAssign
-            | Self::ShlAssign
-            | Self::ShrAssign
-            | Self::RotlAssign
-            | Self::RotrAssign
-            | Self::Incr
-            | Self::Decr
-            | Self::And
-            | Self::Or
-            | Self::Nand
-            | Self::Nor
-            | Self::Call
-            | Self::Ref => {
-                unreachable!()
-            }
-
             Self::Convert(_, _) => return self.convert(args),
 
             Self::Transmute(_) => return self.transmute(args),
@@ -1608,6 +1583,13 @@ impl BuiltinOp {
                 env.debug_heap();
                 Value::None
             }
+            Self::__Time => {
+                let now = std::time::UNIX_EPOCH
+                    .elapsed()
+                    .expect("are you a time traveller")
+                    .as_millis();
+                Value::Uint(now.try_into().map_err(|_| Failure::TryFromInt)?)
+            }
 
             Self::Coalesce
             | Self::Szof
@@ -1632,6 +1614,34 @@ impl BuiltinOp {
             | Self::Gt
             | Self::Le
             | Self::Ge => return self.eval_trivial(args),
+
+            Self::Assign
+            | Self::AndAssign
+            | Self::OrAssign
+            | Self::XorAssign
+            | Self::NandAssign
+            | Self::NorAssign
+            | Self::XnorAssign
+            | Self::AddAssign
+            | Self::SubAssign
+            | Self::MulAssign
+            | Self::PowAssign
+            | Self::DivAssign
+            | Self::RemAssign
+            | Self::ShlAssign
+            | Self::ShrAssign
+            | Self::RotlAssign
+            | Self::RotrAssign
+            | Self::Incr
+            | Self::Decr
+            | Self::And
+            | Self::Or
+            | Self::Nand
+            | Self::Nor
+            | Self::Call
+            | Self::Ref => {
+                unreachable!()
+            }
         })
     }
 

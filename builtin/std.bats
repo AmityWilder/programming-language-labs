@@ -60,3 +60,15 @@ fun next_pow_2(n: uint) -> uint {
     rep k > n { k >>= 1u; }
     k
 }
+
+// TODO: replace `nevr` with generic
+fun swap(a: @nevr, b: @nevr) {
+    let temp = a;
+    a = b;
+    b = temp;
+}
+
+// Returns the number of milliseconds since unix epoch
+fun time() -> uint {
+    // language-defined
+}
