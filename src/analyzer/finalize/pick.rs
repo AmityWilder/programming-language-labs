@@ -1,4 +1,4 @@
-use super::{Finalize, FuncIntent};
+use super::{Finalize, FuncInfo};
 use crate::{
     analyzer::{
         finalize::Reach::{self, Reachable, Unreachable},
@@ -63,19 +63,20 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
     // TODO: this is huge and extremely complex
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { expr, arms } = self;
-        let expr = match expr.finalize(funcs, source, file, env, diagnostics)? {
+        let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
         let (pats, mut thens, default_param) =
-            convert_arms(funcs, source, file, env, diagnostics, arms)?;
+            convert_arms(funcs, calls, source, file, env, diagnostics, arms)?;
 
         // CURRENT IMPLEMENTATION: all arms must be literals of the same type.
         // patterns are sorted and unique.
@@ -293,7 +294,8 @@ fn transformer(
 type PatternVec = Vec<(hir::PickPatternValue<hir::FinalPass>, usize)>;
 
 fn convert_arms(
-    funcs: &mut BTreeMap<FunId, FuncIntent>,
+    funcs: &mut BTreeMap<FunId, FuncInfo>,
+    calls: &mut BTreeMap<FunId, usize>,
     source: &SourceMap,
     file: FileId,
     env: &mut StaticEnvironment,
@@ -305,7 +307,7 @@ fn convert_arms(
     let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::BlockExpr)> = None;
     for arm in arms {
         let hir::PickArm { pat, expr } = arm;
-        let expr = match expr.finalize(funcs, source, file, env, diagnostics)? {
+        let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => todo!("pick pattern contains `never` pattern"),
             Reachable(x) => x,
         };

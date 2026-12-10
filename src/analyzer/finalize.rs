@@ -111,19 +111,16 @@ impl StaticEnvironment {
 }
 
 #[derive(Debug, Clone)]
-enum FuncIntent {
-    Expecting(HashSet<Span>),
-    Defined {
-        ident: Span,
-        def: mir::Func,
-        is_used: bool,
-    },
+struct FuncDef {
+    ident: Span,
+    def: mir::Func,
+    calls: BTreeMap<FunId, usize>,
 }
 
-impl Default for FuncIntent {
-    fn default() -> Self {
-        Self::Expecting(HashSet::new())
-    }
+#[derive(Debug, Clone, Default)]
+struct FuncInfo {
+    called_by: HashSet<Span>,
+    def: Option<FuncDef>,
 }
 
 pub fn finalize(
@@ -136,11 +133,13 @@ pub fn finalize(
     let (lo, hi) = units.size_hint();
     let mut stmts = Vec::with_capacity(hi.unwrap_or(lo));
     let mut funcs = BTreeMap::new();
+    let mut calls = BTreeMap::new();
     for unit in units {
         let (unit_stmts, _, _) = finalize_decls::<_, Vec<_>>(
             unit.decls,
             None,
             &mut funcs,
+            &mut calls,
             source,
             unit.file,
             env,
@@ -148,53 +147,100 @@ pub fn finalize(
         )?;
         stmts.extend(unit_stmts);
     }
+
+    // filter out functions that are only used by other functions
+    // TODO: I'm throwing this together really fast, it's not remotely efficient. desperately needs optimization.
+    let mut calls_in_unused: BTreeMap<FunId, usize> = BTreeMap::new();
+    while let Some((
+        &id,
+        &FuncDef {
+            ident,
+            def: _,
+            ref calls,
+        },
+    )) = funcs.iter().find_map(|(id, FuncInfo { called_by, def })| {
+        if called_by.is_empty()
+            || calls_in_unused
+                .get(id)
+                // every call is from an unused function
+                .is_some_and(|n| *n == called_by.len())
+        {
+            Some((id, def.as_ref()?))
+        } else {
+            None
+        }
+    }) {
+        for (call, n) in calls {
+            *calls_in_unused.entry(*call).or_default() += n;
+        }
+        funcs.remove(&id);
+
+        // suppress diagnostic if from standard library; nobody is expected to use the whole thing.
+        // TODO: consider suppressing from general libraries too
+        if !source[ident.file].loc().is_std() {
+            diagnostics.push(Diagnostic::new(
+                ident,
+                DiagnosticKind::Other {
+                    severity: Severity::Info,
+                    category: crate::error::DiagnosticCategory::StaticAnalysis,
+                    msg: "this function is never called, \
+                        it will not be present in the final program"
+                        .to_owned(),
+                    inline: Some("no references"),
+                    refs: Vec::new(),
+                    help: None,
+                },
+            ));
+        }
+    }
+
     // TODO: compress IDs (would require rearranging them in all instances in the code :c)
     Ok(mir::Program {
         funs: funcs
             .into_iter()
-            .filter_map(|(id, def)| match def {
-                FuncIntent::Defined {
+            .map(|(id, FuncInfo { called_by, def })| {
+                if let Some(FuncDef {
                     ident,
                     mut def,
-                    is_used: true,
-                } => {
+                    calls: _,
+                }) = def
+                {
                     if source[ident.file].loc().is_std() {
+                        // builtin definitions
                         match &source[ident] {
                             "debug_env" => {
                                 def.body = mir::Block {
                                     stmts: Box::default(),
                                     out: Some(Box::new(mir::Expr::Operation(mir::Operation {
                                         what: mir::Callable::Builtin(mir::BuiltinOp::__DbgEnv),
-                                        args: Box::default()
-                                    })))
+                                        args: Box::default(),
+                                    }))),
                                 };
-                            },
+                            }
                             "debug_stack" => {
                                 def.body = mir::Block {
                                     stmts: Box::default(),
                                     out: Some(Box::new(mir::Expr::Operation(mir::Operation {
                                         what: mir::Callable::Builtin(mir::BuiltinOp::__DbgStack),
-                                        args: Box::default()
-                                    })))
+                                        args: Box::default(),
+                                    }))),
                                 };
-                            },
+                            }
                             "debug_heap" => {
                                 def.body = mir::Block {
                                     stmts: Box::default(),
                                     out: Some(Box::new(mir::Expr::Operation(mir::Operation {
                                         what: mir::Callable::Builtin(mir::BuiltinOp::__DbgHeap),
-                                        args: Box::default()
-                                    })))
+                                        args: Box::default(),
+                                    }))),
                                 };
-                            },
+                            }
                             _ => {}
                         }
                     }
-                    Some(Ok((id, def)))
-                },
-
-                FuncIntent::Expecting(calls) => {
-                    for span in calls {
+                    Ok((id, def))
+                } else {
+                    for span in called_by {
                         diagnostics.push(Diagnostic::new(
                             span,
                             DiagnosticKind::Other {
@@ -210,30 +256,7 @@ pub fn finalize(
                             },
                         ));
                     }
-                    Some(Err(CheckDiagnostics))
-                }
-
-                FuncIntent::Defined {
-                    ident,
-                    def: _,
-                    is_used: false,
-                } => {
-                    // suppress diagnostic if from standard library; nobody is expected to use the whole thing.
-                    // TODO: consider suppressing from general libraries too
-                    if !source[ident.file].loc().is_std() {
-                        diagnostics.push(Diagnostic::new(
-                            ident,
-                            DiagnosticKind::Other {
-                                severity: Severity::Info,
-                                category: crate::error::DiagnosticCategory::StaticAnalysis,
-                                msg: "this function is never called, it will not be present in the final program".to_owned(),
-                                inline: Some("no references"),
-                                refs: Vec::new(),
-                                help: None,
-                            },
-                        ));
-                    }
-                    None
+                    Err(CheckDiagnostics)
                 }
             })
             .collect_or_acc_errs::<Vec<_>, _>()
@@ -249,7 +272,8 @@ pub fn finalize(
 fn finalize_decls<I, A>(
     decls: I,
     mut out: Option<hir::Expr<hir::FinalPass>>,
-    funcs: &mut BTreeMap<FunId, FuncIntent>,
+    funcs: &mut BTreeMap<FunId, FuncInfo>,
+    calls: &mut BTreeMap<FunId, usize>,
     source: &SourceMap,
     file: FileId,
     env: &mut StaticEnvironment,
@@ -276,6 +300,7 @@ where
                         decls,
                         out.take(),
                         funcs,
+                        calls,
                         source,
                         file,
                         env,
@@ -305,7 +330,7 @@ where
 
                     on_pop: {
                         let (on_pop, on_pop_has_unreachable) =
-                            on_pop.finalize(funcs, source, file, env, diagnostics)?;
+                            on_pop.finalize(funcs, calls, source, file, env, diagnostics)?;
                         has_unreachable |= on_pop_has_unreachable;
                         on_pop
                     },
@@ -315,7 +340,7 @@ where
 
             non_dfer => {
                 let (additional, non_dfer_has_unreachable) =
-                    non_dfer.finalize(funcs, source, file, env, diagnostics)?;
+                    non_dfer.finalize(funcs, calls, source, file, env, diagnostics)?;
                 has_unreachable |= non_dfer_has_unreachable;
                 stmts.extend(additional);
                 if has_unreachable {
@@ -326,7 +351,7 @@ where
     }
     let out = out
         .filter(|_| !has_unreachable)
-        .map(|x| x.finalize(funcs, source, file, env, diagnostics))
+        .map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
         .transpose()?
         .inspect(|x| has_unreachable |= x.is_unreachable())
         .and_then(Reach::reachable);
@@ -338,7 +363,8 @@ trait Finalize {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -352,7 +378,8 @@ impl Finalize for hir::Decl<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -362,31 +389,29 @@ impl Finalize for hir::Decl<hir::FinalPass> {
             hir::Decl::Mod(_) | hir::Decl::Rec(_) => Ok((Vec::new(), false)),
 
             hir::Decl::On(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| (x, false)),
             hir::Decl::Cat(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| (x, false)),
             hir::Decl::Fun(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| (x, false)),
 
-            hir::Decl::Uni(x) => {
-                x.finalize(funcs, source, file, env, diagnostics)
-                    .map(|x| match x {
-                        Some(Reachable(x)) => (vec![mir::Stmt::Expr(x)], false),
-                        x @ (Some(Unreachable) | None) => (Vec::new(), x.is_some()),
-                    })
-            }
-            hir::Decl::Let(x) => {
-                x.finalize(funcs, source, file, env, diagnostics)
-                    .map(|x| match x {
-                        Some(Reachable(x)) => (vec![mir::Stmt::Expr(x)], false),
-                        x @ (Some(Unreachable) | None) => (Vec::new(), x.is_some()),
-                    })
-            }
+            hir::Decl::Uni(x) => x
+                .finalize(funcs, calls, source, file, env, diagnostics)
+                .map(|x| match x {
+                    Some(Reachable(x)) => (vec![mir::Stmt::Expr(x)], false),
+                    x @ (Some(Unreachable) | None) => (Vec::new(), x.is_some()),
+                }),
+            hir::Decl::Let(x) => x
+                .finalize(funcs, calls, source, file, env, diagnostics)
+                .map(|x| match x {
+                    Some(Reachable(x)) => (vec![mir::Stmt::Expr(x)], false),
+                    x @ (Some(Unreachable) | None) => (Vec::new(), x.is_some()),
+                }),
             hir::Decl::Pvt(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| (Vec::from_iter(x.map(mir::Stmt::Expr)), false)),
 
             hir::Decl::Dfer(_) => {
@@ -394,7 +419,7 @@ impl Finalize for hir::Decl<hir::FinalPass> {
             }
 
             hir::Decl::Stmt(hir::Stmt::Block(x)) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|(x, has_unreachable)| {
                     (
                         [mir::Stmt::Expr(mir::Expr::Block(Box::new(
@@ -405,13 +430,12 @@ impl Finalize for hir::Decl<hir::FinalPass> {
                     )
                 }),
 
-            hir::Decl::Stmt(x) => {
-                x.finalize(funcs, source, file, env, diagnostics)
-                    .map(|x| match x {
-                        Unreachable => (Vec::new(), true),
-                        Reachable(x) => (vec![x], false),
-                    })
-            }
+            hir::Decl::Stmt(x) => x
+                .finalize(funcs, calls, source, file, env, diagnostics)
+                .map(|x| match x {
+                    Unreachable => (Vec::new(), true),
+                    Reachable(x) => (vec![x], false),
+                }),
         }
     }
 }
@@ -421,7 +445,8 @@ impl Finalize for hir::DeclOn<hir::FinalPass> {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -436,7 +461,8 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -454,50 +480,32 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
         } = self;
         if let Some(body) = body {
             let funcid = env.get_fun_id(id);
-            let (body, _) = body.finalize(funcs, source, file, env, diagnostics)?;
-            let is_used = funcs
-                .get(&funcid)
-                .inspect(|x| {
-                    if cfg!(debug_assertions) {
-                        match x {
-                            FuncIntent::Expecting(uses) => {
-                                debug_assert!(
-                                    !uses.is_empty(),
-                                    "should not insert an empty function usage list"
-                                );
-                            }
-                            FuncIntent::Defined { .. } => unimplemented!("function redefinition"),
-                        }
-                    }
-                })
-                .is_some();
+            let mut calls = BTreeMap::new();
+            let (body, _) = body.finalize(funcs, &mut calls, source, file, env, diagnostics)?;
             let ident = env
                 .get_decl(id)
                 .expect("should not include undeclared ID")
                 .0
                 .decl;
-            funcs.insert(
-                funcid,
-                FuncIntent::Defined {
-                    ident,
-                    def: mir::Func {
-                        #[cfg(feature = "runtime_fun_names")]
-                        name: source[ident].to_owned(),
+            funcs.entry(funcid).or_default().def = Some(FuncDef {
+                ident,
+                def: mir::Func {
+                    #[cfg(feature = "runtime_fun_names")]
+                    name: source[ident].to_owned(),
 
-                        params: self_param
-                            .map(|x| x.id)
-                            .into_iter()
-                            .chain(params.iter().map(|x| x.id))
-                            .map(|id| {
-                                env.get_var_id(id.0)
-                                    .expect("function parameter should be a var ID")
-                            })
-                            .collect(),
-                        body,
-                    },
-                    is_used,
+                    params: self_param
+                        .map(|x| x.id)
+                        .into_iter()
+                        .chain(params.iter().map(|x| x.id))
+                        .map(|id| {
+                            env.get_var_id(id.0)
+                                .expect("function parameter should be a var ID")
+                        })
+                        .collect(),
+                    body,
                 },
-            );
+                calls,
+            });
         } else {
             // abstract decl doesnt get inserted
         }
@@ -511,7 +519,8 @@ impl Finalize for hir::DeclCat<hir::FinalPass> {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -526,7 +535,8 @@ impl Finalize for hir::DeclUni<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -534,8 +544,10 @@ impl Finalize for hir::DeclUni<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
             .map(|x| {
-                let lhs = self.id.finalize(funcs, source, file, env, diagnostics)?;
-                let rhs = match x.finalize(funcs, source, file, env, diagnostics)? {
+                let lhs = self
+                    .id
+                    .finalize(funcs, calls, source, file, env, diagnostics)?;
+                let rhs = match x.finalize(funcs, calls, source, file, env, diagnostics)? {
                     Unreachable => return Ok(Unreachable),
                     Reachable(x) => x,
                 };
@@ -553,7 +565,8 @@ impl Finalize for hir::DeclLet<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -561,8 +574,10 @@ impl Finalize for hir::DeclLet<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.init
             .map(|x| {
-                let lhs = self.id.finalize(funcs, source, file, env, diagnostics)?;
-                let rhs = match x.finalize(funcs, source, file, env, diagnostics)? {
+                let lhs = self
+                    .id
+                    .finalize(funcs, calls, source, file, env, diagnostics)?;
+                let rhs = match x.finalize(funcs, calls, source, file, env, diagnostics)? {
                     Unreachable => return Ok(Unreachable),
                     Reachable(x) => x,
                 };
@@ -580,7 +595,8 @@ impl Finalize for hir::DeclPvt<hir::FinalPass> {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -598,7 +614,8 @@ impl Finalize for hir::Stmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -606,44 +623,44 @@ impl Finalize for hir::Stmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::Expr(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Expr)),
 
             Self::If(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Branch)),
             Self::Pick(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Branch)),
 
             Self::Loop(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Stmt::Loop)
                 .map(Reachable),
             Self::Cord(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Stmt::Loop)
                 .map(Reachable),
             Self::Rep(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Stmt::Loop)
                 .map(Reachable),
             Self::For(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Stmt::Loop)
                 .map(Reachable),
 
             Self::Give(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Give)),
             Self::Fail(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Fail)),
             Self::Done(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(mir::Stmt::Done)),
             Self::Skip(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Stmt::Skip)
                 .map(Reachable),
 
@@ -658,14 +675,15 @@ impl Finalize for hir::ExprStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self(expr) = self;
-        expr.finalize(funcs, source, file, env, diagnostics)
+        expr.finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -674,7 +692,8 @@ impl Finalize for hir::Expr<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -682,20 +701,20 @@ impl Finalize for hir::Expr<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             hir::Expr::Block(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|x| x.map(|x| mir::Expr::Block(Box::new(x)))),
 
-            hir::Expr::Binary(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Conversion(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Unary(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Index(x) => x.finalize(funcs, source, file, env, diagnostics),
-            hir::Expr::Call(x) => x.finalize(funcs, source, file, env, diagnostics),
+            hir::Expr::Binary(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
+            hir::Expr::Conversion(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
+            hir::Expr::Unary(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
+            hir::Expr::Index(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
+            hir::Expr::Call(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             hir::Expr::Literal(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|res| res.map(mir::Expr::Literal)),
-            hir::Expr::Sequence(x) => x.finalize(funcs, source, file, env, diagnostics),
+            hir::Expr::Sequence(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             hir::Expr::Variable(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(Reachable),
 
             hir::Expr::Directive(x) => {
@@ -725,6 +744,7 @@ impl Finalize for hir::Expr<hir::FinalPass> {
                 Ok(Reachable(mir::Expr::Operation(mir::Operation {
                     what: mir::Callable::Builtin(x.finalize(
                         funcs,
+                        calls,
                         source,
                         file,
                         env,
@@ -742,7 +762,8 @@ impl Finalize for hir::BlockExpr<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -751,30 +772,30 @@ impl Finalize for hir::BlockExpr<hir::FinalPass> {
         match self {
             Self::If(x) => {
                 return x
-                    .finalize(funcs, source, file, env, diagnostics)
+                    .finalize(funcs, calls, source, file, env, diagnostics)
                     .map(|x| x.map(mir::BlockExpr::Branch));
             }
             Self::Pick(x) => {
                 return x
-                    .finalize(funcs, source, file, env, diagnostics)
+                    .finalize(funcs, calls, source, file, env, diagnostics)
                     .map(|x| x.map(mir::BlockExpr::Branch));
             }
 
             Self::Loop(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::BlockExpr::Loop),
             Self::Cord(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::BlockExpr::Loop),
             Self::Rep(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::BlockExpr::Loop),
             Self::For(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::BlockExpr::Loop),
 
             Self::Block(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(|(x, _)| mir::BlockExpr::Block(x)),
         }
         .map(Reachable)
@@ -786,7 +807,8 @@ impl Finalize for hir::Binary<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -841,11 +863,11 @@ impl Finalize for hir::Binary<hir::FinalPass> {
             _ => unimplemented!("`{op}` ({op:?}) not a binary operator"),
         });
 
-        let lhs = match lhs.finalize(funcs, source, file, env, diagnostics)? {
+        let lhs = match lhs.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
-        let rhs = match rhs.finalize(funcs, source, file, env, diagnostics)? {
+        let rhs = match rhs.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => {
                 // short-circuit interaction with `nevr`
                 // TODO: once static type analysis can identify boolean operations, `nevr` should have special boolean algebra:
@@ -881,7 +903,8 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1010,7 +1033,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
             _ => unimplemented!("`{op}` ({op:?}) is not a conversion operator"),
         });
 
-        let value = match value.finalize(funcs, source, file, env, diagnostics)? {
+        let value = match value.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
@@ -1028,7 +1051,8 @@ impl Finalize for hir::Unary<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1040,7 +1064,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
             operand,
             side: _,
         } = self;
-        let operand = match operand.finalize(funcs, source, file, env, diagnostics)? {
+        let operand = match operand.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
@@ -1073,18 +1097,19 @@ impl Finalize for hir::Subscript<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { arr, idx } = self;
-        let arr = match arr.finalize(funcs, source, file, env, diagnostics)? {
+        let arr = match arr.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
-        let idx = match idx.finalize(funcs, source, file, env, diagnostics)? {
+        let idx = match idx.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
         };
@@ -1101,13 +1126,15 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { fun, args } = self;
+        let mut arg_exprs = Vec::with_capacity(args.len());
         let what = match fun {
             hir::Expr::Block(_)
             | hir::Expr::Binary(_)
@@ -1115,36 +1142,28 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
             | hir::Expr::Unary(_)
             | hir::Expr::Index(_)
             | hir::Expr::Call(_) => {
-                let what = mir::Callable::Builtin(mir::BuiltinOp::Call);
-                let mut arg_exprs = Vec::with_capacity(args.len().strict_add(1));
-                arg_exprs.push(match fun.finalize(funcs, source, file, env, diagnostics)? {
-                    Unreachable => return Ok(Unreachable),
-                    Reachable(x) => x,
-                });
-                for arg in args {
-                    arg_exprs.push(match arg.finalize(funcs, source, file, env, diagnostics)? {
+                // TODO: track as a call!
+                arg_exprs.push(
+                    match fun.finalize(funcs, calls, source, file, env, diagnostics)? {
                         Unreachable => return Ok(Unreachable),
                         Reachable(x) => x,
-                    });
-                }
-                return Ok(Reachable(mir::Expr::Operation(mir::Operation {
-                    what,
-                    args: arg_exprs.into_boxed_slice(),
-                })));
+                    },
+                );
+                mir::Callable::Builtin(mir::BuiltinOp::Call)
             }
 
             hir::Expr::Directive(x) => x
-                .finalize(funcs, source, file, env, diagnostics)
+                .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Callable::Builtin)?,
 
             hir::Expr::Variable(hir::LinkedVar { span, id }) => {
                 let id = env.get_fun_id(id);
-                // insert [`None`] into the table (but don't overwrite if there is already something)
-                // to indicate intent to call, so we can error if it is never defined
-                match funcs.entry(id).or_default() {
-                    FuncIntent::Expecting(uses) => _ = uses.insert(span.within_file(file)),
-                    FuncIntent::Defined { is_used, .. } => *is_used = true,
-                }
+                *calls.entry(id).or_default() += 1;
+                funcs
+                    .entry(id)
+                    .or_default()
+                    .called_by
+                    .insert(span.within_file(file));
                 mir::Callable::UserDefined(id)
             }
 
@@ -1152,12 +1171,13 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
             hir::Expr::Literal(_) => todo!("error: can't call literal"),
             hir::Expr::Sequence(_) => todo!("error: can't call array"),
         };
-        let mut arg_exprs = Vec::with_capacity(args.len());
         for arg in args {
-            arg_exprs.push(match arg.finalize(funcs, source, file, env, diagnostics)? {
-                Unreachable => return Ok(Unreachable),
-                Reachable(x) => x,
-            });
+            arg_exprs.push(
+                match arg.finalize(funcs, calls, source, file, env, diagnostics)? {
+                    Unreachable => return Ok(Unreachable),
+                    Reachable(x) => x,
+                },
+            );
         }
         Ok(Reachable(mir::Expr::Operation(mir::Operation {
             what,
@@ -1171,7 +1191,8 @@ impl Finalize for hir::Directive {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -1196,7 +1217,8 @@ impl Finalize for hir::LinkedLiteralValue {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -1221,13 +1243,15 @@ impl Finalize for hir::LinkedLiteral {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        self.val.finalize(funcs, source, file, env, diagnostics)
+        self.val
+            .finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1236,7 +1260,8 @@ impl Finalize for hir::Sequence<hir::FinalPass> {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         _env: &mut StaticEnvironment,
@@ -1252,7 +1277,8 @@ impl Finalize for hir::LinkedDecl {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         env: &mut StaticEnvironment,
@@ -1271,7 +1297,8 @@ impl Finalize for hir::LinkedVar {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         env: &mut StaticEnvironment,
@@ -1359,7 +1386,8 @@ impl Finalize for hir::IfStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1369,12 +1397,14 @@ impl Finalize for hir::IfStmt<hir::FinalPass> {
         let mut iter = IfStmtIntoIter::new(self);
         for (pred, then) in iter.by_ref() {
             let case = mir::Case {
-                pred: match pred.finalize(funcs, source, file, env, diagnostics)? {
+                pred: match pred.finalize(funcs, calls, source, file, env, diagnostics)? {
                     Unreachable => return Ok(Unreachable),
                     Reachable(x) => x,
                 },
                 // TODO: investigate further optimizations regarding unreachable
-                then: then.finalize(funcs, source, file, env, diagnostics)?.0,
+                then: then
+                    .finalize(funcs, calls, source, file, env, diagnostics)?
+                    .0,
             };
             cases.push(case);
         }
@@ -1383,7 +1413,7 @@ impl Finalize for hir::IfStmt<hir::FinalPass> {
                 pred: mir::Expr::Literal(Value::Bool(true)),
                 // TODO: investigate further optimizations regarding unreachable
                 then: default
-                    .finalize(funcs, source, file, env, diagnostics)?
+                    .finalize(funcs, calls, source, file, env, diagnostics)?
                     .map(|x| {
                         if let mir::BlockExpr::Block(block) = x {
                             block
@@ -1412,7 +1442,8 @@ impl Finalize for hir::LoopStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1420,7 +1451,7 @@ impl Finalize for hir::LoopStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, body } = self;
         let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
-        body.finalize(funcs, source, file, env, diagnostics)
+        body.finalize(funcs, calls, source, file, env, diagnostics)
             .map(|(block, _)| mir::Loop { label, block })
     }
 }
@@ -1430,7 +1461,8 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1446,7 +1478,7 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
                 expr,
             })),
         );
-        hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
+        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1455,7 +1487,8 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1485,7 +1518,7 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
                 or: None,
             })),
         );
-        hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
+        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1494,7 +1527,8 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1551,7 +1585,7 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                 or: None,
             })),
         ]);
-        hir::LoopStmt { label, body }.finalize(funcs, source, file, env, diagnostics)
+        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1561,14 +1595,15 @@ impl Finalize for hir::GiveStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.expr
-            .map(|x| x.finalize(funcs, source, file, env, diagnostics))
+            .map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
             .transpose()
             .map(|x| {
                 match x {
@@ -1586,14 +1621,15 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         self.expr
-            .map(|x| x.finalize(funcs, source, file, env, diagnostics))
+            .map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
             .transpose()
             .map(|x| {
                 match x {
@@ -1613,7 +1649,8 @@ impl Finalize for hir::SkipStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        _funcs: &mut BTreeMap<FunId, FuncIntent>,
+        _funcs: &mut BTreeMap<FunId, FuncInfo>,
+        _calls: &mut BTreeMap<FunId, usize>,
         _source: &SourceMap,
         _file: FileId,
         env: &mut StaticEnvironment,
@@ -1632,7 +1669,8 @@ impl Finalize for hir::DoneStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1640,7 +1678,7 @@ impl Finalize for hir::DoneStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self { label, expr } = self;
         let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
-        expr.map(|x| x.finalize(funcs, source, file, env, diagnostics))
+        expr.map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
             .transpose()
             .map(|x| {
                 match x {
@@ -1658,7 +1696,8 @@ impl Finalize for hir::BlockStmt<hir::FinalPass> {
 
     fn finalize(
         self,
-        funcs: &mut BTreeMap<FunId, FuncIntent>,
+        funcs: &mut BTreeMap<FunId, FuncInfo>,
+        calls: &mut BTreeMap<FunId, usize>,
         source: &SourceMap,
         file: FileId,
         env: &mut StaticEnvironment,
@@ -1669,6 +1708,7 @@ impl Finalize for hir::BlockStmt<hir::FinalPass> {
             decls,
             out.map(|x| *x),
             funcs,
+            calls,
             source,
             file,
             env,
