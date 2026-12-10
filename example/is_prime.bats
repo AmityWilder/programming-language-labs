@@ -1,3 +1,5 @@
+// ------ function ------
+
 // Returns `none` if prime, or the lowest factor if composite
 fun is_prime_number(x: uint) -> <uint | none> | fail {
     give pick x {
@@ -21,6 +23,47 @@ fun is_prime_number(x: uint) -> <uint | none> | fail {
         2u => { none }
     };
 }
+
+// ------ tests ------
+
+def \assert_eq($a $b $msg) {
+// ==== expanded from `\assert_eq` ====
+let a = $a;
+let b = $b;
+if a != b {
+    fail "assertion `left == right` failed: " + $msg
+        + "\n  left: " + a
+        + "\n right: " + b;
+}
+// ==== end of `\assert_eq` expansion ====
+}// `\assert_eq` definition
+
+def \test($name $def) {
+// ==== expanded from `\test` ====
+fun $name() {
+    dfer(res) {
+        // TODO: implement macro stringify operator
+        prnt("test ", $name, ": ");
+        pick res {
+            none => { prnt("\x1b[92mpassed\x1b[0m"); }
+            or e => { prnt("\x1b[91mfailed\x1b[0m: ", e); }
+        }
+        prnt('\n');
+    }
+    $def
+}
+$name();
+// ==== end of `\test` expansion ====
+}// `\test` definition
+
+\test{test_2}{\assert_eq{is_prime_number(2u)}{none}{"2 is a prime number"}}
+\test{test_1021}{\assert_eq{is_prime_number(1021u)}{none}{"1021 is a prime number"}}
+\test{test_1023}{\assert_eq{is_prime_number(1023u)}{3u}{"1023 is not a prime number"}}
+\test{test_9}{\assert_eq{is_prime_number(9u)}{3u}{"9 is not a prime number"}}
+\test{test_0}{\assert_eq{is_prime_number(0u)}{0u}{"0 is not a prime number"}}
+// can't test signed, float, or string due to type checks; test them through user input
+
+// ------ user input ------
 
 .outer: loop {
     prnt("number: ");

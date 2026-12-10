@@ -1620,9 +1620,18 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
                     Some(x) => x,
                     None => Reachable(mir::Expr::default()),
                 }
-                .map(|value| mir::Fail {
-                    src: self.span.within_file(file).display_loc(source).to_string(),
-                    value,
+                .map(|value| {
+                    let span = self.span.within_file(file);
+                    let src = source
+                        .lookup_macro_recursive(span)
+                        .last()
+                        .map(|last| *last.origin())
+                        .or_else(|| source.lookup_origin(span))
+                        .unwrap_or(span);
+                    mir::Fail {
+                        src: src.display_loc(source).to_string(),
+                        value,
+                    }
                 })
             })
     }

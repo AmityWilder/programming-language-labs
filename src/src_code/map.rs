@@ -138,6 +138,51 @@ impl SourceMap {
             self[file].expansion(rel).inspect(|x| span = *x.origin())
         })
     }
+
+    /// Locates the span in the original source code, if it isn't from a macro
+    ///
+    /// Returns [`None`] if the span is already unprocessed
+    pub fn lookup_origin(&self, span: Span) -> Option<Span> {
+        let Span {
+            file,
+            // span in the preprocessed file
+            rel: proc_span,
+        } = span;
+        // preprocessed file code
+        let proc_code = &self[file];
+        proc_code.loc().original().map(|og| {
+            let mut delta: uspan = 0;
+            for data in proc_code.expansions() {
+                let proc = data.dest();
+                match proc.partial_cmp(&proc_span) {
+                    Some(std::cmp::Ordering::Less) => {
+                        // wrapping arithmetic is associative and commutative.
+                        // any overflow caused by the addition will be undone by a corrosponding
+                        // underflow in the subtraction.
+                        delta = delta
+                            .wrapping_add(data.origin().len())
+                            .wrapping_sub(proc.len());
+                    }
+
+                    Some(std::cmp::Ordering::Greater) => {
+                        // ignore
+                    }
+
+                    Some(std::cmp::Ordering::Equal) | None => {
+                        unreachable!(
+                            "macro expansions come from separate calls, they should never overlap\
+                            \n      proc: {proc:?}\
+                            \n proc_span: {proc_span:?}"
+                        )
+                    }
+                }
+            }
+
+            // span in the unprocessed file
+            RelSpan::from(proc_span.start.wrapping_add(delta)..proc_span.end.wrapping_add(delta))
+                .within_file(og)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

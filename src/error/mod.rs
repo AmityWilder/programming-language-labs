@@ -22,18 +22,11 @@ use crate::{
         },
     },
     pre::eval::PreVal,
-    src_code::{
-        code::CreateSourceCodeError,
-        map::SourceMap,
-        span::{RelSpan, Span, uspan},
-    },
+    src_code::{code::CreateSourceCodeError, map::SourceMap, span::Span},
     types::{byte, sint, uint},
     util::drop_all,
 };
-use std::{
-    fmt::{self, Display, Formatter},
-    range::Range,
-};
+use std::fmt::{self, Display, Formatter};
 
 pub mod fail;
 pub mod inline;
@@ -1452,47 +1445,10 @@ impl Display for ContextDiagnostic<'_, '_> {
                 data.origin().display_loc(self.source).fmt(f)?;
             }
         } else {
-            // preprocessed file code
-            let proc_code = &self.source[self.error.span.file];
-            if let Some(og) = proc_code.loc().original() {
-                // span in the preprocessed file
-                let proc_span = self.error.span.rel;
-
-                let mut delta: uspan = 0;
-                for data in proc_code.expansions() {
-                    let proc = data.dest();
-                    match proc.partial_cmp(&proc_span) {
-                        Some(std::cmp::Ordering::Less) => {
-                            // wrapping arithmetic is associative and commutative.
-                            // any overflow caused by the addition will be undone by a corrosponding
-                            // underflow in the subtraction.
-                            delta = delta
-                                .wrapping_add(data.origin().len())
-                                .wrapping_sub(proc.len());
-                        }
-
-                        Some(std::cmp::Ordering::Greater) => {
-                            // ignore
-                        }
-
-                        Some(std::cmp::Ordering::Equal) | None => {
-                            unreachable!(
-                                "macro expansions come from separate calls, they should never overlap\
-                            \n      proc: {proc:?}\
-                            \n proc_span: {proc_span:?}"
-                            )
-                        }
-                    }
-                }
-
-                // span in the unprocessed file
-                let unproc_span = RelSpan(Range {
-                    start: proc_span.start.wrapping_add(delta),
-                    end: proc_span.end.wrapping_add(delta),
-                });
-
+            let unproc_span = self.source.lookup_origin(self.error.span);
+            if let Some(unproc_span) = unproc_span {
                 let a = self.error.span.display_loc(self.source);
-                let b = unproc_span.within_file(og).display_loc(self.source);
+                let b = unproc_span.display_loc(self.source);
                 // not the same location, show both
                 if !a.linecol_eq(&b) {
                     a.fmt(f)?;

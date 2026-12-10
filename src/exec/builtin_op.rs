@@ -1249,6 +1249,7 @@ impl BuiltinOp {
             Self::Eq => {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 Value::Bool(match (a, b) {
+                    (Value::None, other) | (other, Value::None) => matches!(other, Value::None),
                     (Value::Bool(a), Value::Bool(b)) => a == b,
                     (Value::Byte(a), Value::Byte(b)) => a == b,
                     (Value::Uint(a), Value::Uint(b)) => a == b,
@@ -1263,6 +1264,7 @@ impl BuiltinOp {
             Self::Ne => {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 Value::Bool(match (a, b) {
+                    (Value::None, other) | (other, Value::None) => !matches!(other, Value::None),
                     (Value::Bool(a), Value::Bool(b)) => a != b,
                     (Value::Byte(a), Value::Byte(b)) => a != b,
                     (Value::Uint(a), Value::Uint(b)) => a != b,
