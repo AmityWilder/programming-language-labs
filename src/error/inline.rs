@@ -304,6 +304,7 @@ impl<'src, T: CodeReference> CodeRefs<'src, T> {
             while let Some(mut group) = CodeRefsGroup::new(self) {
                 if has_prev {
                     writeln!(f)?;
+                    writeln!(f)?;
                 } else {
                     has_prev = true;
                 }
@@ -495,7 +496,7 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
             });
 
             let mut skipped_lines = self.curr_file[sep].matches('\n');
-            if self.prev_span.is_none() || skipped_lines.next().is_some() {
+            if skipped_lines.next().is_some() || self.prev_span.is_none() {
                 // at least one line skipped
                 if skipped_lines.next().is_some() {
                     // at least two lines skipped
@@ -510,7 +511,12 @@ impl<'src, 'outer, T: CodeReference> CodeRefsGroup<'src, 'outer, T> {
                             .expect("should have at least as many lines as newline characters");
                     }
                     if self.prev_span.is_some() {
-                        writeln!(f, "\n{}...", LINE_PRELUDE_STYLE.begin())?;
+                        writeln!(
+                            f,
+                            "\n{}{:^max_linenum_width$}",
+                            LINE_PRELUDE_STYLE.begin(),
+                            "..."
+                        )?;
                     }
                 } else {
                     // one: print the next line
