@@ -387,6 +387,16 @@ impl BuiltinOp {
         value = env
             .get_read(value)
             .unwrap_or_else(|id| invalid_id!(id, env, self));
+        if cfg!(debug_assertions)
+            && let Some(x) = env.get(var)
+            && std::mem::discriminant(x) != std::mem::discriminant(&value)
+            && !(matches!(x, Value::None | Value::Fail(_))
+                || matches!(value, Value::None | Value::Fail(_)))
+        {
+            return ControlFlow::Err(Failure::Other(format!(
+                "type mismatch: attempted to assign {value:?} to {var:?}, which is currently {x:?}"
+            )));
+        }
         env.assign(var, value);
         ControlFlow::Ok(Value::None)
     }
@@ -1036,15 +1046,15 @@ impl BuiltinOp {
             Self::Add => {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 match (a, b) {
-                    (Value::Byte(a), Value::Byte(b)) => {
-                        a.checked_add(b).map_or(Value::None, Value::Byte)
-                    }
-                    (Value::Uint(a), Value::Uint(b)) => {
-                        a.checked_add(b).map_or(Value::None, Value::Uint)
-                    }
-                    (Value::Sint(a), Value::Sint(b)) => {
-                        a.checked_add(b).map_or(Value::None, Value::Sint)
-                    }
+                    (Value::Byte(a), Value::Byte(b)) => a
+                        .checked_add(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Byte),
+                    (Value::Uint(a), Value::Uint(b)) => a
+                        .checked_add(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Uint),
+                    (Value::Sint(a), Value::Sint(b)) => a
+                        .checked_add(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Sint),
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a + b),
 
                     (Value::Text(a), Value::None) => Value::Text(format!("{a}none")),
@@ -1071,15 +1081,15 @@ impl BuiltinOp {
             Self::Sub => {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 match (a, b) {
-                    (Value::Byte(a), Value::Byte(b)) => {
-                        a.checked_sub(b).map_or(Value::None, Value::Byte)
-                    }
-                    (Value::Uint(a), Value::Uint(b)) => {
-                        a.checked_sub(b).map_or(Value::None, Value::Uint)
-                    }
-                    (Value::Sint(a), Value::Sint(b)) => {
-                        a.checked_sub(b).map_or(Value::None, Value::Sint)
-                    }
+                    (Value::Byte(a), Value::Byte(b)) => a
+                        .checked_sub(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Byte),
+                    (Value::Uint(a), Value::Uint(b)) => a
+                        .checked_sub(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Uint),
+                    (Value::Sint(a), Value::Sint(b)) => a
+                        .checked_sub(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Sint),
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a - b),
 
                     (a, b) => unimplemented!("incompatible: {a:?} - {b:?}"),
@@ -1088,7 +1098,9 @@ impl BuiltinOp {
             Self::Neg => {
                 let [x] = <[_; 1]>::try_from(args).expect("bad argcount");
                 match x {
-                    Value::Sint(x) => x.checked_neg().map_or(Value::None, Value::Sint),
+                    Value::Sint(x) => x
+                        .checked_neg()
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Sint),
                     Value::Flpt(x) => Value::Flpt(-x),
 
                     x => unimplemented!("unsupported: -{x:?}"),
@@ -1097,15 +1109,15 @@ impl BuiltinOp {
             Self::Mul => {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 match (a, b) {
-                    (Value::Byte(a), Value::Byte(b)) => {
-                        a.checked_mul(b).map_or(Value::None, Value::Byte)
-                    }
-                    (Value::Uint(a), Value::Uint(b)) => {
-                        a.checked_mul(b).map_or(Value::None, Value::Uint)
-                    }
-                    (Value::Sint(a), Value::Sint(b)) => {
-                        a.checked_mul(b).map_or(Value::None, Value::Sint)
-                    }
+                    (Value::Byte(a), Value::Byte(b)) => a
+                        .checked_mul(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Byte),
+                    (Value::Uint(a), Value::Uint(b)) => a
+                        .checked_mul(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Uint),
+                    (Value::Sint(a), Value::Sint(b)) => a
+                        .checked_mul(b)
+                        .map_or(Value::Fail(Failure::IntOverflow), Value::Sint),
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a * b),
 
                     (a, b) => unimplemented!("incompatible: {a:?} * {b:?}"),
@@ -1115,12 +1127,12 @@ impl BuiltinOp {
                 let [a, b] = <[_; 2]>::try_from(args).expect("bad argcount");
                 match (a, b) {
                     (Value::Byte(a), Value::Byte(b)) => Value::Byte(a.pow(b.into())),
-                    (Value::Uint(a), Value::Uint(b)) => {
-                        b.try_into().map_or(Value::None, |b| Value::Uint(a.pow(b)))
-                    }
-                    (Value::Sint(a), Value::Uint(b)) => {
-                        b.try_into().map_or(Value::None, |b| Value::Sint(a.pow(b)))
-                    }
+                    (Value::Uint(a), Value::Uint(b)) => b
+                        .try_into()
+                        .map_or(Value::Fail(Failure::IntOverflow), |b| Value::Uint(a.pow(b))),
+                    (Value::Sint(a), Value::Uint(b)) => b
+                        .try_into()
+                        .map_or(Value::Fail(Failure::IntOverflow), |b| Value::Sint(a.pow(b))),
                     (Value::Flpt(a), Value::Flpt(b)) => Value::Flpt(a.powf(b)),
 
                     (a, b) => unimplemented!("incompatible: {a:?} ** {b:?}"),

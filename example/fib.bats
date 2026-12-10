@@ -33,17 +33,19 @@ let n = cord {
     }
 };
 
+def \timed($what)
+{let start = std::time();
+$what
+let end = std::time();}
+
+def \printoff()
+{prnt(x, "\n\x1b[90mcalculated in ", end - start, "ms\x1b[0m\n")}
+
 prnt("dynamic:\n");
-let start = std::time();
-let x = fib_dynamic(n);
-let end = std::time();
-prnt(x, '\n');
-prnt("\x1b[90mcalculated in ", end - start, "ms\x1b[0m\n");
+\timed{let x = fib_dynamic(n);}
+\printoff;
 
 prnt("recursive:\n");
-let start = std::time();
-let x = fib_recursive(n);
+\timed{let x = fib_recursive(n);}
 if n >= 25u { prnt('\n'); }
-let end = std::time();
-prnt(x, '\n');
-prnt("\x1b[90mcalculated in ", end - start, "ms\x1b[0m\n");
+\printoff;

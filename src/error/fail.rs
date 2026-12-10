@@ -16,6 +16,7 @@ pub enum Failure {
     },
     InvalidPtr(EnvId),
     DivByZero,
+    IntOverflow,
     UnhandledOrNone,
     UnhandledOrNevr,
     FailedRead,
@@ -96,6 +97,7 @@ impl std::fmt::Display for Failure {
                 \n pointer: {id:?}"
             ),
             Self::DivByZero => write!(f, "tried to divide by zero"),
+            Self::IntOverflow => write!(f, "integer overflow occurred"),
             Self::UnhandledOrNone => write!(f, "tried to perform an operation with none"),
             Self::UnhandledOrNevr => write!(f, "tried to perform an operation with nevr"),
             Self::FailedRead => write!(f, "failed to read input"),
