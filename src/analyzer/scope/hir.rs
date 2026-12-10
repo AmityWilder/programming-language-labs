@@ -2389,11 +2389,9 @@ where
             let BlockStmt { decls, out } = body;
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let decls = decls.walk(visitor);
-            let out = out.walk(visitor);
             let body = Ok(BlockStmt {
-                decls: decls?,
-                out: out?,
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
             });
             visitor.pop_scope();
             (label, body)
@@ -2424,11 +2422,9 @@ where
             let BlockStmt { decls, out } = body;
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let decls = decls.walk(visitor);
-            let out = out.walk(visitor);
             let body = Ok(BlockStmt {
-                decls: decls?,
-                out: out?,
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
             });
             visitor.pop_scope();
             (label, body)
@@ -2494,11 +2490,9 @@ where
             visitor.push_scope();
             let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
             let var = var.walk(visitor);
-            let decls = decls.walk(visitor);
-            let out = out.walk(visitor);
             let body = Ok(BlockStmt {
-                decls: decls?,
-                out: out?,
+                decls: decls.walk(visitor)?,
+                out: out.walk(visitor)?,
             });
             visitor.pop_scope();
             (label, var, body)
@@ -2650,11 +2644,9 @@ where
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         let Self { decls, out } = self;
         visitor.push_scope();
-        let decls = decls.walk(visitor);
-        let out = out.walk(visitor);
         let res = Ok(BlockStmt {
-            decls: decls?,
-            out: out?,
+            decls: decls.walk(visitor)?,
+            out: out.walk(visitor)?,
         });
         visitor.pop_scope();
         res
