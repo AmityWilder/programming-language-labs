@@ -424,6 +424,14 @@ define_token_eq! {
         /// }
         /// ```
         Skip = "skip",
+        /// Re-try the cord.
+        /// ### Syntax
+        /// ```rs
+        /// cord {
+        ///     if /* condition */ { redo; }
+        /// }
+        /// ```
+        Redo = "redo",
 
         // ----------------------------
         // Exit

@@ -1289,10 +1289,11 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `skip_statement -> "skip" ( label )? ";"`
     pub fn skip_statement(&mut self) -> Option<Result<ast::SkipStmt>> {
         push_parse_call!(self, "skip_statement");
-        self.pull_if_eq(Keyword::Skip)
-            .map(|kw| {
+        self.pull_into()
+            .map(|(kw_span, kw)| {
                 Ok(ast::SkipStmt {
                     kw,
+                    kw_span,
                     label: self.label().transpose()?,
                     semi: self.try_pull_eq(Punctuation::Semi)?,
                 })

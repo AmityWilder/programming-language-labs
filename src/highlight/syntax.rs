@@ -338,6 +338,7 @@ impl GetSyntax for TokenEq {
                     | Keyword::Dfer
                     | Keyword::Done
                     | Keyword::Skip
+                    | Keyword::Redo
                     | Keyword::Give
                     | Keyword::Fail
                     | Keyword::Emit

@@ -2211,10 +2211,40 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SkipRedo {
+    Skip,
+    Redo,
+}
+
+impl TryFrom<Keyword> for SkipRedo {
+    type Error = ();
+
+    fn try_from(value: Keyword) -> Result<Self, Self::Error> {
+        match value {
+            Keyword::Skip => Ok(Self::Skip),
+            Keyword::Redo => Ok(Self::Redo),
+            _ => Err(()),
+        }
+    }
+}
+
+impl TryFrom<TokenKind> for SkipRedo {
+    type Error = ();
+
+    fn try_from(value: TokenKind) -> Result<Self, Self::Error> {
+        match value {
+            TokenKind::Keyword(x) => x.try_into(),
+            _ => Err(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkipStmt {
-    /// `skip`
-    pub kw: RelSpan,
+    pub kw: SkipRedo,
+    /// `skip` | `redo`
+    pub kw_span: RelSpan,
     pub label: Option<Label>,
     /// `;`
     pub semi: RelSpan,
@@ -2222,7 +2252,7 @@ pub struct SkipStmt {
 
 impl AstNode for SkipStmt {
     fn span_start(&self) -> uspan {
-        self.kw.start
+        self.kw_span.start
     }
 
     fn span_end(&self) -> uspan {
@@ -2233,11 +2263,12 @@ impl AstNode for SkipStmt {
 impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
-            kw,
+            kw: _,
+            kw_span,
             ref label,
             semi,
         } = self;
-        visit(kw, Syntax::FlowKeyword);
+        visit(kw_span, Syntax::FlowKeyword);
         if let Some(label) = label {
             label.visit_spans(None, brack_depth, visit);
         }

@@ -2619,6 +2619,7 @@ impl From<ast::SkipStmt> for SkipStmt<UnlinkedPass> {
     fn from(
         ast::SkipStmt {
             kw: _,
+            kw_span: _,
             label,
             semi: _,
         }: ast::SkipStmt,
