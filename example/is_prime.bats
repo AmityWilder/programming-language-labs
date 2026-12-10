@@ -106,11 +106,10 @@ $name();
                 // if it was positive, `input -:> uint | none` would have succeeded
                 fail "unreachable";
             }
-            prnt("composite; it is divisible by -1 and ");
             if snum == -9223372036854775807 - 1 {
-                fail "todo: negation would fail";
+                fail "negation would fail";
             } or {
-                prnt(-snum);
+                prnt("composite; it is divisible by -1 and ", -snum);
             }
         }
         prnt('\n');
