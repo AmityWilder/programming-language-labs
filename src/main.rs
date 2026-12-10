@@ -167,6 +167,7 @@ use std::{
 };
 
 mod analyzer;
+mod asm;
 mod collections;
 mod error;
 mod exec;
