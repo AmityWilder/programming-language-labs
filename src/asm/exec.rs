@@ -1,4 +1,7 @@
-use crate::asm::repr::{Instruction, eval, fill};
+use crate::asm::{
+    Program,
+    repr::{eval, fill},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Registers([usize; Address::MAX as usize]);
@@ -176,15 +179,15 @@ impl Stack {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct Runtime<'rom> {
-    prgm: &'rom [Instruction],
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Runtime<'prgm> {
+    prgm: &'prgm Program,
     registers: Registers,
     stack: Stack,
 }
 
-impl<'rom> Runtime<'rom> {
-    pub const fn new(prgm: &'rom [Instruction], stack: Stack) -> Self {
+impl<'prgm> Runtime<'prgm> {
+    pub const fn new(prgm: &'prgm Program, stack: Stack) -> Self {
         Self {
             prgm,
             registers: Registers::new(),
@@ -194,7 +197,7 @@ impl<'rom> Runtime<'rom> {
 
     pub fn step(&mut self) {
         let is_jump = eval(
-            self.prgm[self.registers[Address::Pc]],
+            self.prgm.code[self.registers[Address::Pc]],
             &mut self.registers,
             &mut self.stack,
         );
@@ -204,13 +207,13 @@ impl<'rom> Runtime<'rom> {
     }
 
     pub fn run(&mut self) {
-        while self.registers[Address::Pc] < self.prgm.len() {
+        while self.registers[Address::Pc] < self.prgm.code.len() {
             self.step();
         }
     }
 
-    pub const fn prgm(&self) -> &'rom [Instruction] {
-        self.prgm
+    pub const fn prgm(&self) -> &Program {
+        &self.prgm
     }
 
     pub const fn registers(&self) -> &Registers {
@@ -229,12 +232,16 @@ mod tests {
 
     #[test]
     fn test0() {
-        let prgm = [
-            ImmOp::OrI.make(T0, Zero, 624),
-            ImmOp::OrI.make(T1, Zero, 152),
-        ]
-        .try_map(std::convert::identity)
-        .expect("should be a valid program");
+        let prgm = Program {
+            strpool: Vec::new(),
+            code: [
+                ImmOp::OrI.make(T0, Zero, 624),
+                ImmOp::OrI.make(T1, Zero, 152),
+            ]
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .expect("should be a valid program"),
+        };
 
         let mut runtime = Runtime::new(&prgm, Stack::new());
         runtime.run(); // should succeed
