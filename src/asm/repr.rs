@@ -130,17 +130,16 @@ impl Opcode {
     pub const Mul: u8 = Self::Sub + 1;
     pub const Div: u8 = Self::Mul + 1;
     pub const Rem: u8 = Self::Div + 1;
-    pub const Pow: u8 = Self::Rem + 1;
-    pub const Shl: u8 = Self::Pow + 1;
+    pub const Shl: u8 = Self::Rem + 1;
     pub const Shr: u8 = Self::Shl + 1;
     pub const Rotl: u8 = Self::Shr + 1;
     pub const Rotr: u8 = Self::Rotl + 1;
     // --- ImmOps ---
-    // TODO
+    pub const AddI: u8 = Self::Rotr + 1;
     // --- JmpOps ---
-    // TODO
+    pub const Jmp: u8 = Self::AddI + 1;
 
-    pub const MAX: u8 = Self::Rotr;
+    pub const MAX: u8 = Self::Jmp;
 }
 
 pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) {
@@ -157,31 +156,87 @@ pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) {
     const MUL: u32 = (Opcode::Mul as u32) << Opcode::OP_OFFSET;
     const DIV: u32 = (Opcode::Div as u32) << Opcode::OP_OFFSET;
     const REM: u32 = (Opcode::Rem as u32) << Opcode::OP_OFFSET;
-    const POW: u32 = (Opcode::Pow as u32) << Opcode::OP_OFFSET;
     const SHL: u32 = (Opcode::Shl as u32) << Opcode::OP_OFFSET;
     const SHR: u32 = (Opcode::Shr as u32) << Opcode::OP_OFFSET;
     const ROTL: u32 = (Opcode::Rotl as u32) << Opcode::OP_OFFSET;
     const ROTR: u32 = (Opcode::Rotr as u32) << Opcode::OP_OFFSET;
+    const ADD_I: u32 = (Opcode::AddI as u32) << Opcode::OP_OFFSET;
+    const JMP: u32 = (Opcode::Jmp as u32) << Opcode::OP_OFFSET;
+    let op = instruction & Opcode::OP_MASK;
     match instruction & Opcode::OP_MASK {
         NOOP => { /* do nothing */ }
         ..COPY => unreachable!("guarded by mask"),
-        COPY => todo!(),
-        NOT => todo!(),
-        AND => todo!(),
-        OR => todo!(),
-        XOR => todo!(),
-        EQ => todo!(),
-        LT => todo!(),
-        ADD => todo!(),
-        SUB => todo!(),
-        MUL => todo!(),
-        DIV => todo!(),
-        REM => todo!(),
-        POW => todo!(),
-        SHL => todo!(),
-        SHR => todo!(),
-        ROTL => todo!(),
-        ROTR => todo!(),
+
+        // RegOps
+        op @ (COPY | NOT | AND | OR | XOR | EQ | LT | ADD | SUB | MUL | DIV | REM | SHL | SHR
+        | ROTL | ROTR) => {
+            let (rs, rt, rd, shamt, funct) = (
+                ((instruction & RegOp::RS_MASK) >> RegOp::RS_OFFSET) as u8,
+                ((instruction & RegOp::RT_MASK) >> RegOp::RT_OFFSET) as u8,
+                ((instruction & RegOp::RD_MASK) >> RegOp::RD_OFFSET) as u8,
+                ((instruction & RegOp::SHAMT_MASK) >> RegOp::SHAMT_OFFSET) as u8,
+                ((instruction & RegOp::FUNCT_MASK) >> RegOp::FUNCT_OFFSET) as u8,
+            );
+            debug_assert!(rs <= Address::MAX, "RS_MASK should be Address-sized");
+            debug_assert!(rt <= Address::MAX, "RT_MASK should be Address-sized");
+            debug_assert!(rd <= Address::MAX, "RD_MASK should be Address-sized");
+            let (rs, rt, rd) = (
+                // SAFETY: rs has been masked to fit in Address, and every value that fits in Address::MAX is a valid Address
+                unsafe { std::mem::transmute::<u8, Address>(rs) },
+                // SAFETY: rt has been masked to fit in Address, and every value that fits in Address::MAX is a valid Address
+                unsafe { std::mem::transmute::<u8, Address>(rt) },
+                // SAFETY: rd has been masked to fit in Address, and every value that fits in Address::MAX is a valid Address
+                unsafe { std::mem::transmute::<u8, Address>(rd) },
+            );
+            let rs = registers[rs];
+            let rt = registers[rt];
+            registers[rd] = match op {
+                COPY => todo!(),
+                NOT => todo!(),
+                AND => rs & rt,
+                OR => rs | rt,
+                XOR => rs ^ rt,
+                EQ => (rs == rt).into(),
+                LT => (rs < rt).into(),
+                ADD => rs + rt,
+                SUB => rs - rt,
+                MUL => rs * rt,
+                DIV => rs / rt,
+                REM => rs % rt,
+                SHL => todo!(),
+                SHR => todo!(),
+                ROTL => todo!(),
+                ROTR => todo!(),
+                _ => unreachable!("op is immutable and was one of these before"),
+            };
+        }
+
+        // ImmOps
+        op @ (ADD_I) => {
+            // TODO
+            match op {
+                ADD_I => todo!(),
+                _ => unreachable!("op is immutable and was one of these before"),
+            };
+        }
+
+        // JmpOps
+        op @ (JMP) => {
+            const {
+                assert!(
+                    JmpOp::ADDR_OFFSET == 0,
+                    "the following code assumes this for optimization"
+                );
+            }
+            const ADDR_UPPER_MASK: u32 = !JmpOp::ADDR_MASK;
+            let addr =
+                registers[Address::Pc] as u32 & ADDR_UPPER_MASK | instruction & JmpOp::ADDR_MASK;
+            registers[Address::Pc] = match op {
+                JMP => addr as usize,
+                _ => unreachable!("op is immutable and was one of these before"),
+            };
+        }
+
         _ => unimplemented!("reserved"),
     }
 }

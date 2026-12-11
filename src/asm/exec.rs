@@ -84,11 +84,11 @@ pub enum Address {
 }
 
 impl Address {
-    pub const MAX: Self = Self::Ra;
+    pub const MAX: u8 = Self::Ra as u8;
 }
 const _: () = {
     assert!(
-        Address::MAX as u32 == (1 << (Address::MAX as u32).bit_width()) - 1,
+        Address::MAX == (1 << Address::MAX.bit_width()) - 1,
         "every value that fits in an address's size should be a valid address"
     );
 };
