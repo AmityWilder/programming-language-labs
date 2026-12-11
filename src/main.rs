@@ -36,6 +36,8 @@
     char_to_u32,
     char_case,
     step_trait,
+    uint_gather_scatter_bits,
+    get_set_bit,
 )]
 #![forbid(
     clippy::missing_safety_doc,

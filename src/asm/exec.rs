@@ -1,7 +1,9 @@
-use super::repr::Instruction;
+use crate::asm::repr::{Instruction, eval};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Registers {
+    #[expect(unused)]
+    _zero: usize,
     // expression/function results
     v0: usize,
     v1: usize,
@@ -30,16 +32,24 @@ pub struct Registers {
     s5: usize,
     s6: usize,
     s7: usize,
+    s8: usize,
+    s9: usize,
     /// Program counter
     pc: usize,
     /// Stack pointer
     sp: usize,
+    /// Global pointer
+    gp: usize,
+    /// Frame pointer
+    fp: usize,
     /// Return address
     ra: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Address {
+    #[default]
+    Zero,
     V0,
     V1,
     A0,
@@ -64,14 +74,109 @@ pub enum Address {
     S5,
     S6,
     S7,
+    S8,
+    S9,
     Pc,
+    Gp,
     Sp,
+    Fp,
     Ra,
+}
+
+impl Address {
+    pub const MAX: Self = Self::Ra;
+}
+const _: () = {
+    assert!(
+        Address::MAX as u32 == (1 << (Address::MAX as u32).bit_width()) - 1,
+        "every value that fits in an address's size should be a valid address"
+    );
+};
+
+impl std::ops::Index<Address> for Registers {
+    type Output = usize;
+
+    fn index(&self, index: Address) -> &Self::Output {
+        match index {
+            Address::Zero => const { &0 },
+            Address::V0 => &self.v0,
+            Address::V1 => &self.v1,
+            Address::A0 => &self.a0,
+            Address::A1 => &self.a1,
+            Address::A2 => &self.a2,
+            Address::A3 => &self.a3,
+            Address::T0 => &self.t0,
+            Address::T1 => &self.t1,
+            Address::T2 => &self.t2,
+            Address::T3 => &self.t3,
+            Address::T4 => &self.t4,
+            Address::T5 => &self.t5,
+            Address::T6 => &self.t6,
+            Address::T7 => &self.t7,
+            Address::T8 => &self.t8,
+            Address::T9 => &self.t9,
+            Address::S0 => &self.s0,
+            Address::S1 => &self.s1,
+            Address::S2 => &self.s2,
+            Address::S3 => &self.s3,
+            Address::S4 => &self.s4,
+            Address::S5 => &self.s5,
+            Address::S6 => &self.s6,
+            Address::S7 => &self.s7,
+            Address::S8 => &self.s8,
+            Address::S9 => &self.s9,
+            Address::Pc => &self.pc,
+            Address::Gp => &self.gp,
+            Address::Sp => &self.sp,
+            Address::Fp => &self.fp,
+            Address::Ra => &self.ra,
+        }
+    }
+}
+
+impl std::ops::IndexMut<Address> for Registers {
+    fn index_mut(&mut self, index: Address) -> &mut Self::Output {
+        match index {
+            Address::Zero => panic!("cannot mutate `zero` register"),
+            Address::V0 => &mut self.v0,
+            Address::V1 => &mut self.v1,
+            Address::A0 => &mut self.a0,
+            Address::A1 => &mut self.a1,
+            Address::A2 => &mut self.a2,
+            Address::A3 => &mut self.a3,
+            Address::T0 => &mut self.t0,
+            Address::T1 => &mut self.t1,
+            Address::T2 => &mut self.t2,
+            Address::T3 => &mut self.t3,
+            Address::T4 => &mut self.t4,
+            Address::T5 => &mut self.t5,
+            Address::T6 => &mut self.t6,
+            Address::T7 => &mut self.t7,
+            Address::T8 => &mut self.t8,
+            Address::T9 => &mut self.t9,
+            Address::S0 => &mut self.s0,
+            Address::S1 => &mut self.s1,
+            Address::S2 => &mut self.s2,
+            Address::S3 => &mut self.s3,
+            Address::S4 => &mut self.s4,
+            Address::S5 => &mut self.s5,
+            Address::S6 => &mut self.s6,
+            Address::S7 => &mut self.s7,
+            Address::S8 => &mut self.s8,
+            Address::S9 => &mut self.s9,
+            Address::Pc => &mut self.pc,
+            Address::Gp => &mut self.gp,
+            Address::Sp => &mut self.sp,
+            Address::Fp => &mut self.fp,
+            Address::Ra => &mut self.ra,
+        }
+    }
 }
 
 impl Registers {
     pub const fn new() -> Self {
         Self {
+            _zero: 0,
             v0: 0,
             v1: 0,
             a0: 0,
@@ -96,8 +201,12 @@ impl Registers {
             s5: 0,
             s6: 0,
             s7: 0,
+            s8: 0,
+            s9: 0,
             pc: 0,
+            gp: 0,
             sp: 0,
+            fp: 0,
             ra: 0,
         }
     }
@@ -137,7 +246,11 @@ impl<'rom> Runtime<'rom> {
     }
 
     pub fn step(&mut self) {
-        let instruction = &self.prgm[self.registers.pc];
-        instruction.eval(&mut self.registers, &mut self.stack);
+        eval(
+            self.prgm[self.registers.pc],
+            &mut self.registers,
+            &mut self.stack,
+        );
+        self.registers.pc += 1; // counts in instructions, not bytes
     }
 }
