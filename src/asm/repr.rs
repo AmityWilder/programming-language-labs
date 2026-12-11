@@ -166,8 +166,6 @@ pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) {
         NOOP => { /* do nothing */ }
         ..COPY => unreachable!("guarded by mask"),
         COPY => todo!(),
-        LOAD => todo!(),
-        STORE => todo!(),
         NOT => todo!(),
         AND => todo!(),
         OR => todo!(),
