@@ -38,6 +38,7 @@
     step_trait,
     uint_gather_scatter_bits,
     get_set_bit,
+    const_default,
 )]
 #![forbid(
     clippy::missing_safety_doc,
