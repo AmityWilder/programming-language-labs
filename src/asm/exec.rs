@@ -224,13 +224,14 @@ impl<'rom> Runtime<'rom> {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::repr::Opcode, Address::*, *};
+    use super::{Address::*, *};
+    use crate::asm::repr::ImmOp;
 
     #[test]
     fn test0() {
         let prgm = [
-            Opcode::OrI.imm(T0, Zero, 624),
-            Opcode::OrI.imm(T1, Zero, 152),
+            ImmOp::OrI.make(T0, Zero, 624),
+            ImmOp::OrI.make(T1, Zero, 152),
         ]
         .try_map(std::convert::identity)
         .expect("should be a valid program");
