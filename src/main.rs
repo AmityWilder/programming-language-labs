@@ -39,6 +39,9 @@
     uint_gather_scatter_bits,
     get_set_bit,
     const_default,
+    exact_bitshifts,
+    derive_const,
+    array_try_map,
 )]
 #![forbid(
     clippy::missing_safety_doc,
