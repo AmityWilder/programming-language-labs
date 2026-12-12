@@ -11,38 +11,21 @@
 
 use crate::{
     analyzer::{
+        scope::visitor::{HirPass, TreeWalk, Visitor, Walkable},
         static_env::{ItemId, LabelId, ModId, TypeId, VarId, scope::ItemKind},
         types::bounds::Combinator,
     },
     error::CheckDiagnostics,
     lex::token::{Operator, punc::OpSide},
     needs_review,
-    parse::ast::{self, AstNode as _},
-    src_code::span::{FileId, RelSpan},
+    parse::ast::{self, AstNode},
+    src_code::span::{FileId, RelSpan, uspan},
     types::{byte, flpt, sint, text, uint},
-    util::OrAllErrsExt as _,
 };
 use std::collections::VecDeque;
 
 fn convert_iter<U, A: IntoIterator<Item: Into<U>>, B: FromIterator<U>>(vec: A) -> B {
     vec.into_iter().map(Into::into).collect::<B>()
-}
-
-pub trait HirPass: std::fmt::Debug {
-    type ModDcl: std::fmt::Debug + super::fmt::HirDisplay;
-
-    type ItemDcl: std::fmt::Debug + super::fmt::HirDisplay;
-    type ItemRef: std::fmt::Debug + super::fmt::HirDisplay;
-
-    type VarDcl: std::fmt::Debug + super::fmt::HirDisplay;
-    type VarRef: std::fmt::Debug + super::fmt::HirDisplay;
-
-    type TypeRef: std::fmt::Debug + super::fmt::HirDisplay;
-
-    type LabelDcl: std::fmt::Debug + super::fmt::HirDisplay;
-    type LabelRef: std::fmt::Debug + super::fmt::HirDisplay;
-
-    type Literal: std::fmt::Debug + super::fmt::HirDisplay;
 }
 
 #[derive(Debug)]
@@ -85,424 +68,6 @@ impl HirPass for FinalPass {
     type Literal = LinkedLiteral;
 }
 
-pub trait ModDclVisitor<T> {
-    type Value;
-
-    fn visit_mod_dcl(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreModDcl<T> {}
-
-impl<T: IgnoreModDcl<U>, U> ModDclVisitor<U> for T {
-    type Value = U;
-
-    fn visit_mod_dcl(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait ModRefVisitor<T> {
-    type Value;
-
-    fn visit_mod_ref(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreModRef<T> {}
-
-impl<T: IgnoreModRef<U>, U> ModRefVisitor<U> for T {
-    type Value = U;
-
-    fn visit_mod_ref(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait ItemDclVisitor<T> {
-    type Value;
-
-    fn visit_item_dcl(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreItemDcl<T> {}
-
-impl<T: IgnoreItemDcl<U>, U> ItemDclVisitor<U> for T {
-    type Value = U;
-
-    fn visit_item_dcl(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait ItemRefVisitor<T> {
-    type Value;
-
-    fn visit_item_ref(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreItemRef<T> {}
-
-impl<T: IgnoreItemRef<U>, U> ItemRefVisitor<U> for T {
-    type Value = U;
-
-    fn visit_item_ref(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait VarDclVisitor<T> {
-    type Value;
-
-    fn visit_var_dcl(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreVarDcl<T> {}
-
-impl<T: IgnoreVarDcl<U>, U> VarDclVisitor<U> for T {
-    type Value = U;
-
-    fn visit_var_dcl(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait VarRefVisitor<T> {
-    type Value;
-
-    fn visit_var_ref(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreVarRef<T> {}
-
-impl<T: IgnoreVarRef<U>, U> VarRefVisitor<U> for T {
-    type Value = U;
-
-    fn visit_var_ref(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait TypeRefVisitor<T> {
-    type Value;
-
-    fn visit_type_ref(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreTypeRef<T> {}
-
-impl<T: IgnoreTypeRef<U>, U> TypeRefVisitor<U> for T {
-    type Value = U;
-
-    fn visit_type_ref(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait LabelDclVisitor<T> {
-    type Value;
-
-    fn visit_label_dcl(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreLabelDcl<T> {}
-
-impl<T: IgnoreLabelDcl<U>, U> LabelDclVisitor<U> for T {
-    type Value = U;
-
-    fn visit_label_dcl(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait LabelRefVisitor<T> {
-    type Value;
-
-    fn visit_label_ref(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreLabelRef<T> {}
-
-impl<T: IgnoreLabelRef<U>, U> LabelRefVisitor<U> for T {
-    type Value = U;
-
-    fn visit_label_ref(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait LiteralVisitor<T> {
-    type Value;
-
-    fn visit_literal(&mut self, x: T) -> Result<Self::Value, CheckDiagnostics>;
-}
-
-/// Marker trait
-pub trait IgnoreLiteral<T> {}
-
-impl<T: IgnoreLiteral<U>, U> LiteralVisitor<U> for T {
-    type Value = U;
-
-    fn visit_literal(&mut self, x: U) -> Result<Self::Value, CheckDiagnostics> {
-        Ok(x)
-    }
-}
-
-pub trait ScopeVisitor {
-    fn push_layer(&mut self);
-
-    /// Popping a layer should also pop all scopes within that layer, so calling `pop_scope` is unnecessary.
-    fn pop_layer(&mut self);
-
-    fn push_scope(&mut self);
-
-    fn pop_scope(&mut self);
-
-    /// Clears the scope tree in the current module, for a fresh rebuild.
-    /// Called before the first node is walked.
-    fn clear_scopes(&mut self);
-}
-
-pub trait IgnoreScope {}
-
-impl<T: IgnoreScope> ScopeVisitor for T {
-    fn push_layer(&mut self) {}
-    fn pop_layer(&mut self) {}
-    fn push_scope(&mut self) {}
-    fn pop_scope(&mut self) {}
-    fn clear_scopes(&mut self) {}
-}
-
-pub trait Visitor<S: HirPass>:
-    ScopeVisitor
-    + ModDclVisitor<S::ModDcl>
-    + ItemDclVisitor<S::ItemDcl>
-    + ItemRefVisitor<S::ItemRef>
-    + VarDclVisitor<S::VarDcl>
-    + VarRefVisitor<S::VarRef>
-    + TypeRefVisitor<S::TypeRef>
-    + LabelDclVisitor<S::LabelDcl>
-    + LabelRefVisitor<S::LabelRef>
-    + LiteralVisitor<S::Literal>
-{
-    type Output: HirPass<
-            ModDcl = <Self as ModDclVisitor<S::ModDcl>>::Value,
-            ItemDcl = <Self as ItemDclVisitor<S::ItemDcl>>::Value,
-            ItemRef = <Self as ItemRefVisitor<S::ItemRef>>::Value,
-            VarDcl = <Self as VarDclVisitor<S::VarDcl>>::Value,
-            VarRef = <Self as VarRefVisitor<S::VarRef>>::Value,
-            TypeRef = <Self as TypeRefVisitor<S::TypeRef>>::Value,
-            LabelDcl = <Self as LabelDclVisitor<S::LabelDcl>>::Value,
-            LabelRef = <Self as LabelRefVisitor<S::LabelRef>>::Value,
-            Literal = <Self as LiteralVisitor<S::Literal>>::Value,
-        >;
-
-    fn visit_seq_dcl(
-        &mut self,
-        x: Vec<Expr<S>>,
-    ) -> Result<Vec<Expr<Self::Output>>, CheckDiagnostics> {
-        x.walk(self)
-    }
-}
-
-pub trait TreeWalk<V, S>
-where
-    S: HirPass,
-    V: ?Sized + Visitor<S>,
-{
-    type Output;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics>;
-}
-
-impl<V, S: HirPass, T> TreeWalk<V, S> for Box<T>
-where
-    V: ?Sized + Visitor<S>,
-    T: TreeWalk<V, S>,
-{
-    type Output = Box<T::Output>;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        (*self).walk(visitor).map(Box::new)
-    }
-}
-
-impl<V, S: HirPass, T> TreeWalk<V, S> for Option<T>
-where
-    V: ?Sized + Visitor<S>,
-    T: TreeWalk<V, S>,
-{
-    type Output = Option<T::Output>;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        self.map(|x| x.walk(visitor)).transpose()
-    }
-}
-
-impl<V, S: HirPass, T> TreeWalk<V, S> for Vec<T>
-where
-    V: ?Sized + Visitor<S>,
-    T: TreeWalk<V, S>,
-{
-    type Output = Vec<T::Output>;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        self.into_iter()
-            .map(|x| x.walk(visitor))
-            .collect_or_acc_errs()
-    }
-}
-
-impl<V, S: HirPass, T> TreeWalk<V, S> for VecDeque<T>
-where
-    V: ?Sized + Visitor<S>,
-    T: TreeWalk<V, S>,
-{
-    type Output = VecDeque<T::Output>;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        self.into_iter()
-            .map(|x| x.walk(visitor))
-            .collect_or_acc_errs()
-    }
-}
-
-impl<V, S: HirPass, T> TreeWalk<V, S> for Box<[T]>
-where
-    V: ?Sized + Visitor<S>,
-    T: TreeWalk<V, S>,
-{
-    type Output = Box<[T::Output]>;
-
-    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        self.into_iter()
-            .map(|x| x.walk(visitor))
-            .collect_or_acc_errs()
-            .map(Vec::into_boxed_slice)
-    }
-}
-
-macro_rules! Walkable {
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis struct $Type:ident<$S:ident: HirPass>(
-            $(#[$fm:meta])*
-            $fvis:vis $Field:ty
-        $(,)?);
-    } => {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = $Type<V::Output>;
-
-            fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                self.0.walk(visitor).map($Type)
-            }
-        }
-    };
-
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis struct $Type:ident<$S:ident: HirPass> {$(
-            $(#[$fm:meta])*
-            $fvis:vis $field:ident: $Field:ty
-        ),* $(,)?}
-    } => {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = $Type<V::Output>;
-
-            fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                let Self { $($field),* } = self;
-                $(let $field = $field.walk(visitor);)*
-                Ok($Type { $($field: $field?),* })
-            }
-        }
-    };
-
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis enum $Type:ident<$S:ident: HirPass> {$(
-            $(#[$vm:meta])*
-            $Variant:ident(
-                $(#[$fm:meta])*
-                $Field:ty
-            $(,)?)
-        ),* $(,)?}
-    }=> {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type<S>
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = $Type<V::Output>;
-
-            fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                match self {
-                    $(Self::$Variant(x) => x.walk(visitor).map($Type::$Variant)),*
-                }
-            }
-        }
-    };
-
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis struct $Type:ident($($rest:tt)*);
-    } => {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = Self;
-
-            fn walk(self, _: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                Ok(self)
-            }
-        }
-    };
-
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis struct $Type:ident {$($rest:tt)*}
-    } => {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = Self;
-
-            fn walk(self, _: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                Ok(self)
-            }
-        }
-    };
-
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis enum $Type:ident {$($rest:tt)*}
-    } => {
-        impl<V, S: HirPass> TreeWalk<V, S> for $Type
-        where
-            V: ?Sized + Visitor<S>,
-        {
-            type Output = Self;
-
-            fn walk(self, _: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-                Ok(self)
-            }
-        }
-    };
-}
-
 pub struct HirUnit<S: HirPass> {
     pub file: FileId,
     pub decls: Box<[Decl<S>]>,
@@ -534,7 +99,7 @@ impl From<ast::ProgramUnit> for HirUnit<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Walkable)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum PrimitiveType {
     #[default]
     None,
@@ -572,14 +137,75 @@ impl From<ast::PrimitiveType> for PrimitiveType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash, Default)]
+pub struct Primitive {
+    pub kind: PrimitiveType,
+    pub span: RelSpan,
+}
+
+impl AstNode for Primitive {
+    fn span(&self) -> RelSpan {
+        self.span
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Primitive
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Self;
+
+    fn walk(self, _visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        Ok(self)
+    }
+}
+
+impl From<ast::PrimitiveType> for Primitive {
+    fn from(ast::PrimitiveType { ty, span }: ast::PrimitiveType) -> Self {
+        Self {
+            kind: ty.into(),
+            span,
+        }
+    }
+}
+
 pub type UnlinkedTypename = UnlinkedVar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkedTypename(pub TypeId);
+pub struct LinkedTypename {
+    pub ident: RelSpan,
+    pub id: TypeId,
+}
+
+impl AstNode for LinkedTypename {
+    fn span(&self) -> RelSpan {
+        self.ident
+    }
+}
 
 #[derive(Debug)]
 pub enum GenericParam<S: HirPass> {
     Type(S::ItemDcl),
+}
+
+impl<S: HirPass> AstNode for GenericParam<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Type(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Type(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Type(x) => x.span(),
+        }
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for GenericParam<S>
@@ -587,6 +213,7 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = GenericParam<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::Type(x) => visitor.visit_item_dcl(x).map(GenericParam::Type),
@@ -614,12 +241,48 @@ impl From<ast::GenericParams> for GenericParams<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Walkable)]
-pub struct GenericArgs<S: HirPass>(pub Box<[TypeExpr<S>]>);
+#[derive(Debug)]
+pub struct GenericArgs<S: HirPass> {
+    /// `<`
+    pub open: RelSpan,
+    pub list: Box<[TypeExpr<S>]>,
+    /// `>`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for GenericArgs<S> {
+    fn span_start(&self) -> uspan {
+        self.open.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for GenericArgs<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GenericArgs<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, list, close } = self;
+        let list = list.walk(visitor);
+        Ok(GenericArgs {
+            open,
+            list: list?,
+            close,
+        })
+    }
+}
 
 impl From<ast::GenericArgs> for GenericArgs<UnlinkedPass> {
-    fn from(value: ast::GenericArgs) -> Self {
-        Self(convert_iter(value.list))
+    fn from(ast::GenericArgs { open, list, close }: ast::GenericArgs) -> Self {
+        Self {
+            open,
+            list: convert_iter(list),
+            close,
+        }
     }
 }
 
@@ -627,6 +290,20 @@ impl From<ast::GenericArgs> for GenericArgs<UnlinkedPass> {
 pub struct TypeInstance<S: HirPass> {
     pub name: S::TypeRef,
     pub args: Option<GenericArgs<S>>,
+}
+
+impl<S: HirPass> AstNode for TypeInstance<S> {
+    fn span_start(&self) -> uspan {
+        self.name.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        if let Some(args) = &self.args {
+            args.span_end()
+        } else {
+            self.name.span_end()
+        }
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for TypeInstance<S>
@@ -655,7 +332,7 @@ impl From<ast::TypeInstance> for TypeInstance<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Walkable)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum OrType {
     #[default]
     None,
@@ -674,10 +351,41 @@ impl From<ast::OrTypeKeyword> for OrType {
 }
 
 /// Fallible Type
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct FallType<S: HirPass> {
     pub then_ty: TypeExpr<S>,
     pub ty: OrType,
+    pub ty_span: RelSpan,
+}
+
+impl<S: HirPass> AstNode for FallType<S> {
+    fn span_start(&self) -> uspan {
+        self.then_ty.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.ty_span.span_end()
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for FallType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FallType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            then_ty,
+            ty,
+            ty_span,
+        } = self;
+        let then_ty = then_ty.walk(visitor);
+        Ok(FallType {
+            then_ty: then_ty?,
+            ty,
+            ty_span,
+        })
+    }
 }
 
 impl From<ast::FallType> for FallType<UnlinkedPass> {
@@ -686,46 +394,113 @@ impl From<ast::FallType> for FallType<UnlinkedPass> {
             then_ty,
             pipe: _,
             ty,
-            ty_span: _,
+            ty_span,
         }: ast::FallType,
     ) -> Self {
         Self {
             then_ty: (*then_ty).into(),
             ty: ty.into(),
+            ty_span,
         }
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct RefType<S: HirPass> {
+    /// `@`
+    pub sym: RelSpan,
     // TBD: reference mutability?
     pub ty: TypeExpr<S>,
 }
 
-impl From<ast::RefType> for RefType<UnlinkedPass> {
-    fn from(ast::RefType { sym: _, ty }: ast::RefType) -> Self {
-        Self { ty: (*ty).into() }
+impl<S: HirPass> AstNode for RefType<S> {
+    fn span_start(&self) -> uspan {
+        self.sym.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.ty.span_end()
     }
 }
 
-#[derive(Debug, Walkable)]
+impl<V, S: HirPass> TreeWalk<V, S> for RefType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = RefType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { sym, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(RefType { sym, ty: ty? })
+    }
+}
+
+impl From<ast::RefType> for RefType<UnlinkedPass> {
+    fn from(ast::RefType { sym, ty }: ast::RefType) -> Self {
+        Self {
+            sym,
+            ty: (*ty).into(),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct ViewType<S: HirPass> {
+    /// `[`
+    pub open: RelSpan,
     pub item: TypeExpr<S>,
     pub count: Option<Expr<S>>,
+    /// `]`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for ViewType<S> {
+    fn span_start(&self) -> uspan {
+        self.open.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for ViewType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ViewType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            open,
+            item,
+            count,
+            close,
+        } = self;
+        let item = item.walk(visitor);
+        let count = count.walk(visitor);
+        Ok(ViewType {
+            open,
+            item: item?,
+            count: count?,
+            close,
+        })
+    }
 }
 
 impl From<ast::ViewType> for ViewType<UnlinkedPass> {
     fn from(
         ast::ViewType {
-            open: _,
+            open,
             item,
             count,
-            close: _,
+            close,
         }: ast::ViewType,
     ) -> Self {
         Self {
+            open,
             item: (*item).into(),
             count: count.map(|ast::ArrCount { semi: _, count }| count.into()),
+            close,
         }
     }
 }
@@ -734,6 +509,29 @@ impl From<ast::ViewType> for ViewType<UnlinkedPass> {
 pub enum AssocTypeSource<S: HirPass> {
     Simple(S::TypeRef),
     Grouped(TypeExpr<S>),
+}
+
+impl<S: HirPass> AstNode for AssocTypeSource<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Simple(x) => x.span_start(),
+            Self::Grouped(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Simple(x) => x.span_end(),
+            Self::Grouped(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Simple(x) => x.span(),
+            Self::Grouped(x) => x.span(),
+        }
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for AssocTypeSource<S>
@@ -765,6 +563,16 @@ pub struct AssocType<S: HirPass> {
     pub assoc: TypeInstance<S>,
 }
 
+impl<S: HirPass> AstNode for AssocType<S> {
+    fn span_start(&self) -> uspan {
+        self.base.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.assoc.span_end()
+    }
+}
+
 impl From<ast::AssocType> for AssocType<UnlinkedPass> {
     fn from(
         ast::AssocType {
@@ -780,35 +588,111 @@ impl From<ast::AssocType> for AssocType<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct FunType<S: HirPass> {
+    /// `fun`
+    pub kw: RelSpan,
+    /// `(`
+    pub open: RelSpan,
     pub params: Box<[TypeExpr<S>]>,
+    /// `)`
+    pub close: RelSpan,
     pub ret: Option<Box<TypeExpr<S>>>,
+}
+
+impl<S: HirPass> AstNode for FunType<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        if let Some(ret) = self.ret.as_deref() {
+            ret.span_end()
+        } else {
+            self.close.end
+        }
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for FunType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FunType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            open,
+            params,
+            close,
+            ret,
+        } = self;
+        let params = params.walk(visitor);
+        let ret = ret.walk(visitor);
+        Ok(FunType {
+            kw,
+            open,
+            params: params?,
+            close,
+            ret: ret?,
+        })
+    }
 }
 
 impl From<ast::FunType> for FunType<UnlinkedPass> {
     fn from(
         ast::FunType {
-            kw: _,
-            open: _,
+            kw,
+            open,
             params,
-            close: _,
+            close,
             ret,
         }: ast::FunType,
     ) -> Self {
         Self {
+            kw,
+            open,
             params: convert_iter(params),
+            close,
             ret: ret.map(|ast::FunRet { arrow: _, ty }| Box::new(ty.into())),
         }
     }
 }
 
-#[derive(Debug, Walkable)]
-pub struct OpaqueType<S: HirPass>(pub TypeBound<S>);
+#[derive(Debug)]
+pub struct OpaqueType<S: HirPass> {
+    pub sym: RelSpan,
+    pub bound: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for OpaqueType<S> {
+    fn span_start(&self) -> uspan {
+        self.sym.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.bound.span_end()
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for OpaqueType<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = OpaqueType<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { sym, bound } = self;
+        let bound = bound.walk(visitor);
+        Ok(OpaqueType { sym, bound: bound? })
+    }
+}
 
 impl From<ast::OpaqueType> for OpaqueType<UnlinkedPass> {
-    fn from(ast::OpaqueType { colon: _, bound }: ast::OpaqueType) -> Self {
-        Self(bound.into())
+    fn from(ast::OpaqueType { colon: sym, bound }: ast::OpaqueType) -> Self {
+        Self {
+            sym,
+            bound: bound.into(),
+        }
     }
 }
 
@@ -817,6 +701,22 @@ impl From<ast::OpaqueType> for OpaqueType<UnlinkedPass> {
 pub struct ComboBound<S: HirPass> {
     pub cmb: Combinator,
     pub bounds: Box<[TypeBound<S>]>,
+}
+
+impl<S: HirPass> AstNode for ComboBound<S> {
+    fn span_start(&self) -> uspan {
+        self.bounds
+            .first()
+            .expect("ComboBound should have at least 2 elements")
+            .span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.bounds
+            .last()
+            .expect("ComboBound should have at least 2 elements")
+            .span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for ComboBound<S>
@@ -853,32 +753,102 @@ impl From<ast::ComboBound> for ComboBound<UnlinkedPass> {
 }
 
 /// Not
-#[derive(Debug, Walkable)]
-pub struct NegativeBound<S: HirPass>(pub TypeBound<S>);
+#[derive(Debug)]
+pub struct NegativeBound<S: HirPass> {
+    pub sym: RelSpan,
+    pub bound: TypeBound<S>,
+}
+
+impl<S: HirPass> AstNode for NegativeBound<S> {
+    fn span_start(&self) -> uspan {
+        self.sym.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.bound.span_end()
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for NegativeBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = NegativeBound<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { sym, bound } = self;
+        let bound = bound.walk(visitor);
+        Ok(NegativeBound { sym, bound: bound? })
+    }
+}
 
 impl From<ast::NegativeBound> for NegativeBound<UnlinkedPass> {
-    fn from(ast::NegativeBound { not: _, rhs }: ast::NegativeBound) -> Self {
-        Self(rhs.into())
+    fn from(ast::NegativeBound { not: sym, rhs }: ast::NegativeBound) -> Self {
+        Self {
+            sym,
+            bound: rhs.into(),
+        }
     }
 }
 
 /// Only
-#[derive(Debug, Walkable)]
-pub struct ExactTypeBound<S: HirPass>(pub TypeExpr<S>);
+#[derive(Debug)]
+pub struct ExactTypeBound<S: HirPass> {
+    /// `only`
+    pub kw: RelSpan,
+    pub ty: TypeExpr<S>,
+}
+
+impl<S: HirPass> AstNode for ExactTypeBound<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.ty.span_end()
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for ExactTypeBound<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = ExactTypeBound<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, ty } = self;
+        let ty = ty.walk(visitor);
+        Ok(ExactTypeBound { kw, ty: ty? })
+    }
+}
 
 impl From<ast::ExactTypeBound> for ExactTypeBound<UnlinkedPass> {
-    fn from(ast::ExactTypeBound { kw: _, ty }: ast::ExactTypeBound) -> Self {
-        Self(ty.into())
+    fn from(ast::ExactTypeBound { kw, ty }: ast::ExactTypeBound) -> Self {
+        Self { kw, ty: ty.into() }
     }
 }
 
 /// Has
 #[derive(Debug)]
 pub struct MemberBound<S: HirPass> {
+    /// `has`
+    pub kw: RelSpan,
     /// Identifier
     // TBD: should this be an ID at any point before monomorphization?
     pub member: RelSpan,
     pub req: Option<TypeBound<S>>,
+}
+
+impl<S: HirPass> AstNode for MemberBound<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        if let Some(req) = &self.req {
+            req.span_end()
+        } else {
+            self.member.end
+        }
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for MemberBound<S>
@@ -888,15 +858,20 @@ where
     type Output = MemberBound<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { member, req } = self;
+        let Self { kw, member, req } = self;
         let req = req.walk(visitor);
-        Ok(MemberBound { member, req: req? })
+        Ok(MemberBound {
+            kw,
+            member,
+            req: req?,
+        })
     }
 }
 
 impl From<ast::MemberBound> for MemberBound<UnlinkedPass> {
-    fn from(ast::MemberBound { kw: _, member, req }: ast::MemberBound) -> Self {
+    fn from(ast::MemberBound { kw, member, req }: ast::MemberBound) -> Self {
         Self {
+            kw,
             member,
             req: req.map(|ast::ColonBound { colon: _, bound }| bound.into()),
         }
@@ -906,6 +881,20 @@ impl From<ast::MemberBound> for MemberBound<UnlinkedPass> {
 /// Shape
 #[derive(Debug, Walkable)]
 pub struct ShapeBound<S: HirPass>(pub FunType<S>);
+
+impl<S: HirPass> AstNode for ShapeBound<S> {
+    fn span_start(&self) -> uspan {
+        self.0.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.0.span_end()
+    }
+
+    fn span(&self) -> RelSpan {
+        self.0.span()
+    }
+}
 
 impl From<ast::FunType> for ShapeBound<UnlinkedPass> {
     fn from(value: ast::FunType) -> Self {
@@ -919,6 +908,20 @@ pub struct OverloadBound {
     // TODO
 }
 
+impl AstNode for OverloadBound {
+    fn span_start(&self) -> uspan {
+        todo!()
+    }
+
+    fn span_end(&self) -> uspan {
+        todo!()
+    }
+
+    fn span(&self) -> RelSpan {
+        todo!()
+    }
+}
+
 impl From<ast::OverloadBound> for OverloadBound {
     fn from(ast::OverloadBound {}: ast::OverloadBound) -> Self {
         Self {}
@@ -928,9 +931,21 @@ impl From<ast::OverloadBound> for OverloadBound {
 /// Satisfies
 #[derive(Debug)]
 pub struct ExprBound<S: HirPass> {
+    /// `for`
+    pub kw: RelSpan,
     // TBD: should this be a special ID since it never actually appears in the program?
     pub param: S::VarDcl,
     pub expr: Expr<S>,
+}
+
+impl<S: HirPass> AstNode for ExprBound<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.expr.span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for ExprBound<S>
@@ -940,14 +955,15 @@ where
     type Output = ExprBound<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { param, expr } = self;
-        visitor.push_layer();
-        let param = visitor.visit_var_dcl(param);
-        let expr = expr.walk(visitor);
-        visitor.pop_layer();
-        Ok(ExprBound {
-            param: param?,
-            expr: expr?,
+        visitor.with_layer(|visitor| {
+            let Self { kw, param, expr } = self;
+            let param = visitor.visit_var_dcl(param);
+            let expr = expr.walk(visitor);
+            Ok(ExprBound {
+                kw,
+                param: param?,
+                expr: expr?,
+            })
         })
     }
 }
@@ -955,13 +971,14 @@ where
 impl From<ast::ExprBound> for ExprBound<UnlinkedPass> {
     fn from(
         ast::ExprBound {
-            kw: _,
+            kw,
             name,
             colon: _,
             expr,
         }: ast::ExprBound,
     ) -> Self {
         Self {
+            kw,
             param: UnlinkedDecl {
                 kind: ItemKind::BoundParam,
                 ident: name,
@@ -980,6 +997,44 @@ pub enum TypeBound<S: HirPass> {
     Shape(ShapeBound<S>),
     Supports(Box<OverloadBound>),
     Satisfies(Box<ExprBound<S>>),
+}
+
+impl<S: HirPass> AstNode for TypeBound<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Combo(x) => x.span_start(),
+            Self::Not(x) => x.span_start(),
+            Self::Exact(x) => x.span_start(),
+            Self::Has(x) => x.span_start(),
+            Self::Shape(x) => x.span_start(),
+            Self::Supports(x) => x.span_start(),
+            Self::Satisfies(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Combo(x) => x.span_end(),
+            Self::Not(x) => x.span_end(),
+            Self::Exact(x) => x.span_end(),
+            Self::Has(x) => x.span_end(),
+            Self::Shape(x) => x.span_end(),
+            Self::Supports(x) => x.span_end(),
+            Self::Satisfies(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Combo(x) => x.span(),
+            Self::Not(x) => x.span(),
+            Self::Exact(x) => x.span(),
+            Self::Has(x) => x.span(),
+            Self::Shape(x) => x.span(),
+            Self::Supports(x) => x.span(),
+            Self::Satisfies(x) => x.span(),
+        }
+    }
 }
 
 impl From<ast::TypeBound> for TypeBound<UnlinkedPass> {
@@ -1003,7 +1058,7 @@ impl From<ast::TypeBound> for TypeBound<UnlinkedPass> {
 
 #[derive(Debug, Walkable)]
 pub enum TypeExpr<S: HirPass> {
-    Primitive(PrimitiveType),
+    Primitive(Primitive),
     Instance(TypeInstance<S>),
     Fallible(Box<FallType<S>>),
     Ref(Box<RefType<S>>),
@@ -1011,6 +1066,47 @@ pub enum TypeExpr<S: HirPass> {
     Assoc(Box<AssocType<S>>),
     FunPtr(FunType<S>),
     Opaque(Box<OpaqueType<S>>),
+}
+
+impl<S: HirPass> AstNode for TypeExpr<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Primitive(x) => x.span_start(),
+            Self::Instance(x) => x.span_start(),
+            Self::Fallible(x) => x.span_start(),
+            Self::Ref(x) => x.span_start(),
+            Self::View(x) => x.span_start(),
+            Self::Assoc(x) => x.span_start(),
+            Self::FunPtr(x) => x.span_start(),
+            Self::Opaque(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Primitive(x) => x.span_end(),
+            Self::Instance(x) => x.span_end(),
+            Self::Fallible(x) => x.span_end(),
+            Self::Ref(x) => x.span_end(),
+            Self::View(x) => x.span_end(),
+            Self::Assoc(x) => x.span_end(),
+            Self::FunPtr(x) => x.span_end(),
+            Self::Opaque(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Primitive(x) => x.span(),
+            Self::Instance(x) => x.span(),
+            Self::Fallible(x) => x.span(),
+            Self::Ref(x) => x.span(),
+            Self::View(x) => x.span(),
+            Self::Assoc(x) => x.span(),
+            Self::FunPtr(x) => x.span(),
+            Self::Opaque(x) => x.span(),
+        }
+    }
 }
 
 impl From<ast::TypeExpr> for TypeExpr<UnlinkedPass> {
@@ -1067,6 +1163,7 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = PickPattern<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::Values(x) => x.walk(visitor).map(PickPattern::Values),
@@ -1109,6 +1206,7 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = OrPattern<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         let Self { options } = self;
         let options = options
@@ -1138,6 +1236,7 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = PickPatternValue<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         match self {
             Self::Constant(x) => visitor.visit_item_ref(x).map(PickPatternValue::Constant),
@@ -1291,6 +1390,7 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = DeclOn<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
             generics,
@@ -1301,11 +1401,7 @@ where
         let generics = generics.walk(visitor);
         let target = target.walk(visitor);
         let iff = iff.walk(visitor);
-
-        visitor.push_layer();
-        let members = members.walk(visitor);
-        visitor.pop_layer();
-
+        let members = visitor.with_layer(|visitor| members.walk(visitor));
         Ok(DeclOn {
             generics: generics?,
             target: target?,
@@ -1401,21 +1497,22 @@ where
         let generics = generics.walk(visitor);
         let ret = ret.walk(visitor);
         let iff = iff.walk(visitor);
-
-        visitor.push_layer(); // Don't need to push a scope because layers start with a root scope
-        let self_param = self_param.walk(visitor);
-        let params = params.walk(visitor);
-        let body = body.walk(visitor);
-        visitor.pop_layer();
+        let (self_param, params, body) = visitor.with_layer(|visitor| {
+            // Don't need to push a scope because layers start with a root scope
+            let self_param = self_param.walk(visitor);
+            let params = params.walk(visitor);
+            let body = body.walk(visitor);
+            Ok((self_param?, params?, body?))
+        })?;
 
         Ok(DeclFun {
             id: id?,
             generics: generics?,
-            self_param: self_param?,
-            params: params?,
+            self_param,
+            params,
             ret: ret?,
             iff: iff?,
-            body: body?,
+            body,
         })
     }
 }
@@ -1509,12 +1606,12 @@ where
         let id = visitor.visit_item_dcl(id);
         let generics = generics.walk(visitor);
 
-        visitor.push_layer();
-        let fields = needs_review!(
-            fields.walk(visitor),
-            "need to associate the fields with the parent"
-        );
-        visitor.pop_layer();
+        let fields = visitor.with_layer(|visitor| {
+            needs_review!(
+                fields.walk(visitor),
+                "need to associate the fields with the parent"
+            )
+        });
 
         Ok(DeclRec {
             id: id?,
@@ -1700,6 +1797,53 @@ pub enum Expr<S: HirPass> {
     Variable(S::VarRef),
 }
 
+impl<S: HirPass> AstNode for Expr<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Block(x) => x.span_start(),
+            Self::Binary(x) => x.span_start(),
+            Self::Conversion(x) => x.span_start(),
+            Self::Unary(x) => x.span_start(),
+            Self::Index(x) => x.span_start(),
+            Self::Call(x) => x.span_start(),
+            Self::Literal(x) => x.span_start(),
+            Self::Sequence(x) => x.span_start(),
+            Self::Directive(x) => x.span_start(),
+            Self::Variable(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Block(x) => x.span_end(),
+            Self::Binary(x) => x.span_end(),
+            Self::Conversion(x) => x.span_end(),
+            Self::Unary(x) => x.span_end(),
+            Self::Index(x) => x.span_end(),
+            Self::Call(x) => x.span_end(),
+            Self::Literal(x) => x.span_end(),
+            Self::Sequence(x) => x.span_end(),
+            Self::Directive(x) => x.span_end(),
+            Self::Variable(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Block(x) => x.span(),
+            Self::Binary(x) => x.span(),
+            Self::Conversion(x) => x.span(),
+            Self::Unary(x) => x.span(),
+            Self::Index(x) => x.span(),
+            Self::Call(x) => x.span(),
+            Self::Literal(x) => x.span(),
+            Self::Sequence(x) => x.span(),
+            Self::Directive(x) => x.span(),
+            Self::Variable(x) => x.span(),
+        }
+    }
+}
+
 impl<V, S: HirPass> TreeWalk<V, S> for Expr<S>
 where
     V: ?Sized + Visitor<S>,
@@ -1784,6 +1928,16 @@ pub struct Binary<S: HirPass> {
     pub rhs: Expr<S>,
 }
 
+impl<S: HirPass> AstNode for Binary<S> {
+    fn span_start(&self) -> uspan {
+        self.lhs.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.rhs.span_end()
+    }
+}
+
 impl<V, S: HirPass> TreeWalk<V, S> for Binary<S>
 where
     V: ?Sized + Visitor<S>,
@@ -1826,6 +1980,16 @@ pub struct Conversion<S: HirPass> {
     pub target: TypeExpr<S>,
 }
 
+impl<S: HirPass> AstNode for Conversion<S> {
+    fn span_start(&self) -> uspan {
+        self.value.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.target.span_end()
+    }
+}
+
 impl<V, S: HirPass> TreeWalk<V, S> for Conversion<S>
 where
     V: ?Sized + Visitor<S>,
@@ -1847,8 +2011,25 @@ where
 #[derive(Debug)]
 pub struct Unary<S: HirPass> {
     pub op: Operator,
+    pub op_span: RelSpan,
     pub operand: Expr<S>,
     pub side: OpSide,
+}
+
+impl<S: HirPass> AstNode for Unary<S> {
+    fn span_start(&self) -> uspan {
+        match self.side {
+            OpSide::Postfix => self.operand.span_start(),
+            OpSide::Prefix => self.op_span.start,
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self.side {
+            OpSide::Postfix => self.op_span.end,
+            OpSide::Prefix => self.operand.span_end(),
+        }
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for Unary<S>
@@ -1858,10 +2039,16 @@ where
     type Output = Unary<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { op, operand, side } = self;
+        let Self {
+            op,
+            op_span,
+            operand,
+            side,
+        } = self;
         let operand = operand.walk(visitor);
         Ok(Unary {
             op,
+            op_span,
             operand: operand?,
             side,
         })
@@ -1872,13 +2059,14 @@ impl From<ast::Unary> for Unary<UnlinkedPass> {
     fn from(
         ast::Unary {
             op,
-            op_span: _,
+            op_span,
             operand,
             side,
         }: ast::Unary,
     ) -> Self {
         Self {
             op,
+            op_span,
             operand: operand.into(),
             side,
         }
@@ -1887,7 +2075,21 @@ impl From<ast::Unary> for Unary<UnlinkedPass> {
 
 #[derive(Debug)]
 pub struct Sequence<S: HirPass> {
+    /// `]`
+    pub open: RelSpan,
     pub items: Vec<Expr<S>>,
+    /// `[`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for Sequence<S> {
+    fn span_start(&self) -> uspan {
+        self.open.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for Sequence<S>
@@ -1897,72 +2099,164 @@ where
     type Output = Sequence<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { items } = self;
+        let Self { open, items, close } = self;
         let items = visitor.visit_seq_dcl(items);
-        Ok(Sequence { items: items? })
+        Ok(Sequence {
+            open,
+            items: items?,
+            close,
+        })
     }
 }
 
 impl From<ast::Sequence> for Sequence<UnlinkedPass> {
-    fn from(
-        ast::Sequence {
-            open: _,
-            items,
-            close: _,
-        }: ast::Sequence,
-    ) -> Self {
+    fn from(ast::Sequence { open, items, close }: ast::Sequence) -> Self {
         Self {
+            open,
             items: items.into_iter().map(Into::into).collect(),
+            close,
         }
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct Subscript<S: HirPass> {
     pub arr: Expr<S>,
+    /// `[`
+    pub open: RelSpan,
     pub idx: Expr<S>,
+    /// `]`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for Subscript<S> {
+    fn span_start(&self) -> uspan {
+        self.arr.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.span_end()
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for Subscript<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = Subscript<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            arr,
+            open,
+            idx,
+            close,
+        } = self;
+        let arr = arr.walk(visitor);
+        let idx = idx.walk(visitor);
+        Ok(Subscript {
+            arr: arr?,
+            open,
+            idx: idx?,
+            close,
+        })
+    }
 }
 
 impl From<ast::Subscript> for Subscript<UnlinkedPass> {
     fn from(
         ast::Subscript {
             arr,
-            open: _,
+            open,
             index,
-            close: _,
+            close,
         }: ast::Subscript,
     ) -> Self {
         Self {
             arr: arr.into(),
+            open,
             idx: index.into(),
+            close,
         }
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct FnCall<S: HirPass> {
     pub fun: Expr<S>,
+    /// `(`
+    pub open: RelSpan,
     pub args: Box<[Expr<S>]>,
+    /// `)`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for FnCall<S> {
+    fn span_start(&self) -> uspan {
+        self.fun.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for FnCall<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = FnCall<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            open,
+            fun,
+            args,
+            close,
+        } = self;
+        let fun = fun.walk(visitor);
+        let args = args.walk(visitor);
+        Ok(FnCall {
+            open,
+            fun: fun?,
+            close,
+            args: args?,
+        })
+    }
 }
 
 impl From<ast::FnCall> for FnCall<UnlinkedPass> {
     fn from(
         ast::FnCall {
             fun,
-            open: _,
+            open,
             args,
-            close: _,
+            close,
         }: ast::FnCall,
     ) -> Self {
         Self {
             fun: fun.into(),
+            open,
             args: convert_iter(args),
+            close,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnlinkedLiteral(pub ast::Literal);
+
+impl AstNode for UnlinkedLiteral {
+    fn span_start(&self) -> uspan {
+        self.0.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.0.span_end()
+    }
+
+    fn span(&self) -> RelSpan {
+        self.0.span()
+    }
+}
 
 impl From<ast::Literal> for UnlinkedLiteral {
     fn from(value: ast::Literal) -> Self {
@@ -1988,6 +2282,12 @@ pub enum LinkedLiteralValue {
 pub struct LinkedLiteral {
     pub span: RelSpan,
     pub val: LinkedLiteralValue,
+}
+
+impl AstNode for LinkedLiteral {
+    fn span(&self) -> RelSpan {
+        self.span
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Walkable)]
@@ -2023,6 +2323,12 @@ pub struct Directive {
     pub kind: DirectiveKind,
 }
 
+impl AstNode for Directive {
+    fn span(&self) -> RelSpan {
+        self.span
+    }
+}
+
 impl From<ast::Directive> for Directive {
     fn from(ast::Directive { kw, kw_span }: ast::Directive) -> Self {
         Self {
@@ -2038,11 +2344,40 @@ pub struct UnlinkedDecl {
     pub ident: RelSpan,
 }
 
+impl AstNode for UnlinkedDecl {
+    fn span(&self) -> RelSpan {
+        self.ident
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkedDecl(pub ItemId);
+pub struct LinkedDecl {
+    pub ident: RelSpan,
+    pub id: ItemId,
+}
+
+impl AstNode for LinkedDecl {
+    fn span(&self) -> RelSpan {
+        self.ident
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnlinkedMod(pub ast::DeclMod);
+
+impl AstNode for UnlinkedMod {
+    fn span_start(&self) -> uspan {
+        self.0.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.0.span_end()
+    }
+
+    fn span(&self) -> RelSpan {
+        self.0.span()
+    }
+}
 
 impl From<ast::DeclMod> for UnlinkedMod {
     fn from(value: ast::DeclMod) -> Self {
@@ -2051,10 +2386,33 @@ impl From<ast::DeclMod> for UnlinkedMod {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkedMod(pub ModId);
+pub struct LinkedMod {
+    pub ident: RelSpan,
+    pub id: ModId,
+}
+
+impl AstNode for LinkedMod {
+    fn span(&self) -> RelSpan {
+        self.ident
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnlinkedVar(pub ast::Variable);
+
+impl AstNode for UnlinkedVar {
+    fn span_start(&self) -> uspan {
+        self.0.span_start()
+    }
+
+    fn span_end(&self) -> uspan {
+        self.0.span_end()
+    }
+
+    fn span(&self) -> RelSpan {
+        self.0.span()
+    }
+}
 
 impl From<ast::Variable> for UnlinkedVar {
     fn from(value: ast::Variable) -> Self {
@@ -2066,6 +2424,12 @@ impl From<ast::Variable> for UnlinkedVar {
 pub struct LinkedVar {
     pub span: RelSpan,
     pub id: VarId,
+}
+
+impl AstNode for LinkedVar {
+    fn span(&self) -> RelSpan {
+        self.span
+    }
 }
 
 /// An [`Expr`] whose value comes from a block-like context
@@ -2080,6 +2444,44 @@ pub enum BlockExpr<S: HirPass> {
     Block(BlockStmt<S>),
 }
 
+impl<S: HirPass> AstNode for BlockExpr<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::If(x) => x.span_start(),
+            Self::Pick(x) => x.span_start(),
+            Self::Loop(x) => x.span_start(),
+            Self::Cord(x) => x.span_start(),
+            Self::Rep(x) => x.span_start(),
+            Self::For(x) => x.span_start(),
+            Self::Block(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::If(x) => x.span_end(),
+            Self::Pick(x) => x.span_end(),
+            Self::Loop(x) => x.span_end(),
+            Self::Cord(x) => x.span_end(),
+            Self::Rep(x) => x.span_end(),
+            Self::For(x) => x.span_end(),
+            Self::Block(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::If(x) => x.span(),
+            Self::Pick(x) => x.span(),
+            Self::Loop(x) => x.span(),
+            Self::Cord(x) => x.span(),
+            Self::Rep(x) => x.span(),
+            Self::For(x) => x.span(),
+            Self::Block(x) => x.span(),
+        }
+    }
+}
+
 impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
     fn from(value: ast::BlockExpr) -> Self {
         match value {
@@ -2087,17 +2489,18 @@ impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
             ast::BlockExpr::Pick(inner) => Self::Pick(Box::new((*inner).into())),
             ast::BlockExpr::Loop(ast::LoopBlock {
                 label,
-                kw: _,
+                kw,
                 kind,
                 block,
             }) => {
                 let label = label.map(Into::into);
                 let body = block.into();
                 match kind {
-                    ast::LoopKind::Loop => Self::Loop(Box::new(LoopStmt { label, body })),
-                    ast::LoopKind::Cord => Self::Cord(Box::new(CordStmt { label, body })),
+                    ast::LoopKind::Loop => Self::Loop(Box::new(LoopStmt { label, kw, body })),
+                    ast::LoopKind::Cord => Self::Cord(Box::new(CordStmt { label, kw, body })),
                     ast::LoopKind::Rep { pred } => Self::Rep(Box::new(RepStmt {
                         label,
+                        kw,
                         pred: pred.into(),
                         body,
                     })),
@@ -2107,6 +2510,7 @@ impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
                         iter,
                     } => Self::For(Box::new(ForStmt {
                         label,
+                        kw,
                         var: BindingPattern {
                             var: UnlinkedDecl {
                                 kind: ItemKind::ForParam,
@@ -2226,6 +2630,59 @@ pub enum Stmt<S: HirPass> {
     Block(BlockStmt<S>),
 }
 
+impl<S: HirPass> AstNode for Stmt<S> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Expr(x) => x.span_start(),
+            Self::If(x) => x.span_start(),
+            Self::Pick(x) => x.span_start(),
+            Self::Loop(x) => x.span_start(),
+            Self::Cord(x) => x.span_start(),
+            Self::Rep(x) => x.span_start(),
+            Self::For(x) => x.span_start(),
+            Self::Give(x) => x.span_start(),
+            Self::Fail(x) => x.span_start(),
+            Self::Done(x) => x.span_start(),
+            Self::Skip(x) => x.span_start(),
+            Self::Block(x) => x.span_start(),
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Expr(x) => x.span_end(),
+            Self::If(x) => x.span_end(),
+            Self::Pick(x) => x.span_end(),
+            Self::Loop(x) => x.span_end(),
+            Self::Cord(x) => x.span_end(),
+            Self::Rep(x) => x.span_end(),
+            Self::For(x) => x.span_end(),
+            Self::Give(x) => x.span_end(),
+            Self::Fail(x) => x.span_end(),
+            Self::Done(x) => x.span_end(),
+            Self::Skip(x) => x.span_end(),
+            Self::Block(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Expr(x) => x.span(),
+            Self::If(x) => x.span(),
+            Self::Pick(x) => x.span(),
+            Self::Loop(x) => x.span(),
+            Self::Cord(x) => x.span(),
+            Self::Rep(x) => x.span(),
+            Self::For(x) => x.span(),
+            Self::Give(x) => x.span(),
+            Self::Fail(x) => x.span(),
+            Self::Done(x) => x.span(),
+            Self::Skip(x) => x.span(),
+            Self::Block(x) => x.span(),
+        }
+    }
+}
+
 impl From<ast::Stmt> for Stmt<UnlinkedPass> {
     fn from(value: ast::Stmt) -> Self {
         match value {
@@ -2234,17 +2691,18 @@ impl From<ast::Stmt> for Stmt<UnlinkedPass> {
             ast::Stmt::Pick(inner) => Self::Pick(inner.into()),
             ast::Stmt::Loop(ast::LoopBlock {
                 label,
-                kw: _,
+                kw,
                 kind,
                 block,
             }) => {
                 let label = label.map(Into::into);
                 let body = block.into();
                 match kind {
-                    ast::LoopKind::Loop => Self::Loop(LoopStmt { label, body }),
-                    ast::LoopKind::Cord => Self::Cord(CordStmt { label, body }),
+                    ast::LoopKind::Loop => Self::Loop(LoopStmt { label, kw, body }),
+                    ast::LoopKind::Cord => Self::Cord(CordStmt { label, kw, body }),
                     ast::LoopKind::Rep { pred } => Self::Rep(RepStmt {
                         label,
+                        kw,
                         pred: pred.into(),
                         body,
                     }),
@@ -2254,6 +2712,7 @@ impl From<ast::Stmt> for Stmt<UnlinkedPass> {
                         iter,
                     } => Self::For(ForStmt {
                         label,
+                        kw,
                         var: BindingPattern {
                             var: UnlinkedDecl {
                                 kind: ItemKind::Var,
@@ -2278,29 +2737,64 @@ impl From<ast::Stmt> for Stmt<UnlinkedPass> {
 #[derive(Debug, Walkable)]
 pub struct ExprStmt<S: HirPass>(pub Expr<S>);
 
+impl<S: HirPass> AstNode for ExprStmt<S> {
+    fn span(&self) -> RelSpan {
+        self.0.span()
+    }
+}
+
 impl From<ast::ExprStmt> for ExprStmt<UnlinkedPass> {
     fn from(ast::ExprStmt { expr, semi: _ }: ast::ExprStmt) -> Self {
         Self(expr.into())
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct IfStmt<S: HirPass> {
+    /// `if`
+    pub kw: RelSpan,
     pub pred: Expr<S>,
     pub then: BlockStmt<S>,
     pub or: Option<Box<BlockExpr<S>>>,
 }
 
+impl<S: HirPass> AstNode for IfStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        if let Some(or) = self.or.as_deref() {
+            or.span_end()
+        } else {
+            self.then.span_end()
+        }
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for IfStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = IfStmt<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, pred, then, or } = self;
+        let pred = pred.walk(visitor);
+        let then = then.walk(visitor);
+        let or = or.walk(visitor);
+        Ok(IfStmt {
+            kw,
+            pred: pred?,
+            then: then?,
+            or: or?,
+        })
+    }
+}
+
 impl From<ast::IfStmt> for IfStmt<UnlinkedPass> {
-    fn from(
-        ast::IfStmt {
-            kw: _,
-            pred,
-            then,
-            or,
-        }: ast::IfStmt,
-    ) -> Self {
+    fn from(ast::IfStmt { kw, pred, then, or }: ast::IfStmt) -> Self {
         Self {
+            kw,
             pred: pred.into(),
             then: then.into(),
             or: or.map(|x| Box::new((*x).into())),
@@ -2314,25 +2808,69 @@ impl From<ast::OrStmt> for BlockExpr<UnlinkedPass> {
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct PickExpr<S: HirPass> {
+    /// `pick`
+    pub kw: RelSpan,
     pub expr: Expr<S>,
+    /// `{`
+    pub open: RelSpan,
     pub arms: Box<[PickArm<S>]>,
+    /// `}`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for PickExpr<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for PickExpr<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = PickExpr<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            expr,
+            open,
+            arms,
+            close,
+        } = self;
+        let expr = expr.walk(visitor);
+        let arms = arms.walk(visitor);
+        Ok(PickExpr {
+            kw,
+            expr: expr?,
+            open,
+            arms: arms?,
+            close,
+        })
+    }
 }
 
 impl From<ast::PickStmt> for PickExpr<UnlinkedPass> {
     fn from(
         ast::PickStmt {
-            kw: _,
+            kw,
             expr,
-            open: _,
+            open,
             arms,
-            close: _,
+            close,
         }: ast::PickStmt,
     ) -> Self {
         Self {
+            kw,
             expr: expr.into(),
+            open,
             arms: convert_iter(arms),
+            close,
         }
     }
 }
@@ -2355,6 +2893,12 @@ impl From<ast::PickArm> for PickArm<UnlinkedPass> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
 pub struct UnlinkedLabel(pub RelSpan);
 
+impl AstNode for UnlinkedLabel {
+    fn span(&self) -> RelSpan {
+        self.0
+    }
+}
+
 impl From<ast::Label> for UnlinkedLabel {
     fn from(ast::Label { dot: _, name }: ast::Label) -> Self {
         Self(name)
@@ -2368,12 +2912,37 @@ impl From<ast::ScopeLabel> for UnlinkedLabel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
-pub struct LinkedLabel(pub LabelId);
+pub struct LinkedLabel {
+    pub name: RelSpan,
+    pub id: LabelId,
+}
+
+impl AstNode for LinkedLabel {
+    fn span(&self) -> RelSpan {
+        self.name
+    }
+}
 
 #[derive(Debug)]
 pub struct LoopStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
+    /// `loop`
+    pub kw: RelSpan,
     pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for LoopStmt<S> {
+    fn span_start(&self) -> uspan {
+        if let Some(label) = &self.label {
+            label.span_start()
+        } else {
+            self.kw.start
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        self.body.span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for LoopStmt<S>
@@ -2383,30 +2952,36 @@ where
     type Output = LoopStmt<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, body } = self;
-        // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
-        let (label, body) = {
-            let BlockStmt { decls, out } = body;
-            visitor.push_scope();
-            let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let body = Ok(BlockStmt {
-                decls: decls.walk(visitor)?,
-                out: out.walk(visitor)?,
-            });
-            visitor.pop_scope();
-            (label, body)
-        };
-        Ok(LoopStmt {
-            label: label?,
-            body: body?,
-        })
+        let Self { label, kw, body } = self;
+        let (label, body, ()) = body.walk_scoped(
+            visitor,
+            |visitor| label.map(|x| visitor.visit_label_dcl(x)).transpose(),
+            |_| Ok(()),
+        )?;
+        Ok(LoopStmt { label, kw, body })
     }
 }
 
 #[derive(Debug)]
 pub struct CordStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
+    /// `cord`
+    pub kw: RelSpan,
     pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for CordStmt<S> {
+    fn span_start(&self) -> uspan {
+        if let Some(label) = &self.label {
+            label.span_start()
+        } else {
+            self.kw.start
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        self.body.span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for CordStmt<S>
@@ -2416,31 +2991,37 @@ where
     type Output = CordStmt<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, body } = self;
-        // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
-        let (label, body) = {
-            let BlockStmt { decls, out } = body;
-            visitor.push_scope();
-            let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let body = Ok(BlockStmt {
-                decls: decls.walk(visitor)?,
-                out: out.walk(visitor)?,
-            });
-            visitor.pop_scope();
-            (label, body)
-        };
-        Ok(CordStmt {
-            label: label?,
-            body: body?,
-        })
+        let Self { label, kw, body } = self;
+        let (label, body, ()) = body.walk_scoped(
+            visitor,
+            |visitor| label.map(|x| visitor.visit_label_dcl(x)).transpose(),
+            |_| Ok(()),
+        )?;
+        Ok(CordStmt { label, kw, body })
     }
 }
 
 #[derive(Debug)]
 pub struct RepStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
+    /// `rep`
+    pub kw: RelSpan,
     pub pred: Expr<S>,
     pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for RepStmt<S> {
+    fn span_start(&self) -> uspan {
+        if let Some(label) = &self.label {
+            label.span_start()
+        } else {
+            self.kw.start
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        self.body.span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for RepStmt<S>
@@ -2450,12 +3031,18 @@ where
     type Output = RepStmt<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, pred, body } = self;
+        let Self {
+            label,
+            kw,
+            pred,
+            body,
+        } = self;
         let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
         let pred = pred.walk(visitor);
         let body = body.walk(visitor);
         Ok(RepStmt {
             label: label?,
+            kw,
             pred: pred?,
             body: body?,
         })
@@ -2465,9 +3052,25 @@ where
 #[derive(Debug)]
 pub struct ForStmt<S: HirPass> {
     pub label: Option<S::LabelDcl>,
+    /// `for`
+    pub kw: RelSpan,
     pub var: BindingPattern<S>,
     pub iter: Expr<S>,
     pub body: BlockStmt<S>,
+}
+
+impl<S: HirPass> AstNode for ForStmt<S> {
+    fn span_start(&self) -> uspan {
+        if let Some(label) = &self.label {
+            label.span_start()
+        } else {
+            self.kw.start
+        }
+    }
+
+    fn span_end(&self) -> uspan {
+        self.body.span_end()
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for ForStmt<S>
@@ -2478,57 +3081,92 @@ where
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
+            kw,
             label,
             var,
             iter,
             body,
         } = self;
         let iter = iter.walk(visitor);
-        // HACK: inlined from BlockStmt so that `label` can be within the scope of the block
-        let (label, var, body) = {
-            let BlockStmt { decls, out } = body;
-            visitor.push_scope();
-            let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
-            let var = var.walk(visitor);
-            let body = Ok(BlockStmt {
-                decls: decls.walk(visitor)?,
-                out: out.walk(visitor)?,
-            });
-            visitor.pop_scope();
-            (label, var, body)
-        };
+        let ((label, var), body, ()) = body.walk_scoped(
+            visitor,
+            |visitor| {
+                let label = label.map(|x| visitor.visit_label_dcl(x)).transpose();
+                let var = var.walk(visitor);
+                Ok((label?, var?))
+            },
+            |_| Ok(()),
+        )?;
         Ok(ForStmt {
-            label: label?,
-            var: var?,
+            kw,
+            label,
+            var,
             iter: iter?,
-            body: body?,
+            body,
         })
     }
 }
 
-#[derive(Debug, Walkable)]
+#[derive(Debug)]
 pub struct GiveStmt<S: HirPass> {
+    pub kw: RelSpan,
     pub expr: Option<Expr<S>>,
+    pub semi: RelSpan,
+}
+
+impl<S: HirPass> AstNode for GiveStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.semi.end
+    }
+}
+
+impl<V, S: HirPass> TreeWalk<V, S> for GiveStmt<S>
+where
+    V: ?Sized + Visitor<S>,
+{
+    type Output = GiveStmt<V::Output>;
+    fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, expr, semi } = self;
+        let expr = expr.walk(visitor);
+        Ok(GiveStmt {
+            kw,
+            expr: expr?,
+            semi,
+        })
+    }
 }
 
 impl From<ast::GiveStmt> for GiveStmt<UnlinkedPass> {
-    fn from(
-        ast::GiveStmt {
-            kw: _,
-            value,
-            semi: _,
-        }: ast::GiveStmt,
-    ) -> Self {
+    fn from(ast::GiveStmt { kw, value, semi }: ast::GiveStmt) -> Self {
         Self {
+            kw,
             expr: value.map(Into::into),
+            semi,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct FailStmt<S: HirPass> {
-    pub span: RelSpan,
+    /// `fail`
+    pub kw: RelSpan,
     pub expr: Option<Expr<S>>,
+    /// `;`
+    pub semi: RelSpan,
+}
+
+impl<S: HirPass> AstNode for FailStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.semi.end
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for FailStmt<S>
@@ -2536,32 +3174,47 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = FailStmt<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { span, expr } = self;
+        let Self { kw, expr, semi } = self;
         let expr = expr.walk(visitor);
-        Ok(FailStmt { span, expr: expr? })
+        Ok(FailStmt {
+            kw,
+            expr: expr?,
+            semi,
+        })
     }
 }
 
 impl From<ast::FailStmt> for FailStmt<UnlinkedPass> {
     fn from(stmt: ast::FailStmt) -> Self {
-        let span = stmt.span();
-        let ast::FailStmt {
-            kw: _,
-            value,
-            semi: _,
-        } = stmt;
+        let ast::FailStmt { kw, value, semi } = stmt;
         Self {
-            span,
+            kw,
             expr: value.map(Into::into),
+            semi,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct DoneStmt<S: HirPass> {
+    /// `done`
+    pub kw: RelSpan,
     pub label: Option<S::LabelRef>,
     pub expr: Option<Expr<S>>,
+    /// `;`
+    pub semi: RelSpan,
+}
+
+impl<S: HirPass> AstNode for DoneStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.semi.end
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for DoneStmt<S>
@@ -2571,12 +3224,19 @@ where
     type Output = DoneStmt<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, expr } = self;
+        let Self {
+            kw,
+            label,
+            expr,
+            semi,
+        } = self;
         let label = label.map(|x| visitor.visit_label_ref(x)).transpose();
         let expr = expr.walk(visitor);
         Ok(DoneStmt {
+            kw,
             label: label?,
             expr: expr?,
+            semi,
         })
     }
 }
@@ -2584,22 +3244,38 @@ where
 impl From<ast::DoneStmt> for DoneStmt<UnlinkedPass> {
     fn from(
         ast::DoneStmt {
-            kw: _,
+            kw,
             label,
             value,
-            semi: _,
+            semi,
         }: ast::DoneStmt,
     ) -> Self {
         Self {
+            kw,
             label: label.map(Into::into),
             expr: value.map(Into::into),
+            semi,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct SkipStmt<S: HirPass> {
+    /// `skip`/`redo`
+    pub kw: RelSpan,
     pub label: Option<S::LabelRef>,
+    /// `;`
+    pub semi: RelSpan,
+}
+
+impl<S: HirPass> AstNode for SkipStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.kw.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.semi.end
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for SkipStmt<S>
@@ -2609,9 +3285,13 @@ where
     type Output = SkipStmt<V::Output>;
 
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label } = self;
+        let Self { kw, label, semi } = self;
         let label = label.map(|x| visitor.visit_label_ref(x)).transpose();
-        Ok(SkipStmt { label: label? })
+        Ok(SkipStmt {
+            kw,
+            label: label?,
+            semi,
+        })
     }
 }
 
@@ -2619,21 +3299,37 @@ impl From<ast::SkipStmt> for SkipStmt<UnlinkedPass> {
     fn from(
         ast::SkipStmt {
             kw: _,
-            kw_span: _,
+            kw_span,
             label,
-            semi: _,
+            semi,
         }: ast::SkipStmt,
     ) -> Self {
         Self {
+            kw: kw_span,
             label: label.map(Into::into),
+            semi,
         }
     }
 }
 
 #[derive(Debug)]
 pub struct BlockStmt<S: HirPass> {
+    /// `{`
+    pub open: RelSpan,
     pub decls: VecDeque<Decl<S>>,
     pub out: Option<Box<Expr<S>>>,
+    /// `}`
+    pub close: RelSpan,
+}
+
+impl<S: HirPass> AstNode for BlockStmt<S> {
+    fn span_start(&self) -> uspan {
+        self.open.start
+    }
+
+    fn span_end(&self) -> uspan {
+        self.close.end
+    }
 }
 
 impl<V, S: HirPass> TreeWalk<V, S> for BlockStmt<S>
@@ -2641,30 +3337,64 @@ where
     V: ?Sized + Visitor<S>,
 {
     type Output = BlockStmt<V::Output>;
+
     fn walk(self, visitor: &mut V) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { decls, out } = self;
-        visitor.push_scope();
-        let res = Ok(BlockStmt {
-            decls: decls.walk(visitor)?,
-            out: out.walk(visitor)?,
-        });
-        visitor.pop_scope();
-        res
+        self.walk_scoped(visitor, |_| Ok(()), |_| Ok(()))
+            .map(|((), x, ())| x)
+    }
+}
+
+impl<S: HirPass> BlockStmt<S> {
+    fn walk_scoped<V, T, U, F, G>(
+        self,
+        visitor: &mut V,
+        before: F,
+        after: G,
+    ) -> Result<(T, BlockStmt<V::Output>, U), CheckDiagnostics>
+    where
+        V: ?Sized + Visitor<S>,
+        F: FnOnce(&mut V) -> Result<T, CheckDiagnostics>,
+        G: FnOnce(&mut V) -> Result<U, CheckDiagnostics>,
+    {
+        visitor.with_scope(|visitor| {
+            let Self {
+                open,
+                decls,
+                out,
+                close,
+            } = self;
+            let a = before(visitor);
+            let decls = decls.walk(visitor);
+            let out = out.walk(visitor);
+            let b = after(visitor);
+            Ok((
+                a?,
+                BlockStmt {
+                    open,
+                    decls: decls?,
+                    out: out?,
+                    close,
+                },
+                b?,
+            ))
+        })
     }
 }
 
 impl From<ast::BlockStmt> for BlockStmt<UnlinkedPass> {
     fn from(
         ast::BlockStmt {
-            open: _,
+            open,
             body,
             out,
-            close: _,
+            close,
         }: ast::BlockStmt,
     ) -> Self {
         Self {
+            open,
             decls: convert_iter(body),
             out: out.map(|x| Box::new((*x).into())),
+            close,
         }
     }
 }

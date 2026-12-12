@@ -1,6 +1,15 @@
 use crate::{
     analyzer::{
-        scope::hir::{self, HirPass, TreeWalk as _, UnlinkedPass},
+        scope::{
+            hir::{self, UnlinkedPass},
+            visitor::{
+                self, HirPass, IgnoreItemDcl, IgnoreItemRef, IgnoreLabelDcl, IgnoreLabelRef,
+                IgnoreLiteral, IgnoreModDcl, IgnoreScope, IgnoreTypeRef, IgnoreVarDcl,
+                IgnoreVarRef, ItemDclVisitor, ItemRefVisitor, LabelDclVisitor, LabelRefVisitor,
+                LiteralVisitor, ModDclVisitor, ScopeVisitor, TreeWalk as _, TypeRefVisitor,
+                VarDclVisitor, Visitor,
+            },
+        },
         static_env::{
             ModId,
             scope::{ItemKind, ScopeEnvironment},
@@ -53,7 +62,7 @@ pub struct DeclModVisitor<'env, 'src, 'err> {
     mapping: BTreeMap<String, ModId>,
 }
 
-impl hir::Visitor<UnlinkedPass> for DeclModVisitor<'_, '_, '_> {
+impl Visitor<UnlinkedPass> for DeclModVisitor<'_, '_, '_> {
     type Output = PostDeclModPass;
 }
 
@@ -80,7 +89,7 @@ impl<'env, 'src, 'err> DeclModVisitor<'env, 'src, 'err> {
     }
 }
 
-impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
+impl ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
     type Value = hir::LinkedMod;
 
     fn visit_mod_dcl(&mut self, x: hir::UnlinkedMod) -> Result<Self::Value, CheckDiagnostics> {
@@ -93,11 +102,11 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
         self.env.decl_submodule(self.id, subname.to_owned(), decl)
             .map(|subid| {
                 let existing = self.mapping.insert(subname.to_owned(), subid);
-                assert_eq!(
+                debug_assert_eq!(
                     existing, None,
                     "mapping should be a subset of env submodules, error should have been produced by decl_submodule"
                 );
-                hir::LinkedMod(subid)
+                hir::LinkedMod { ident: decl.name, id: subid }
             })
             .map_err(|e| {
                 use crate::analyzer::static_env::scope::CreateSubmoduleError;
@@ -133,16 +142,16 @@ impl hir::ModDclVisitor<hir::UnlinkedMod> for DeclModVisitor<'_, '_, '_> {
     }
 }
 
-// impl<T> hir::IgnoreModDcl<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemDcl<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemRef<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreVarDcl<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreVarRef<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreTypeRef<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelDcl<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelRef<T> for DeclModVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLiteral<T> for DeclModVisitor<'_, '_, '_> {}
-impl hir::IgnoreScope for DeclModVisitor<'_, '_, '_> {}
+// impl<T> IgnoreModDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreVarDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreVarRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreTypeRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelDcl<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelRef<T> for DeclModVisitor<'_, '_, '_> {}
+impl<T> IgnoreLiteral<T> for DeclModVisitor<'_, '_, '_> {}
+impl IgnoreScope for DeclModVisitor<'_, '_, '_> {}
 
 #[derive(Debug)]
 pub struct PostDeclPass;
@@ -190,11 +199,11 @@ impl<'env, 'src, 'err> DeclVisitor<'env, 'src, 'err> {
     }
 }
 
-impl hir::Visitor<PostDeclModPass> for DeclVisitor<'_, '_, '_> {
+impl Visitor<PostDeclModPass> for DeclVisitor<'_, '_, '_> {
     type Output = PostDeclPass;
 }
 
-impl hir::ScopeVisitor for DeclVisitor<'_, '_, '_> {
+impl ScopeVisitor for DeclVisitor<'_, '_, '_> {
     fn push_layer(&mut self) {
         self.env[self.mod_id].push_layer();
     }
@@ -216,7 +225,7 @@ impl hir::ScopeVisitor for DeclVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
+impl ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
     type Value = hir::LinkedDecl;
 
     fn visit_item_dcl(&mut self, x: hir::UnlinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
@@ -225,7 +234,7 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
         self
             .env
             .decl_item(self.mod_id, self.source[ident].to_owned(), kind, ident)
-            .map(hir::LinkedDecl)
+            .map(|id| hir::LinkedDecl { ident: ident.rel, id })
             .map_err(|e| {
                 self.diagnostics.push(Diagnostic::new(
                     ident,
@@ -247,31 +256,31 @@ impl hir::ItemDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::VarDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
+impl VarDclVisitor<hir::UnlinkedDecl> for DeclVisitor<'_, '_, '_> {
     type Value = hir::LinkedDecl;
 
     fn visit_var_dcl(&mut self, x: hir::UnlinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
         let hir::UnlinkedDecl { kind, ident } = x;
         let ident = ident.within_file(self.file);
-        Ok(hir::LinkedDecl(self.env.decl_var(
-            self.mod_id,
-            self.source[ident].to_owned(),
-            kind,
-            ident,
-        )))
+        Ok(hir::LinkedDecl {
+            ident: ident.rel,
+            id: self
+                .env
+                .decl_var(self.mod_id, self.source[ident].to_owned(), kind, ident),
+        })
     }
 }
 
-impl<T> hir::IgnoreModDcl<T> for DeclVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreItemDcl<T> for DeclVisitor<'_, '_, '_, > {}
-impl<T> hir::IgnoreItemRef<T> for DeclVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreVarDcl<T> for DeclVisitor<'_, '_, '_, > {}
-impl<T> hir::IgnoreVarRef<T> for DeclVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreTypeRef<T> for DeclVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelDcl<T> for DeclVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelRef<T> for DeclVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLiteral<T> for DeclVisitor<'_, '_, '_> {}
-// impl hir::IgnoreScope for DeclVisitor<'_, '_, '_> {}
+impl<T> IgnoreModDcl<T> for DeclVisitor<'_, '_, '_> {}
+// impl<T> IgnoreItemDcl<T> for DeclVisitor<'_, '_, '_, > {}
+impl<T> IgnoreItemRef<T> for DeclVisitor<'_, '_, '_> {}
+// impl<T> IgnoreVarDcl<T> for DeclVisitor<'_, '_, '_, > {}
+impl<T> IgnoreVarRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> IgnoreTypeRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelDcl<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelRef<T> for DeclVisitor<'_, '_, '_> {}
+impl<T> IgnoreLiteral<T> for DeclVisitor<'_, '_, '_> {}
+// impl IgnoreScope for DeclVisitor<'_, '_, '_> {}
 
 #[derive(Debug)]
 pub struct PostVarRefPass;
@@ -384,7 +393,7 @@ impl<'env, 'src, 'err> VarRefVisitor<'env, 'src, 'err> {
     }
 }
 
-impl hir::Visitor<PostDeclPass> for VarRefVisitor<'_, '_, '_> {
+impl Visitor<PostDeclPass> for VarRefVisitor<'_, '_, '_> {
     type Output = PostVarRefPass;
 
     fn visit_seq_dcl(
@@ -397,7 +406,7 @@ impl hir::Visitor<PostDeclPass> for VarRefVisitor<'_, '_, '_> {
 }
 
 // rebuild scope
-impl hir::ScopeVisitor for VarRefVisitor<'_, '_, '_> {
+impl ScopeVisitor for VarRefVisitor<'_, '_, '_> {
     fn push_layer(&mut self) {
         self.env[self.mod_id].push_layer();
     }
@@ -420,14 +429,18 @@ impl hir::ScopeVisitor for VarRefVisitor<'_, '_, '_> {
 }
 
 // needed to rebuild scope visibility, does not actually modify the tree
-impl hir::ItemDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
+impl ItemDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedDecl;
 
     fn visit_item_dcl(&mut self, x: hir::LinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
-        let hir::LinkedDecl(id) = x;
-        let ident = self.env.get_decl(id).expect(
-            "all IDs in the HIR should be valid if there were no errors during the declaration pass",
-        ).decl;
+        let hir::LinkedDecl { ident, id } = x;
+        let ident = ident.within_file(self.file);
+        if cfg!(debug_assertions) {
+            let decl_ident = self.env.get_decl(id).expect(
+                "all IDs in the HIR should be valid if there were no errors during the declaration pass",
+            ).decl;
+            debug_assert_eq!(ident, decl_ident, "should match declaration");
+        }
         let name = self.source[ident].to_owned();
         // important: `env.decl_*()` actually produces a new item ID, `env[self.mod_id].decl_*()` only pushes an ID to the scope!
         let res = self.env[self.mod_id].decl_item(name, id);
@@ -441,14 +454,18 @@ impl hir::ItemDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
 }
 
 // needed to rebuild scope visibility, does not actually modify the tree
-impl hir::VarDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
+impl VarDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedDecl;
 
     fn visit_var_dcl(&mut self, x: hir::LinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
-        let hir::LinkedDecl(id) = x;
-        let ident = self.env.get_decl(id).expect(
-            "all IDs in the HIR should be valid if there were no errors during the declaration pass",
-        ).decl;
+        let hir::LinkedDecl { ident, id } = x;
+        let ident = ident.within_file(self.file);
+        if cfg!(debug_assertions) {
+            let decl_ident = self.env.get_decl(id).expect(
+                "all IDs in the HIR should be valid if there were no errors during the declaration pass",
+            ).decl;
+            debug_assert_eq!(ident, decl_ident, "should match declaration");
+        }
         let name = self.source[ident].to_owned();
         // important: `env.decl_*()` actually produces a new item ID, `env[self.mod_id].decl_*()` only pushes an ID to the scope!
         self.env[self.mod_id].decl_var(name, id);
@@ -457,7 +474,7 @@ impl hir::VarDclVisitor<hir::LinkedDecl> for VarRefVisitor<'_, '_, '_> {
 }
 
 // TODO: items can be things other than variables!!
-impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
+impl ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedVar;
 
     fn visit_item_ref(&mut self, x: hir::UnlinkedVar) -> Result<Self::Value, CheckDiagnostics> {
@@ -486,7 +503,7 @@ impl hir::ItemRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
+impl visitor::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedVar;
 
     fn visit_var_ref(&mut self, x: hir::UnlinkedVar) -> Result<Self::Value, CheckDiagnostics> {
@@ -503,7 +520,7 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
             .lookup_var(name)
             .next()
             .inspect(|&id| {
-                assert!(
+                debug_assert!(
                     self.env
                         .get_decl(id)
                         .expect("lookup should return a valid ID")
@@ -520,7 +537,7 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
                         .get_decl(id)
                         .expect("lookup item should return a valid ID")
                         .kind;
-                    assert!(!kind.is_data(), "found a data item with lookup_item that wasn't found with lookup_var: {kind:?}");
+                    debug_assert!(!kind.is_data(), "found a data item with lookup_item that wasn't found with lookup_var: {kind:?}");
                     matches!(kind, ItemKind::Fun)
                 })
             })
@@ -533,7 +550,7 @@ impl hir::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
+impl TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedTypename;
 
     fn visit_type_ref(
@@ -560,7 +577,10 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
                         .kind
                         .is_type()
                 })
-                .map(hir::LinkedTypename)
+                .map(|id| hir::LinkedTypename {
+                    ident: ident.rel,
+                    id,
+                })
                 .ok_or_else(|| {
                     self.diagnostics
                         .push(Diagnostic::new(ident, DiagnosticKind::UnknownType));
@@ -572,7 +592,7 @@ impl hir::TypeRefVisitor<hir::UnlinkedTypename> for VarRefVisitor<'_, '_, '_> {
     }
 }
 
-impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
+impl LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedLabel;
 
     fn visit_label_dcl(&mut self, x: hir::UnlinkedLabel) -> Result<Self::Value, CheckDiagnostics> {
@@ -610,11 +630,11 @@ impl hir::LabelDclVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
                 },
             ));
         }
-        Ok(hir::LinkedLabel(id))
+        Ok(hir::LinkedLabel { name: span.rel, id })
     }
 }
 
-impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
+impl LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
     type Value = hir::LinkedLabel;
 
     fn visit_label_ref(&mut self, x: hir::UnlinkedLabel) -> Result<Self::Value, CheckDiagnostics> {
@@ -624,7 +644,7 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
         self.env[self.mod_id]
             .lookup_label(name)
             .inspect(|&id| {
-                assert!(
+                debug_assert!(
                     self.env
                         .get_decl(id)
                         .expect("lookup should return valid ID")
@@ -633,7 +653,7 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
                     "lookup_label should return label ID"
                 );
             })
-            .map(hir::LinkedLabel)
+            .map(|id| hir::LinkedLabel { name: span.rel, id })
             .ok_or_else(|| {
                 self.diagnostics
                     .push(Diagnostic::new(span, DiagnosticKind::UnknownLabel));
@@ -642,16 +662,16 @@ impl hir::LabelRefVisitor<hir::UnlinkedLabel> for VarRefVisitor<'_, '_, '_> {
     }
 }
 
-impl<T> hir::IgnoreModDcl<T> for VarRefVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreItemDcl<T> for VarRefVisitor<'_, '_, '_, > {}
-// impl<T> hir::IgnoreItemRef<T> for VarRefVisitor<'_, '_, '_, > {}
-// impl<T> hir::IgnoreVarDcl<T> for VarRefVisitor<'_, '_, '_, > {}
-// impl<T> hir::IgnoreVarRef<T> for VarRefVisitor<'_, '_, '_, > {}
-// impl<T> hir::IgnoreTypeRef<T> for VarRefVisitor<'_, '_, '_, > {}
-// impl<T> hir::IgnoreLabelDcl<T> for VarRefVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreLabelRef<T> for VarRefVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLiteral<T> for VarRefVisitor<'_, '_, '_> {}
-// impl hir::IgnoreScope for VarRefVisitor<'_, '_, '_> {}
+impl<T> IgnoreModDcl<T> for VarRefVisitor<'_, '_, '_> {}
+// impl<T> IgnoreItemDcl<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> IgnoreItemRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> IgnoreVarDcl<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> IgnoreVarRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> IgnoreTypeRef<T> for VarRefVisitor<'_, '_, '_, > {}
+// impl<T> IgnoreLabelDcl<T> for VarRefVisitor<'_, '_, '_> {}
+// impl<T> IgnoreLabelRef<T> for VarRefVisitor<'_, '_, '_> {}
+impl<T> IgnoreLiteral<T> for VarRefVisitor<'_, '_, '_> {}
+// impl IgnoreScope for VarRefVisitor<'_, '_, '_> {}
 
 /// Determines the positions of variable IDs relative to the current layer
 pub struct StackVisitor<'env, 'src, 'err> {
@@ -680,31 +700,32 @@ impl<'env, 'src, 'err> StackVisitor<'env, 'src, 'err> {
     }
 }
 
-impl hir::Visitor<PostVarRefPass> for StackVisitor<'_, '_, '_> {
+impl Visitor<PostVarRefPass> for StackVisitor<'_, '_, '_> {
     type Output = PostVarRefPass;
 }
 
-impl<T> hir::IgnoreModDcl<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemDcl<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemRef<T> for StackVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreVarDcl<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreVarRef<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreTypeRef<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelDcl<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelRef<T> for StackVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLiteral<T> for StackVisitor<'_, '_, '_> {}
-// impl hir::IgnoreScope for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreModDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemRef<T> for StackVisitor<'_, '_, '_> {}
+// impl<T> IgnoreVarDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreVarRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreTypeRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelDcl<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelRef<T> for StackVisitor<'_, '_, '_> {}
+impl<T> IgnoreLiteral<T> for StackVisitor<'_, '_, '_> {}
+// impl IgnoreScope for StackVisitor<'_, '_, '_> {}
 
-impl hir::VarDclVisitor<hir::LinkedDecl> for StackVisitor<'_, '_, '_> {
+impl VarDclVisitor<hir::LinkedDecl> for StackVisitor<'_, '_, '_> {
     type Value = hir::LinkedDecl;
 
     fn visit_var_dcl(&mut self, x: hir::LinkedDecl) -> Result<Self::Value, CheckDiagnostics> {
-        self.env.decl_item(x.0);
+        let hir::LinkedDecl { ident: _, id } = x;
+        self.env.decl_item(id);
         Ok(x)
     }
 }
 
-impl hir::ScopeVisitor for StackVisitor<'_, '_, '_> {
+impl ScopeVisitor for StackVisitor<'_, '_, '_> {
     fn push_layer(&mut self) {
         self.env.push_layer();
     }
@@ -748,11 +769,11 @@ impl<'env, 'src, 'err> LitVisitor<'env, 'src, 'err> {
     }
 }
 
-impl hir::Visitor<PostVarRefPass> for LitVisitor<'_, '_, '_> {
+impl Visitor<PostVarRefPass> for LitVisitor<'_, '_, '_> {
     type Output = hir::FinalPass;
 }
 
-impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
+impl LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
     type Value = hir::LinkedLiteral;
 
     fn visit_literal(&mut self, x: hir::UnlinkedLiteral) -> Result<Self::Value, CheckDiagnostics> {
@@ -860,13 +881,13 @@ impl hir::LiteralVisitor<hir::UnlinkedLiteral> for LitVisitor<'_, '_, '_> {
     }
 }
 
-impl<T> hir::IgnoreModDcl<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemDcl<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreItemRef<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreVarDcl<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreVarRef<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreTypeRef<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelDcl<T> for LitVisitor<'_, '_, '_> {}
-impl<T> hir::IgnoreLabelRef<T> for LitVisitor<'_, '_, '_> {}
-// impl<T> hir::IgnoreLiteral<T> for LitVisitor<'_, '_, '_> {}
-impl hir::IgnoreScope for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreModDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreItemRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreVarDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreVarRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreTypeRef<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelDcl<T> for LitVisitor<'_, '_, '_> {}
+impl<T> IgnoreLabelRef<T> for LitVisitor<'_, '_, '_> {}
+// impl<T> IgnoreLiteral<T> for LitVisitor<'_, '_, '_> {}
+impl IgnoreScope for LitVisitor<'_, '_, '_> {}

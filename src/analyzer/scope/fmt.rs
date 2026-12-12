@@ -10,7 +10,10 @@
 use crate::{
     SYNTAX_STYLE_ANSI,
     analyzer::{
-        scope::hir::{self, HirUnit},
+        scope::{
+            hir::{self, HirUnit},
+            visitor::HirPass,
+        },
         static_env::{
             ItemId, ModId,
             scope::{Item, ScopeEnvironment, ScopeId},
@@ -201,13 +204,13 @@ impl<T: ?Sized + HirDisplay> HirDisplay for &T {
 }
 
 #[derive(Clone, Copy)]
-pub struct DisplayHir<'env, 'hir, 'src, S: hir::HirPass> {
+pub struct DisplayHir<'env, 'hir, 'src, S: HirPass> {
     pub source: &'src SourceMap,
     pub env: &'env ScopeEnvironment,
     pub hir: &'hir HirUnit<S>,
 }
 
-impl<S: hir::HirPass> fmt::Display for DisplayHir<'_, '_, '_, S> {
+impl<S: HirPass> fmt::Display for DisplayHir<'_, '_, '_, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.hir.fmt(self.source, self.hir.file, self.env, f)
     }
@@ -285,7 +288,7 @@ impl HirDisplay for ModId {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::TypeExpr<S> {
+impl<S: HirPass> HirDisplay for hir::TypeExpr<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -329,7 +332,20 @@ impl HirDisplay for hir::PrimitiveType {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::GenericParam<S> {
+impl HirDisplay for hir::Primitive {
+    fn fmt(
+        &self,
+        source: &SourceMap,
+        file: FileId,
+        env: &ScopeEnvironment,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        let Self { kind, span: _ } = self;
+        kind.fmt(source, file, env, f)
+    }
+}
+
+impl<S: HirPass> HirDisplay for hir::GenericParam<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -343,7 +359,7 @@ impl<S: hir::HirPass> HirDisplay for hir::GenericParam<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::GenericParams<S> {
+impl<S: HirPass> HirDisplay for hir::GenericParams<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -366,7 +382,7 @@ impl<S: hir::HirPass> HirDisplay for hir::GenericParams<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::GenericArgs<S> {
+impl<S: HirPass> HirDisplay for hir::GenericArgs<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -374,22 +390,26 @@ impl<S: hir::HirPass> HirDisplay for hir::GenericArgs<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(params) = self;
+        let Self {
+            open: _,
+            list,
+            close: _,
+        } = self;
         f.write_str("<")?;
         let mut has_prev = false;
-        for param in params {
+        for item in list {
             if has_prev {
                 f.write_str(", ")?;
             } else {
                 has_prev = true;
             }
-            param.fmt(source, file, env, f)?;
+            item.fmt(source, file, env, f)?;
         }
         f.write_str(">")
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::TypeInstance<S> {
+impl<S: HirPass> HirDisplay for hir::TypeInstance<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -406,7 +426,7 @@ impl<S: hir::HirPass> HirDisplay for hir::TypeInstance<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::FallType<S> {
+impl<S: HirPass> HirDisplay for hir::FallType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -414,7 +434,11 @@ impl<S: hir::HirPass> HirDisplay for hir::FallType<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { then_ty, ty } = self;
+        let Self {
+            then_ty,
+            ty,
+            ty_span: _,
+        } = self;
         then_ty.fmt(source, file, env, f)?;
         write!(f, " | ")?;
         f.write_str(match ty {
@@ -425,7 +449,7 @@ impl<S: hir::HirPass> HirDisplay for hir::FallType<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::RefType<S> {
+impl<S: HirPass> HirDisplay for hir::RefType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -433,13 +457,13 @@ impl<S: hir::HirPass> HirDisplay for hir::RefType<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { ty } = self;
+        let Self { sym: _, ty } = self;
         f.write_str("@")?;
         ty.fmt(source, file, env, f)
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ViewType<S> {
+impl<S: HirPass> HirDisplay for hir::ViewType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -447,7 +471,12 @@ impl<S: hir::HirPass> HirDisplay for hir::ViewType<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { item, count } = self;
+        let Self {
+            open: _,
+            item,
+            count,
+            close: _,
+        } = self;
         f.write_str("[")?;
         item.fmt(source, file, env, f)?;
         if let Some(count) = &count {
@@ -458,7 +487,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ViewType<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::AssocType<S> {
+impl<S: HirPass> HirDisplay for hir::AssocType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -473,7 +502,7 @@ impl<S: hir::HirPass> HirDisplay for hir::AssocType<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::AssocTypeSource<S> {
+impl<S: HirPass> HirDisplay for hir::AssocTypeSource<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -493,7 +522,7 @@ impl<S: hir::HirPass> HirDisplay for hir::AssocTypeSource<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::HirUnit<S> {
+impl<S: HirPass> HirDisplay for hir::HirUnit<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -510,7 +539,7 @@ impl<S: hir::HirPass> HirDisplay for hir::HirUnit<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::SelfParam<S> {
+impl<S: HirPass> HirDisplay for hir::SelfParam<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -523,7 +552,7 @@ impl<S: hir::HirPass> HirDisplay for hir::SelfParam<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::FunParam<S> {
+impl<S: HirPass> HirDisplay for hir::FunParam<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -538,7 +567,7 @@ impl<S: hir::HirPass> HirDisplay for hir::FunParam<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::FunType<S> {
+impl<S: HirPass> HirDisplay for hir::FunType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -546,7 +575,13 @@ impl<S: hir::HirPass> HirDisplay for hir::FunType<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { params, ret } = self;
+        let Self {
+            kw: _,
+            open: _,
+            params,
+            close: _,
+            ret,
+        } = self;
         write!(f, "{}(", Keyword::Fun)?;
         let mut has_prev = false;
         for arg in params {
@@ -566,7 +601,7 @@ impl<S: hir::HirPass> HirDisplay for hir::FunType<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::OpaqueType<S> {
+impl<S: HirPass> HirDisplay for hir::OpaqueType<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -574,14 +609,14 @@ impl<S: hir::HirPass> HirDisplay for hir::OpaqueType<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(bound) = self;
+        let Self { sym: _, bound } = self;
         write!(f, ":( ")?;
         bound.fmt(source, file, env, f)?;
         f.write_str(" )")
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ComboBound<S> {
+impl<S: HirPass> HirDisplay for hir::ComboBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -604,7 +639,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ComboBound<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::NegativeBound<S> {
+impl<S: HirPass> HirDisplay for hir::NegativeBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -612,14 +647,14 @@ impl<S: hir::HirPass> HirDisplay for hir::NegativeBound<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(bound) = self;
+        let Self { sym: _, bound } = self;
         f.write_str("!(")?;
         bound.fmt(source, file, env, f)?;
         f.write_str(")")
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ExactTypeBound<S> {
+impl<S: HirPass> HirDisplay for hir::ExactTypeBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -627,13 +662,13 @@ impl<S: hir::HirPass> HirDisplay for hir::ExactTypeBound<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(ty) = self;
+        let Self { kw: _, ty } = self;
         write!(f, "{} ", Keyword::Only)?;
         ty.fmt(source, file, env, f)
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::MemberBound<S> {
+impl<S: HirPass> HirDisplay for hir::MemberBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -641,7 +676,7 @@ impl<S: hir::HirPass> HirDisplay for hir::MemberBound<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { member, req } = self;
+        let Self { kw: _, member, req } = self;
         write!(f, "{} ", Keyword::Has)?;
         f.write_str(&source[file][*member])?;
         if let Some(req) = req {
@@ -652,7 +687,7 @@ impl<S: hir::HirPass> HirDisplay for hir::MemberBound<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ShapeBound<S> {
+impl<S: HirPass> HirDisplay for hir::ShapeBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -678,7 +713,7 @@ impl HirDisplay for hir::OverloadBound {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ExprBound<S> {
+impl<S: HirPass> HirDisplay for hir::ExprBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -686,7 +721,11 @@ impl<S: hir::HirPass> HirDisplay for hir::ExprBound<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { param: name, expr } = self;
+        let Self {
+            kw: _,
+            param: name,
+            expr,
+        } = self;
         write!(f, "{} ", Keyword::For)?;
         name.fmt(source, file, env, f)?;
         f.write_str(": ")?;
@@ -694,7 +733,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ExprBound<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::TypeBound<S> {
+impl<S: HirPass> HirDisplay for hir::TypeBound<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -714,7 +753,7 @@ impl<S: hir::HirPass> HirDisplay for hir::TypeBound<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::TypeBoundClause<S> {
+impl<S: HirPass> HirDisplay for hir::TypeBoundClause<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -729,7 +768,7 @@ impl<S: hir::HirPass> HirDisplay for hir::TypeBoundClause<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::IffClause<S> {
+impl<S: HirPass> HirDisplay for hir::IffClause<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -746,7 +785,7 @@ impl<S: hir::HirPass> HirDisplay for hir::IffClause<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Decl<S> {
+impl<S: HirPass> HirDisplay for hir::Decl<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -769,7 +808,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Decl<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclMod<S> {
+impl<S: HirPass> HirDisplay for hir::DeclMod<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -784,7 +823,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclMod<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclOn<S> {
+impl<S: HirPass> HirDisplay for hir::DeclOn<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -823,7 +862,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclOn<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclFun<S> {
+impl<S: HirPass> HirDisplay for hir::DeclFun<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -875,7 +914,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclFun<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclRec<S> {
+impl<S: HirPass> HirDisplay for hir::DeclRec<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -898,7 +937,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclRec<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Field<S> {
+impl<S: HirPass> HirDisplay for hir::Field<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -914,7 +953,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Field<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclCat<S> {
+impl<S: HirPass> HirDisplay for hir::DeclCat<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -932,7 +971,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclCat<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Discriminant<S> {
+impl<S: HirPass> HirDisplay for hir::Discriminant<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -949,7 +988,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Discriminant<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclUni<S> {
+impl<S: HirPass> HirDisplay for hir::DeclUni<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -972,7 +1011,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclUni<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclLet<S> {
+impl<S: HirPass> HirDisplay for hir::DeclLet<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -995,7 +1034,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclLet<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclPvt<S> {
+impl<S: HirPass> HirDisplay for hir::DeclPvt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1016,7 +1055,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclPvt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DeclDfer<S> {
+impl<S: HirPass> HirDisplay for hir::DeclDfer<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1036,7 +1075,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DeclDfer<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Stmt<S> {
+impl<S: HirPass> HirDisplay for hir::Stmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1061,7 +1100,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Stmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ExprStmt<S> {
+impl<S: HirPass> HirDisplay for hir::ExprStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1075,7 +1114,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ExprStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Expr<S> {
+impl<S: HirPass> HirDisplay for hir::Expr<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1098,7 +1137,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Expr<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::BlockExpr<S> {
+impl<S: HirPass> HirDisplay for hir::BlockExpr<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1118,7 +1157,7 @@ impl<S: hir::HirPass> HirDisplay for hir::BlockExpr<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Binary<S> {
+impl<S: HirPass> HirDisplay for hir::Binary<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1136,7 +1175,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Binary<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Conversion<S> {
+impl<S: HirPass> HirDisplay for hir::Conversion<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1154,7 +1193,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Conversion<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Unary<S> {
+impl<S: HirPass> HirDisplay for hir::Unary<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1162,7 +1201,12 @@ impl<S: hir::HirPass> HirDisplay for hir::Unary<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { op, operand, side } = self;
+        let Self {
+            op,
+            op_span: _,
+            operand,
+            side,
+        } = self;
         f.write_str("(")?;
         match side {
             OpSide::Postfix => {
@@ -1178,7 +1222,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Unary<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Subscript<S> {
+impl<S: HirPass> HirDisplay for hir::Subscript<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1186,7 +1230,12 @@ impl<S: hir::HirPass> HirDisplay for hir::Subscript<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { arr, idx } = self;
+        let Self {
+            arr,
+            open: _,
+            idx,
+            close: _,
+        } = self;
         arr.fmt(source, file, env, f)?;
         f.write_str("[")?;
         idx.fmt(source, file, env, f)?;
@@ -1194,7 +1243,7 @@ impl<S: hir::HirPass> HirDisplay for hir::Subscript<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::FnCall<S> {
+impl<S: HirPass> HirDisplay for hir::FnCall<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1202,7 +1251,12 @@ impl<S: hir::HirPass> HirDisplay for hir::FnCall<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { fun, args } = self;
+        let Self {
+            fun,
+            open: _,
+            args,
+            close: _,
+        } = self;
         fun.fmt(source, file, env, f)?;
         f.write_str("(")?;
         let mut has_prev = false;
@@ -1238,7 +1292,7 @@ impl HirDisplay for hir::LinkedDecl {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(id) = self;
+        let Self { ident: _, id } = self;
         id.fmt(source, file, env, f)
     }
 }
@@ -1270,7 +1324,7 @@ impl HirDisplay for hir::LinkedMod {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(id) = self;
+        let Self { ident: _, id } = self;
         id.fmt(source, file, env, f)
     }
 }
@@ -1324,7 +1378,7 @@ impl HirDisplay for hir::LinkedLiteral {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::Sequence<S> {
+impl<S: HirPass> HirDisplay for hir::Sequence<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1332,7 +1386,11 @@ impl<S: hir::HirPass> HirDisplay for hir::Sequence<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { items } = self;
+        let Self {
+            open: _,
+            items,
+            close: _,
+        } = self;
         f.write_str("[")?;
         let mut has_prev = false;
         for item in items {
@@ -1419,12 +1477,12 @@ impl HirDisplay for hir::LinkedTypename {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(id) = self;
+        let Self { ident: _, id } = self;
         id.fmt(source, file, env, f)
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::IfStmt<S> {
+impl<S: HirPass> HirDisplay for hir::IfStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1432,7 +1490,12 @@ impl<S: hir::HirPass> HirDisplay for hir::IfStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { pred, then, or } = self;
+        let Self {
+            kw: _,
+            pred,
+            then,
+            or,
+        } = self;
         write!(f, "{} ", Keyword::If)?;
         pred.fmt(source, file, env, f)?;
         f.write_str(" ")?;
@@ -1445,7 +1508,7 @@ impl<S: hir::HirPass> HirDisplay for hir::IfStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::PickExpr<S> {
+impl<S: HirPass> HirDisplay for hir::PickExpr<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1453,7 +1516,13 @@ impl<S: hir::HirPass> HirDisplay for hir::PickExpr<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { expr, arms } = self;
+        let Self {
+            kw: _,
+            expr,
+            open: _,
+            arms,
+            close: _,
+        } = self;
         write!(f, "{} ", Keyword::Pick)?;
         expr.fmt(source, file, env, f)?;
         f.write_str(" ")?;
@@ -1461,7 +1530,7 @@ impl<S: hir::HirPass> HirDisplay for hir::PickExpr<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::PickArm<S> {
+impl<S: HirPass> HirDisplay for hir::PickArm<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1476,7 +1545,7 @@ impl<S: hir::HirPass> HirDisplay for hir::PickArm<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::PickPatternValue<S> {
+impl<S: HirPass> HirDisplay for hir::PickPatternValue<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1491,7 +1560,7 @@ impl<S: hir::HirPass> HirDisplay for hir::PickPatternValue<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::OrPattern<S> {
+impl<S: HirPass> HirDisplay for hir::OrPattern<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1513,7 +1582,7 @@ impl<S: hir::HirPass> HirDisplay for hir::OrPattern<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
+impl<S: HirPass> HirDisplay for hir::PickPattern<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1534,7 +1603,7 @@ impl<S: hir::HirPass> HirDisplay for hir::PickPattern<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::LoopStmt<S> {
+impl<S: HirPass> HirDisplay for hir::LoopStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1542,7 +1611,7 @@ impl<S: hir::HirPass> HirDisplay for hir::LoopStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { label, body } = self;
+        let Self { label, kw: _, body } = self;
         if let Some(label) = label {
             label.fmt(source, file, env, f)?;
             f.write_str(": ")?;
@@ -1552,7 +1621,7 @@ impl<S: hir::HirPass> HirDisplay for hir::LoopStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::CordStmt<S> {
+impl<S: HirPass> HirDisplay for hir::CordStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1560,7 +1629,7 @@ impl<S: hir::HirPass> HirDisplay for hir::CordStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { label, body } = self;
+        let Self { label, kw: _, body } = self;
         if let Some(label) = label {
             label.fmt(source, file, env, f)?;
             f.write_str(": ")?;
@@ -1570,7 +1639,7 @@ impl<S: hir::HirPass> HirDisplay for hir::CordStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::RepStmt<S> {
+impl<S: HirPass> HirDisplay for hir::RepStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1578,7 +1647,12 @@ impl<S: hir::HirPass> HirDisplay for hir::RepStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { label, pred, body } = self;
+        let Self {
+            label,
+            kw: _,
+            pred,
+            body,
+        } = self;
         if let Some(label) = label {
             label.fmt(source, file, env, f)?;
             f.write_str(": ")?;
@@ -1589,7 +1663,7 @@ impl<S: hir::HirPass> HirDisplay for hir::RepStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::BindingPattern<S> {
+impl<S: HirPass> HirDisplay for hir::BindingPattern<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1602,7 +1676,7 @@ impl<S: hir::HirPass> HirDisplay for hir::BindingPattern<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::ForStmt<S> {
+impl<S: HirPass> HirDisplay for hir::ForStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1612,6 +1686,7 @@ impl<S: hir::HirPass> HirDisplay for hir::ForStmt<S> {
     ) -> fmt::Result {
         let Self {
             label,
+            kw: _,
             var,
             iter,
             body,
@@ -1649,13 +1724,13 @@ impl HirDisplay for hir::LinkedLabel {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self(id) = self;
+        let Self { name: _, id } = self;
         f.write_str(".")?;
         id.fmt(source, file, env, f)
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::GiveStmt<S> {
+impl<S: HirPass> HirDisplay for hir::GiveStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1663,7 +1738,11 @@ impl<S: hir::HirPass> HirDisplay for hir::GiveStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { expr } = self;
+        let Self {
+            kw: _,
+            expr,
+            semi: _,
+        } = self;
         write!(f, "{}", Keyword::Give)?;
         if let Some(expr) = expr {
             f.write_str(" ")?;
@@ -1673,7 +1752,7 @@ impl<S: hir::HirPass> HirDisplay for hir::GiveStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::FailStmt<S> {
+impl<S: HirPass> HirDisplay for hir::FailStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1681,7 +1760,11 @@ impl<S: hir::HirPass> HirDisplay for hir::FailStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { span: _, expr } = self;
+        let Self {
+            kw: _,
+            expr,
+            semi: _,
+        } = self;
         write!(f, "{}", Keyword::Fail)?;
         if let Some(expr) = expr {
             f.write_str(" ")?;
@@ -1691,7 +1774,7 @@ impl<S: hir::HirPass> HirDisplay for hir::FailStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::DoneStmt<S> {
+impl<S: HirPass> HirDisplay for hir::DoneStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1699,7 +1782,12 @@ impl<S: hir::HirPass> HirDisplay for hir::DoneStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { label, expr } = self;
+        let Self {
+            kw: _,
+            label,
+            expr,
+            semi: _,
+        } = self;
         write!(f, "{}", Keyword::Done)?;
         if let Some(label) = label {
             f.write_str(" ")?;
@@ -1713,7 +1801,7 @@ impl<S: hir::HirPass> HirDisplay for hir::DoneStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::SkipStmt<S> {
+impl<S: HirPass> HirDisplay for hir::SkipStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1721,7 +1809,11 @@ impl<S: hir::HirPass> HirDisplay for hir::SkipStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { label } = self;
+        let Self {
+            kw: _,
+            label,
+            semi: _,
+        } = self;
         write!(f, "{}", Keyword::Skip)?;
         if let Some(label) = label {
             f.write_str(" ")?;
@@ -1731,7 +1823,7 @@ impl<S: hir::HirPass> HirDisplay for hir::SkipStmt<S> {
     }
 }
 
-impl<S: hir::HirPass> HirDisplay for hir::BlockStmt<S> {
+impl<S: HirPass> HirDisplay for hir::BlockStmt<S> {
     fn fmt(
         &self,
         source: &SourceMap,
@@ -1739,7 +1831,12 @@ impl<S: hir::HirPass> HirDisplay for hir::BlockStmt<S> {
         env: &ScopeEnvironment,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        let Self { decls, out } = self;
+        let Self {
+            open: _,
+            decls,
+            out,
+            close: _,
+        } = self;
         let mut f = HirBlock::new(f);
         f.entries(decls, source, file, env);
         if let Some(out) = out.as_deref() {

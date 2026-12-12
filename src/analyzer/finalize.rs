@@ -1,12 +1,13 @@
 use crate::{
     analyzer::{
-        scope::hir,
+        scope::{hir, visitor::HirPass},
         static_env::{LabelId, StaticEnvironment, VarId},
     },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, Severity},
     exec::{EnvOffset, FunId, LblId, Value, funcs::FuncTable, mir},
     lex::token::{Operator, keyword::Keyword, punc::OpSide},
     needs_review,
+    parse::ast::AstNode as _,
     src_code::{
         map::SourceMap,
         span::{FileId, Span},
@@ -302,10 +303,14 @@ where
                     break;
                 }
                 stmts.extend_one(mir::Stmt::Dfer(mir::Dfer {
-                    ret_param: param.map(|x| {
-                        env.get_var_id(x.var.0)
-                            .expect("dfer parameter should be a var ID")
-                    }),
+                    ret_param: param.map(
+                        |hir::BindingPattern {
+                             var: hir::LinkedDecl { ident: _, id },
+                         }| {
+                            env.get_var_id(id)
+                                .expect("dfer parameter should be a var ID")
+                        },
+                    ),
 
                     do_first: mir::Block {
                         stmts: do_first.into_boxed_slice(),
@@ -454,7 +459,7 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         // TODO: everything else
         let Self {
-            id: hir::LinkedDecl(id),
+            id: hir::LinkedDecl { ident: _, id },
             generics,
             self_param,
             params,
@@ -481,8 +486,8 @@ impl Finalize for hir::DeclFun<hir::FinalPass> {
                         .map(|x| x.id)
                         .into_iter()
                         .chain(params.iter().map(|x| x.id))
-                        .map(|id| {
-                            env.get_var_id(id.0)
+                        .map(|hir::LinkedDecl { ident: _, id }| {
+                            env.get_var_id(id)
                                 .expect("function parameter should be a var ID")
                         })
                         .collect(),
@@ -906,6 +911,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                 | hir::TypeExpr::Fallible(hir::FallType {
                     then_ty: hir::TypeExpr::Primitive(_),
                     ty: _,
+                    ty_span: _,
                 })) => {
                     let (t, or) = match x {
                         hir::TypeExpr::Primitive(t) => (t, None),
@@ -913,11 +919,12 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                         hir::TypeExpr::Fallible(hir::FallType {
                             then_ty: hir::TypeExpr::Primitive(t),
                             ty,
+                            ty_span: _,
                         }) => (t, Some(ty)),
 
                         _ => unreachable!(),
                     };
-                    let target = match t {
+                    let target = match t.kind {
                         hir::PrimitiveType::None
                         | hir::PrimitiveType::Nevr
                         | hir::PrimitiveType::Fail => {
@@ -926,7 +933,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                                 category: crate::error::DiagnosticCategory::StaticAnalysis,
                                 msg: format!(
                                     "cannot convert to `{}`",
-                                    match t {
+                                    match t.kind {
                                         hir::PrimitiveType::None => "none",
                                         hir::PrimitiveType::Nevr => "nevr",
                                         hir::PrimitiveType::Fail => "fail",
@@ -939,13 +946,13 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                                     "`{}` is an or-type, meaning it can be used in the failure case and can spawn from nothing.\n\
                                     therefore, conversion to it is meaningless. instead, consider {}.\n\
                                     otherwise, check if you may have forgotten to provide the type desired for the success case.",
-                                    match t {
+                                    match t.kind {
                                         hir::PrimitiveType::None => "none",
                                         hir::PrimitiveType::Nevr => "nevr",
                                         hir::PrimitiveType::Fail => "fail",
                                         _ => unreachable!(),
                                     },
-                                    match t {
+                                    match t.kind {
                                         hir::PrimitiveType::None => "replacing the conversion with a semicolon or using a `none` literal",
                                         hir::PrimitiveType::Nevr => "using a `nevr` literal",
                                         hir::PrimitiveType::Fail => "using the `fail` keyword to throw an error explicitly",
@@ -954,10 +961,7 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                                     .to_owned(),
                                 )),
                             };
-                            diagnostics.push(Diagnostic::new(
-                                todo!("get the span for the target type\n error: {kind:?}"),
-                                kind,
-                            ));
+                            diagnostics.push(Diagnostic::new(t.span().within_file(file), kind));
                             return Err(CheckDiagnostics);
                         }
                         hir::PrimitiveType::Bool => BuiltinConversion::Bool,
@@ -993,9 +997,8 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
             },
 
             Operator::Transmute => mir::BuiltinOp::Transmute(match target {
-                hir::TypeExpr::Primitive(t) => match t {
+                hir::TypeExpr::Primitive(t) => match t.kind {
                     hir::PrimitiveType::None => TransmuteTarget::None,
-                    hir::PrimitiveType::Nevr => todo!("error: cannot convert to `nevr`"),
                     hir::PrimitiveType::Fail => TransmuteTarget::Fail,
                     hir::PrimitiveType::Bool => TransmuteTarget::Bool,
                     hir::PrimitiveType::Byte => TransmuteTarget::Byte,
@@ -1004,6 +1007,30 @@ impl Finalize for hir::Conversion<hir::FinalPass> {
                     hir::PrimitiveType::Flpt => TransmuteTarget::Flpt,
                     hir::PrimitiveType::Char => TransmuteTarget::Char,
                     hir::PrimitiveType::Text => TransmuteTarget::Text,
+
+                    hir::PrimitiveType::Nevr => {
+                        let kind = DiagnosticKind::Other {
+                            severity: Severity::Error,
+                            category: crate::error::DiagnosticCategory::StaticAnalysis,
+                            msg: format!(
+                                "cannot transmute to `{}`",
+                                match t.kind {
+                                    hir::PrimitiveType::Nevr => "nevr",
+                                    _ => unreachable!(),
+                                }
+                            ),
+                            inline: None,
+                            refs: Vec::new(),
+                            help: Some(match t.kind {
+                                hir::PrimitiveType::Nevr => {
+                                    "`nevr` is a representation of unreachable code, it is even less real than `none`; transmutation to it is undefined".to_owned()
+                                }
+                                _ => unreachable!(),
+                            }),
+                        };
+                        diagnostics.push(Diagnostic::new(t.span().within_file(file), kind));
+                        return Err(CheckDiagnostics);
+                    }
                 },
                 hir::TypeExpr::Instance(_) => todo!("transmutation to Instance"),
                 hir::TypeExpr::Fallible(_) => todo!("transmutation to Fallible"),
@@ -1045,6 +1072,7 @@ impl Finalize for hir::Unary<hir::FinalPass> {
         use crate::lex::token::Operator;
         let Self {
             op,
+            op_span: _,
             operand,
             side: _,
         } = self;
@@ -1088,7 +1116,12 @@ impl Finalize for hir::Subscript<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { arr, idx } = self;
+        let Self {
+            arr,
+            open: _,
+            idx,
+            close: _,
+        } = self;
         let arr = match arr.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
@@ -1117,25 +1150,14 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { fun, args } = self;
+        let Self {
+            fun,
+            open: _,
+            args,
+            close: _,
+        } = self;
         let mut arg_exprs = Vec::with_capacity(args.len());
         let what = match fun {
-            hir::Expr::Block(_)
-            | hir::Expr::Binary(_)
-            | hir::Expr::Conversion(_)
-            | hir::Expr::Unary(_)
-            | hir::Expr::Index(_)
-            | hir::Expr::Call(_) => {
-                // TODO: track as a call!
-                arg_exprs.push(
-                    match fun.finalize(funcs, calls, source, file, env, diagnostics)? {
-                        Unreachable => return Ok(Unreachable),
-                        Reachable(x) => x,
-                    },
-                );
-                mir::Callable::Builtin(mir::BuiltinOp::Call)
-            }
-
             hir::Expr::Directive(x) => x
                 .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Callable::Builtin)?,
@@ -1151,9 +1173,16 @@ impl Finalize for hir::FnCall<hir::FinalPass> {
                 mir::Callable::UserDefined(id)
             }
 
-            // NOTE: this is a HIR literal; it doesn't have a function case like the MIR literal
-            hir::Expr::Literal(_) => todo!("error: can't call literal"),
-            hir::Expr::Sequence(_) => todo!("error: can't call array"),
+            _ => {
+                // TODO: track as a call!
+                arg_exprs.push(
+                    match fun.finalize(funcs, calls, source, file, env, diagnostics)? {
+                        Unreachable => return Ok(Unreachable),
+                        Reachable(x) => x,
+                    },
+                );
+                mir::Callable::Builtin(mir::BuiltinOp::Call)
+            }
         };
         for arg in args {
             arg_exprs.push(
@@ -1251,7 +1280,11 @@ impl Finalize for hir::Sequence<hir::FinalPass> {
         _env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { items } = self;
+        let Self {
+            open: _,
+            items,
+            close: _,
+        } = self;
         todo!("mir sequence")
     }
 }
@@ -1268,7 +1301,7 @@ impl Finalize for hir::LinkedDecl {
         env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self(id) = self;
+        let Self { ident: _, id } = self;
         // TODO: why is a declaration being accessed??
         Ok(mir::Expr::Access(
             env.get_var_id(id).expect("declaration should be a var ID"),
@@ -1300,7 +1333,7 @@ impl Finalize for hir::LinkedVar {
 }
 
 #[derive(Default)]
-enum IfStmtIntoIter<S: hir::HirPass> {
+enum IfStmtIntoIter<S: HirPass> {
     #[default]
     None,
     More(hir::IfStmt<S>),
@@ -1308,7 +1341,7 @@ enum IfStmtIntoIter<S: hir::HirPass> {
     Last(hir::BlockExpr<S>),
 }
 
-impl<S: hir::HirPass> IfStmtIntoIter<S> {
+impl<S: HirPass> IfStmtIntoIter<S> {
     const fn new(stmt: hir::IfStmt<S>) -> Self {
         Self::More(stmt)
     }
@@ -1327,7 +1360,7 @@ impl<S: hir::HirPass> IfStmtIntoIter<S> {
     }
 }
 
-impl<S: hir::HirPass> Iterator for IfStmtIntoIter<S> {
+impl<S: HirPass> Iterator for IfStmtIntoIter<S> {
     type Item = (hir::Expr<S>, hir::BlockStmt<S>);
 
     #[inline]
@@ -1336,7 +1369,12 @@ impl<S: hir::HirPass> Iterator for IfStmtIntoIter<S> {
             let Self::More(x) = std::mem::take(self) else {
                 unreachable!("guarded by matches!()")
             };
-            let hir::IfStmt { pred, then, or } = x;
+            let hir::IfStmt {
+                kw: _,
+                pred,
+                then,
+                or,
+            } = x;
             if let Some(or) = or {
                 *self = match *or {
                     hir::BlockExpr::If(x) => Self::More(*x),
@@ -1433,8 +1471,8 @@ impl Finalize for hir::LoopStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, body } = self;
-        let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
+        let Self { label, kw: _, body } = self;
+        let label = label.map(|hir::LinkedLabel { name: _, id }| env.get_lbl_id(id));
         body.finalize(funcs, calls, source, file, env, diagnostics)
             .map(|(block, _)| mir::Loop { label, block })
     }
@@ -1452,17 +1490,31 @@ impl Finalize for hir::CordStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, mut body } = self;
+        let Self {
+            label,
+            kw,
+            mut body,
+        } = self;
         let expr = body.out.take().map(|x| *x);
         body.decls.push_back(
             // done;
             hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
+                // HACK: this isn't a `done` keyword!
+                kw,
                 // only escape this loop
                 label: None,
                 expr,
+                // HACK: this isn't a `;` span!
+                semi: kw,
             })),
         );
-        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
+        hir::LoopStmt {
+            label,
+            // HACK: this isn't a `loop` keyword!
+            kw,
+            body,
+        }
+        .finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1480,29 +1532,48 @@ impl Finalize for hir::RepStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
             label,
+            kw,
             pred,
             mut body,
         } = self;
         body.decls.push_front(
             // if !pred { done; }
             hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
+                // HACK: this isn't an `if` keyword!
+                kw,
                 pred: hir::Expr::Unary(Box::new(hir::Unary {
                     op: Operator::Not,
+                    // HACK: this isn't an operator span!
+                    op_span: kw,
                     operand: pred,
                     side: OpSide::Prefix,
                 })),
                 then: hir::BlockStmt {
+                    // HACK: these are not accurate spans!!
+                    open: kw,
+                    close: kw,
+
                     decls: VecDeque::from([hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
+                        // HACK: this isn't a `done` keyword!
+                        kw,
                         // only escape this loop
                         label: None,
                         expr: None,
+                        // HACK: this isn't a `;` span!
+                        semi: kw,
                     }))]),
                     out: None,
                 },
                 or: None,
             })),
         );
-        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
+        hir::LoopStmt {
+            label,
+            // HACK: this isn't a `loop` keyword!
+            kw,
+            body,
+        }
+        .finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1520,6 +1591,7 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
     ) -> Result<Self::Output, CheckDiagnostics> {
         let Self {
             label,
+            kw,
             var: hir::BindingPattern { var },
             iter,
             mut body,
@@ -1532,18 +1604,26 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                 ty: None,
                 init: Some(hir::Expr::Unary(Box::new(hir::Unary {
                     op: Operator::Incr,
+                    // HACK: this isn't an operator span!
+                    op_span: kw,
                     operand: iter,
                     side: OpSide::Postfix,
                 }))),
             }),
             // if !(!!var) { done; }
             hir::Decl::Stmt(hir::Stmt::If(hir::IfStmt {
+                // HACK: this isn't an `if` keyword!
+                kw,
                 pred: hir::Expr::Unary(Box::new(hir::Unary {
                     op: Operator::Not,
+                    // HACK: this isn't an operator span!
+                    op_span: kw,
                     operand: hir::Expr::Unary(Box::new(hir::Unary {
                         op: Operator::Exists,
+                        // HACK: this isn't an operator span!
+                        op_span: kw,
                         operand: hir::Expr::Variable({
-                            let id = var.0;
+                            let id = var.id;
                             hir::LinkedVar {
                                 span: env
                                     .get_decl(id)
@@ -1559,17 +1639,31 @@ impl Finalize for hir::ForStmt<hir::FinalPass> {
                     side: OpSide::Prefix,
                 })),
                 then: hir::BlockStmt {
+                    // HACK: these are not legitimate spans!
+                    open: kw,
+                    close: kw,
+
                     decls: VecDeque::from([hir::Decl::Stmt(hir::Stmt::Done(hir::DoneStmt {
                         // only escape this loop
                         label: None,
+                        // HACK: this isn't a `done` keyword!
+                        kw,
                         expr: None,
+                        // HACK: this isn't a `;` span!
+                        semi: kw,
                     }))]),
                     out: None,
                 },
                 or: None,
             })),
         ]);
-        hir::LoopStmt { label, body }.finalize(funcs, calls, source, file, env, diagnostics)
+        hir::LoopStmt {
+            label,
+            // HACK: this isn't a `loop` keyword!
+            kw,
+            body,
+        }
+        .finalize(funcs, calls, source, file, env, diagnostics)
     }
 }
 
@@ -1612,6 +1706,7 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
+        let span = self.span().within_file(file);
         self.expr
             .map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
             .transpose()
@@ -1621,7 +1716,6 @@ impl Finalize for hir::FailStmt<hir::FinalPass> {
                     None => Reachable(mir::Expr::default()),
                 }
                 .map(|value| {
-                    let span = self.span.within_file(file);
                     let src = source
                         .lookup_macro_recursive(span)
                         .last()
@@ -1649,9 +1743,13 @@ impl Finalize for hir::SkipStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         _diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label } = self;
+        let Self {
+            kw: _,
+            label,
+            semi: _,
+        } = self;
         Ok(mir::Skip {
-            label: label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id)),
+            label: label.map(|hir::LinkedLabel { name: _, id }| env.get_lbl_id(id)),
         })
     }
 }
@@ -1669,8 +1767,13 @@ impl Finalize for hir::DoneStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { label, expr } = self;
-        let label = label.map(|hir::LinkedLabel(id)| env.get_lbl_id(id));
+        let Self {
+            kw: _,
+            label,
+            expr,
+            semi: _,
+        } = self;
+        let label = label.map(|hir::LinkedLabel { name: _, id }| env.get_lbl_id(id));
         expr.map(|x| x.finalize(funcs, calls, source, file, env, diagnostics))
             .transpose()
             .map(|x| {
@@ -1696,7 +1799,12 @@ impl Finalize for hir::BlockStmt<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { decls, out } = self;
+        let Self {
+            open: _,
+            decls,
+            out,
+            close: _,
+        } = self;
         let (stmts, out, has_unreachable) = finalize_decls::<_, Vec<_>>(
             decls,
             out.map(|x| *x),

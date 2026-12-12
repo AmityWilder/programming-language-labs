@@ -70,7 +70,13 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { expr, arms } = self;
+        let Self {
+            kw: _,
+            expr,
+            open: _,
+            arms,
+            close: _,
+        } = self;
         let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => return Ok(Unreachable),
             Reachable(x) => x,
@@ -305,6 +311,7 @@ fn convert_arms(
     let mut pats: PatternVec = Vec::new();
     let mut thens: Vec<mir::BlockExpr> = Vec::new();
     let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::BlockExpr)> = None;
+    let mut has_nevr_pat = false;
     for arm in arms {
         let hir::PickArm { pat, expr } = arm;
         let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
@@ -316,7 +323,31 @@ fn convert_arms(
                 let id = thens.len(); // the position of the to-be-pushed `then`; not a valid index yet!
                 let mut kept_any = false;
                 for option in options {
-                    if pattern_part(file, diagnostics, &mut pats, id, option) {
+                    if let hir::PickPatternValue::Literal(hir::LinkedLiteral {
+                        val: LitVal::Nevr,
+                        span,
+                    }) = option
+                    {
+                        use crate::lex::token::{
+                            keyword::Keyword::{Nevr, None, Pick},
+                            punc::Punctuation::{Convert, Or},
+                        };
+                        diagnostics.push(Diagnostic::new(
+                            span.within_file(file),
+                            DiagnosticKind::Other {
+                                severity: crate::error::Severity::Error,
+                                category: crate::error::DiagnosticCategory::StaticAnalysis,
+                                msg: format!("`{Nevr}` cannot be used as a `{Pick}` pattern"),
+                                inline: Some("\"must be unreachable to reach this\" is a contradiction"),
+                                refs: Vec::new(),
+                                help: Some(format!("check if you meant to match against something else.\n\
+                                    if you are using this to match against a `{Nevr}` or-type to test if a conversion succeeded, consider changing the or-type to `{None}` instead.\n\
+                                    `expr {Convert} type {Or} {Nevr}` promises not to reach the `{Nevr}` case, so trying to match against the \"unreachable\" case makes no sense;\n\
+                                    the non-`{Nevr}` case is exhaustive on its own.")),
+                            },
+                        ));
+                        has_nevr_pat = true;
+                    } else if pattern_part(file, diagnostics, &mut pats, id, option) {
                         kept_any = true;
                     }
                 }
@@ -332,7 +363,7 @@ fn convert_arms(
                     let span = bind.map_or_else(
                         || kw.within_file(file),
                         |id| {
-                            env.get_decl(id.0)
+                            env.get_decl(id.id)
                                 .expect("passes should not provide an invalid decl ID")
                                 .0
                                 .decl
@@ -342,7 +373,7 @@ fn convert_arms(
                         // NOTE: assumes pick pattern arms cannot inhabit multiple files
                         || existing.0.within_file(file),
                         |id| {
-                            env.get_decl(id.0)
+                            env.get_decl(id.id)
                                 .expect("passes should not provide an invalid decl ID")
                                 .0
                                 .decl
@@ -358,10 +389,13 @@ fn convert_arms(
             }
         }
     }
+    if has_nevr_pat {
+        return Err(CheckDiagnostics);
+    }
     let default_param = default_arm.map(|((_, param), then)| {
         thens.push(then);
         param.map(|param| {
-            env.get_var_id(param.0)
+            env.get_var_id(param.id)
                 .expect("default parameter should be a var ID")
         })
     });
@@ -437,11 +471,9 @@ fn pat_ord(
                     )
                 }
 
-                (LitVal::Nevr, _) | (_, LitVal::Nevr) => todo!(
-                    "error: cannot use `{}` as a `{}` pattern",
-                    Keyword::Nevr,
-                    Keyword::Pick
-                ),
+                (LitVal::Nevr, _) | (_, LitVal::Nevr) => {
+                    unreachable!("should be caught by ealier step")
+                }
 
                 (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
                 (LitVal::Byte(a), LitVal::Byte(b)) => a.cmp(b),

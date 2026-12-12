@@ -231,60 +231,57 @@ impl std::str::FromStr for Style {
             match state {
                 State::Normal => match code {
                     0 => acc = Style::new(),
-                    1 => acc.set_bold(),
-                    2 => acc.set_faint(),
-                    3 => acc.set_italic(),
-                    4 => acc.set_underline(),
+                    1 => _ = acc.bold(true),
+                    2 => _ = acc.faint(true),
+                    3 => _ = acc.italic(true),
+                    4 => _ = acc.underline(true),
 
-                    9 => acc.set_strikethrough(),
+                    9 => _ = acc.strikethrough(true),
 
-                    22 => {
-                        acc.clear_bold();
-                        acc.clear_faint();
-                    }
-                    23 => acc.clear_italic(),
-                    24 => acc.clear_underline(),
+                    22 => _ = acc.bold(false).faint(false),
+                    23 => _ = acc.italic(false),
+                    24 => _ = acc.underline(false),
 
-                    29 => acc.clear_strikethrough(),
+                    29 => _ = acc.strikethrough(false),
 
-                    30 => acc.color = Some(Color::Black),
-                    31 => acc.color = Some(Color::Red),
-                    32 => acc.color = Some(Color::Green),
-                    33 => acc.color = Some(Color::Yellow),
-                    34 => acc.color = Some(Color::Blue),
-                    35 => acc.color = Some(Color::Magenta),
-                    36 => acc.color = Some(Color::Cyan),
-                    37 => acc.color = Some(Color::White),
+                    30 => _ = acc.foreground(Color::Black),
+                    31 => _ = acc.foreground(Color::Red),
+                    32 => _ = acc.foreground(Color::Green),
+                    33 => _ = acc.foreground(Color::Yellow),
+                    34 => _ = acc.foreground(Color::Blue),
+                    35 => _ = acc.foreground(Color::Magenta),
+                    36 => _ = acc.foreground(Color::Cyan),
+                    37 => _ = acc.foreground(Color::White),
                     38 => state = State::SetFg,
-                    39 => acc.color = Some(Color::Default),
-                    40 => acc.background = Some(Color::Black),
-                    41 => acc.background = Some(Color::Red),
-                    42 => acc.background = Some(Color::Green),
-                    43 => acc.background = Some(Color::Yellow),
-                    44 => acc.background = Some(Color::Blue),
-                    45 => acc.background = Some(Color::Magenta),
-                    46 => acc.background = Some(Color::Cyan),
-                    47 => acc.background = Some(Color::White),
+                    39 => _ = acc.foreground(Color::Default),
+                    40 => _ = acc.background(Color::Black),
+                    41 => _ = acc.background(Color::Red),
+                    42 => _ = acc.background(Color::Green),
+                    43 => _ = acc.background(Color::Yellow),
+                    44 => _ = acc.background(Color::Blue),
+                    45 => _ = acc.background(Color::Magenta),
+                    46 => _ = acc.background(Color::Cyan),
+                    47 => _ = acc.background(Color::White),
                     48 => state = State::SetBg,
-                    49 => acc.background = Some(Color::Default),
+                    49 => _ = acc.background(Color::Default),
 
-                    90 => acc.color = Some(Color::BrightBlack),
-                    91 => acc.color = Some(Color::BrightRed),
-                    92 => acc.color = Some(Color::BrightGreen),
-                    93 => acc.color = Some(Color::BrightYellow),
-                    94 => acc.color = Some(Color::BrightBlue),
-                    95 => acc.color = Some(Color::BrightMagenta),
-                    96 => acc.color = Some(Color::BrightCyan),
-                    97 => acc.color = Some(Color::BrightWhite),
+                    90 => _ = acc.foreground(Color::BrightBlack),
+                    91 => _ = acc.foreground(Color::BrightRed),
+                    92 => _ = acc.foreground(Color::BrightGreen),
+                    93 => _ = acc.foreground(Color::BrightYellow),
+                    94 => _ = acc.foreground(Color::BrightBlue),
+                    95 => _ = acc.foreground(Color::BrightMagenta),
+                    96 => _ = acc.foreground(Color::BrightCyan),
+                    97 => _ = acc.foreground(Color::BrightWhite),
 
-                    100 => acc.background = Some(Color::BrightBlack),
-                    101 => acc.background = Some(Color::BrightRed),
-                    102 => acc.background = Some(Color::BrightGreen),
-                    103 => acc.background = Some(Color::BrightYellow),
-                    104 => acc.background = Some(Color::BrightBlue),
-                    105 => acc.background = Some(Color::BrightMagenta),
-                    106 => acc.background = Some(Color::BrightCyan),
-                    107 => acc.background = Some(Color::BrightWhite),
+                    100 => _ = acc.background(Color::BrightBlack),
+                    101 => _ = acc.background(Color::BrightRed),
+                    102 => _ = acc.background(Color::BrightGreen),
+                    103 => _ = acc.background(Color::BrightYellow),
+                    104 => _ = acc.background(Color::BrightBlue),
+                    105 => _ = acc.background(Color::BrightMagenta),
+                    106 => _ = acc.background(Color::BrightCyan),
+                    107 => _ = acc.background(Color::BrightWhite),
 
                     _ => {}
                 },
@@ -301,11 +298,11 @@ impl std::str::FromStr for Style {
                 },
 
                 State::SetFgByte => {
-                    acc.color = Some(Color::Byte(code));
+                    _ = acc.foreground(Color::Byte(code));
                     state = State::Normal;
                 }
                 State::SetBgByte => {
-                    acc.background = Some(Color::Byte(code));
+                    _ = acc.background(Color::Byte(code));
                     state = State::Normal;
                 }
 
@@ -324,11 +321,11 @@ impl std::str::FromStr for Style {
                 }
 
                 State::SetFgRgbBlue(r, g) => {
-                    acc.color = Some(Color::Rgb(r, g, code));
+                    _ = acc.foreground(Color::Rgb(r, g, code));
                     state = State::Normal;
                 }
                 State::SetBgRgbBlue(r, g) => {
-                    acc.background = Some(Color::Rgb(r, g, code));
+                    _ = acc.background(Color::Rgb(r, g, code));
                     state = State::Normal;
                 }
             }
@@ -337,18 +334,24 @@ impl std::str::FromStr for Style {
     }
 }
 
-impl Style {
-    /// Bitflag for [`Style::flags`] representing the bold style
-    const BOLD_FLAG: u8 = 1;
-    /// Bitflag for [`Style::flags`] representing the faint style
-    const FAINT_FLAG: u8 = 2;
-    /// Bitflag for [`Style::flags`] representing the italic style
-    const ITALIC_FLAG: u8 = 4;
-    /// Bitflag for [`Style::flags`] representing the underline style
-    const UNDERLINE_FLAG: u8 = 8;
-    /// Bitflag for [`Style::flags`] representing the strikethrough style
-    const STRIKETHROUGH_FLAG: u8 = 16;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum StyleFlag {
+    Bold,
+    Faint,
+    Italic,
+    Underline,
+    Strikethrough,
+}
 
+const impl From<StyleFlag> for u32 {
+    #[inline]
+    #[expect(clippy::as_conversions, reason = "trivially reviewed")]
+    fn from(value: StyleFlag) -> Self {
+        value as u32
+    }
+}
+
+impl Style {
     /// Construct a new, default [`Style`]
     #[must_use]
     pub const fn new() -> Self {
@@ -359,98 +362,51 @@ impl Style {
         }
     }
 
-    pub const fn set_bold(&mut self) {
-        self.flags |= Self::BOLD_FLAG;
-    }
-    pub const fn clear_bold(&mut self) {
-        self.flags &= !Self::BOLD_FLAG;
-    }
-
-    pub const fn set_faint(&mut self) {
-        self.flags |= Self::FAINT_FLAG;
-    }
-    pub const fn clear_faint(&mut self) {
-        self.flags &= !Self::FAINT_FLAG;
-    }
-
-    pub const fn set_italic(&mut self) {
-        self.flags |= Self::ITALIC_FLAG;
-    }
-    pub const fn clear_italic(&mut self) {
-        self.flags &= !Self::ITALIC_FLAG;
-    }
-
-    pub const fn set_underline(&mut self) {
-        self.flags |= Self::UNDERLINE_FLAG;
-    }
-    pub const fn clear_underline(&mut self) {
-        self.flags &= !Self::UNDERLINE_FLAG;
-    }
-
-    pub const fn set_strikethrough(&mut self) {
-        self.flags |= Self::STRIKETHROUGH_FLAG;
-    }
-    pub const fn clear_strikethrough(&mut self) {
-        self.flags &= !Self::STRIKETHROUGH_FLAG;
-    }
-
     /// Make this style bold
     #[must_use]
+    #[inline]
     pub const fn bold(mut self, value: bool) -> Self {
-        if value {
-            self.set_bold();
-        } else {
-            self.clear_bold();
-        }
+        self.flags = self.flags.set_bit(u32::from(StyleFlag::Bold), value);
         self
     }
 
     /// Make this style faint (NOTE: ending this mode will also end bold)
     #[must_use]
+    #[inline]
     pub const fn faint(mut self, value: bool) -> Self {
-        if value {
-            self.set_faint();
-        } else {
-            self.clear_faint();
-        }
+        self.flags = self.flags.set_bit(u32::from(StyleFlag::Faint), value);
         self
     }
 
     /// Make this style italic
     #[must_use]
+    #[inline]
     pub const fn italic(mut self, value: bool) -> Self {
-        if value {
-            self.set_italic();
-        } else {
-            self.clear_italic();
-        }
+        self.flags = self.flags.set_bit(u32::from(StyleFlag::Italic), value);
         self
     }
 
     /// Make this style underline
     #[must_use]
+    #[inline]
     pub const fn underline(mut self, value: bool) -> Self {
-        if value {
-            self.set_underline();
-        } else {
-            self.clear_underline();
-        }
+        self.flags = self.flags.set_bit(u32::from(StyleFlag::Underline), value);
         self
     }
 
     /// Make this style strikethrough
     #[must_use]
+    #[inline]
     pub const fn strikethrough(mut self, value: bool) -> Self {
-        if value {
-            self.set_strikethrough();
-        } else {
-            self.clear_strikethrough();
-        }
+        self.flags = self
+            .flags
+            .set_bit(u32::from(StyleFlag::Strikethrough), value);
         self
     }
 
     /// Set the foreground color for this style
     #[must_use]
+    #[inline]
     pub const fn foreground(mut self, value: Color) -> Self {
         self.color = Some(value);
         self
@@ -458,6 +414,7 @@ impl Style {
 
     /// Set the background color for this style
     #[must_use]
+    #[inline]
     pub const fn background(mut self, value: Color) -> Self {
         self.background = Some(value);
         self
@@ -493,10 +450,10 @@ impl std::fmt::Display for BeginStyle {
             let mut has_prev = false;
             f.write_str("\x1b[")?;
             for (flag, code) in [
-                (flags & Style::BOLD_FLAG != 0, "1"),
-                (flags & Style::ITALIC_FLAG != 0, "3"),
-                (flags & Style::UNDERLINE_FLAG != 0, "4"),
-                (flags & Style::STRIKETHROUGH_FLAG != 0, "9"),
+                (flags.bit(const { StyleFlag::Bold.into() }), "1"),
+                (flags.bit(const { StyleFlag::Italic.into() }), "3"),
+                (flags.bit(const { StyleFlag::Underline.into() }), "4"),
+                (flags.bit(const { StyleFlag::Strikethrough.into() }), "9"),
             ] {
                 if flag {
                     if has_prev {
@@ -567,10 +524,10 @@ impl std::fmt::Display for EndStyle {
             let mut has_prev = false;
             f.write_str("\x1b[")?;
             for (flag, code) in [
-                (flags & Style::BOLD_FLAG != 0, "22"),
-                (flags & Style::ITALIC_FLAG != 0, "23"),
-                (flags & Style::UNDERLINE_FLAG != 0, "24"),
-                (flags & Style::STRIKETHROUGH_FLAG != 0, "29"),
+                (flags.bit(const { StyleFlag::Bold.into() }), "22"),
+                (flags.bit(const { StyleFlag::Italic.into() }), "23"),
+                (flags.bit(const { StyleFlag::Underline.into() }), "24"),
+                (flags.bit(const { StyleFlag::Strikethrough.into() }), "29"),
                 (color.is_some(), "39"),
                 (background.is_some(), "49"),
             ] {

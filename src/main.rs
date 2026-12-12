@@ -139,11 +139,12 @@ use crate::{
         finalize,
         scope::{
             fmt::DisplayHir,
-            hir::{self, TreeWalk as _},
+            hir,
             passes::{
                 DeclModVisitor, DeclVisitor, LitVisitor, PostDeclModPass, StackVisitor,
                 VarRefVisitor,
             },
+            visitor::TreeWalk as _,
         },
         static_env::{ModId, StaticEnvironment, scope::ScopeEnvironment},
     },

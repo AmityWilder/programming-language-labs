@@ -200,6 +200,7 @@ mod env_id {
     }
 
     impl EnvOffset {
+        /// Returns [`None`] if the id overflows the heap
         pub const fn new(id: usize) -> Option<Self> {
             if (id & HEAP_FLAG) == 0 {
                 Some(Self(id))
