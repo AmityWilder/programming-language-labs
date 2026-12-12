@@ -5,7 +5,6 @@
 //! This project is not, and will not ever be, written with the help of any form of generative AI.
 //! I do not like generative AI. I do not support it. It is a net negative on society and harms learning.
 
-#![allow(warnings, reason = "temporary, for presentation")]
 #![feature(
     try_from_int_error_kind, // used in number literal error
     deque_extend_front,
@@ -42,6 +41,7 @@
     exact_bitshifts,
     derive_const,
     array_try_map,
+    float_mul_add_relaxed,
 )]
 #![forbid(
     clippy::missing_safety_doc,

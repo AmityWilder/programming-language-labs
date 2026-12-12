@@ -1,7 +1,7 @@
 //! Inspired by, but not remotely adhering to, MIPS
 
 use super::exec::{Registers, Stack};
-use crate::asm::exec::Address;
+use crate::{asm::exec::Address, types::fsize};
 
 pub type Instruction = u32;
 
@@ -68,12 +68,18 @@ pub enum RegOp {
     MulAddS,
     /// Multiply and add unsigned
     MulAddU,
+    /// Multiply and add float
+    MulAddF,
     /// Multiply and subtract signed
     MulSubS,
     /// Multiply and subtract unsigned
     MulSubU,
+    /// Multiply and subtract float
+    MulSubF,
     /// Divide/Remainder
     DivRem,
+    /// Divide float
+    DivF,
     /// Shift left logical
     ShlL,
     /// Shift left arithmetic
@@ -302,6 +308,17 @@ pub const fn noop() -> Instruction {
     0
 }
 
+#[inline]
+pub const fn fsize_to_bits(x: fsize) -> usize {
+    x.to_bits() as usize
+}
+
+#[inline]
+pub const fn fsize_from_bits(x: usize) -> fsize {
+    #[expect(clippy::as_underscore)]
+    fsize::from_bits(x as _)
+}
+
 /// Returns true if the operation was a jump
 pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) -> bool {
     match (instruction & OP_MASK) >> OP_OFFSET {
@@ -311,7 +328,7 @@ pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) -> b
         op @ (RegOp::MIN..=RegOp::MAX) => {
             // SAFETY: guarded by match pattern
             let op = unsafe { std::mem::transmute::<u8, RegOp>(op as u8) };
-            let (rd, rs, rt, re, funct) = (
+            let (rd, rs, rt, re, _funct) = (
                 (instruction & RegOp::RD_MASK) >> RegOp::RD_OFFSET,
                 (instruction & RegOp::RS_MASK) >> RegOp::RS_OFFSET,
                 (instruction & RegOp::RT_MASK) >> RegOp::RT_OFFSET,
@@ -345,17 +362,34 @@ pub fn eval(instruction: u32, registers: &mut Registers, stack: &mut Stack) -> b
                     (rs.cast_signed() * rt.cast_signed() + re.cast_signed()).cast_unsigned()
                 }
                 RegOp::MulAddU => rs * rt + registers[re],
+                RegOp::MulAddF => {
+                    let rs = fsize_from_bits(rs);
+                    let rt = fsize_from_bits(rt);
+                    let re = fsize_from_bits(registers[re]);
+                    fsize_to_bits(rs.mul_add_relaxed(rt, re))
+                }
                 RegOp::MulSubS => {
                     let re = registers[re];
                     (rs.cast_signed() * rt.cast_signed() - re.cast_signed()).cast_unsigned()
                 }
                 RegOp::MulSubU => rs * rt - registers[re],
+                RegOp::MulSubF => {
+                    let rs = fsize_from_bits(rs);
+                    let rt = fsize_from_bits(rt);
+                    let re = fsize_from_bits(registers[re]);
+                    fsize_to_bits(rs.mul_add_relaxed(rt, -re))
+                }
                 RegOp::DivRem => {
                     let [rd, re] = registers
                         .get_disjoint_mut([rd, re])
                         .expect("analyzer should deny register aliasing in this operation");
                     (*rd, *re) = (rs / rt, rs % rt);
                     return false;
+                }
+                RegOp::DivF => {
+                    let rs = fsize_from_bits(rs);
+                    let rt = fsize_from_bits(rt);
+                    fsize_to_bits(rs / rt)
                 }
                 RegOp::ShlL => rs.unbounded_shl(rt as u32),
                 RegOp::ShlA => (rs.cast_signed().unbounded_shl(rt as u32)).cast_unsigned(),

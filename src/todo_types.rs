@@ -12,5 +12,6 @@ pub type Todo = !;
 /// want a placeholder to let your code pass type analysis.
 ///
 /// Similar to [`Todo`], but without panicking.
-#[derive(Debug, Clone, PartialEq, PartialOrd, Hash, Default)]
+#[derive(Debug, Clone, Hash)]
+#[derive_const(PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Dummy;
