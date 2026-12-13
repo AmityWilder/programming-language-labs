@@ -1,8 +1,10 @@
-use super::{Finalize, FuncInfo};
 use crate::{
     analyzer::{
-        finalize::Reach::{self, Reachable, Unreachable},
-        scope::hir,
+        finalize::{
+            Finalize, FuncInfo,
+            Reach::{self, Reachable, Unreachable},
+        },
+        scope::hir::{self, LinkedLiteralValue as LitVal},
         static_env::StaticEnvironment,
     },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind},
@@ -15,7 +17,6 @@ use crate::{
     },
     types::{byte, sint, uint},
 };
-use hir::LinkedLiteralValue as LitVal;
 use std::{
     collections::{BTreeMap, BTreeSet},
     range::RangeInclusive,
@@ -88,7 +89,7 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
         // patterns are sorted and unique.
 
         let (pats, mut intermediate) = <(Vec<_>, Vec<_>)>::from_iter(pats); // unzip
-        if default_param.is_some() {
+        if !default_param.is_none() {
             let then_count = thens.len();
             debug_assert!(
                 then_count > 0,
@@ -108,11 +109,7 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
             expr,
             transformer,
             remap,
-            default_var: match default_param {
-                Some(Some(x)) => mir::DefaultVar::Some(x),
-                Some(None) => mir::DefaultVar::NoVar,
-                None => mir::DefaultVar::None,
-            },
+            default_param,
             thens: thens.into_boxed_slice(),
         })))
     }
@@ -120,14 +117,14 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
 
 fn remap<T: Default>(
     thens: &mut Vec<T>,
-    default_param: Option<Option<EnvOffset>>,
+    default_param: mir::DefaultVar<EnvOffset>,
     pats: &[hir::PickPatternValue<hir::FinalPass>],
     mut intermediate: Vec<usize>,
 ) -> Option<mir::JumpRemap> {
     if cfg!(debug_assertions) {
         debug_assert_eq!(
             intermediate.len(),
-            pats.len().strict_add(usize::from(default_param.is_some())),
+            pats.len().strict_add(usize::from(!default_param.is_none())),
             "remap should have as many inputs as patterns\
             \n intermediate: {intermediate:?}"
         );
@@ -287,7 +284,7 @@ fn transformer(
             LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
 
             LitVal::Nevr => unimplemented!(
-                "cannot use `{}` as a `{}` pattern",
+                "cannot use `{}` as a `{}` pattern; should have been filtered out by convert_arms",
                 Keyword::Nevr,
                 Keyword::Pick
             ),
@@ -307,7 +304,7 @@ fn convert_arms(
     env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
     arms: impl IntoIterator<Item = hir::PickArm<hir::FinalPass>>,
-) -> Result<(PatternVec, Vec<mir::BlockExpr>, Option<Option<EnvOffset>>), CheckDiagnostics> {
+) -> Result<(PatternVec, Vec<mir::BlockExpr>, mir::DefaultVar<EnvOffset>), CheckDiagnostics> {
     let mut pats: PatternVec = Vec::new();
     let mut thens: Vec<mir::BlockExpr> = Vec::new();
     let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::BlockExpr)> = None;
@@ -315,7 +312,7 @@ fn convert_arms(
     for arm in arms {
         let hir::PickArm { pat, expr } = arm;
         let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
-            Unreachable => todo!("pick pattern contains `never` pattern"),
+            Unreachable => needs_review!(continue, "pick arm promises to be unreachable"),
             Reachable(x) => x,
         };
         match pat {
@@ -392,13 +389,19 @@ fn convert_arms(
     if has_nevr_pat {
         return Err(CheckDiagnostics);
     }
-    let default_param = default_arm.map(|((_, param), then)| {
+    let default_param = if let Some(((_, param), then)) = default_arm {
         thens.push(then);
-        param.map(|param| {
-            env.get_var_id(param.id)
-                .expect("default parameter should be a var ID")
-        })
-    });
+        if let Some(param) = param {
+            let id = env
+                .get_var_id(param.id)
+                .expect("default parameter should be a var ID");
+            mir::DefaultVar::Some(id)
+        } else {
+            mir::DefaultVar::NoVar
+        }
+    } else {
+        mir::DefaultVar::None
+    };
     Ok((pats, thens, default_param))
 }
 

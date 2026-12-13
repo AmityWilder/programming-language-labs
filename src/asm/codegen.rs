@@ -241,7 +241,7 @@ impl GenBytecode for mir::JumpTable {
             expr,
             transformer,
             remap,
-            default_var,
+            default_param: default_var,
             thens,
         } = self;
         // TODO: write output to a temporary

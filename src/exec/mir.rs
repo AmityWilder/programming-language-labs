@@ -692,6 +692,13 @@ pub enum DefaultVar<T> {
     Some(T),
 }
 
+impl<T> DefaultVar<T> {
+    #[inline]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
 impl<T: Serialize> Serialize for DefaultVar<T> {
     fn serialize<W: std::io::Write>(&self, stream: &mut W) -> std::io::Result<()> {
         match self {
@@ -729,7 +736,7 @@ pub struct JumpTable {
     /// Converts the output of `transformer` to an index in `thens`
     pub remap: Option<JumpRemap>,
     /// If this is [`Some`], the last `then` is assumed to be the default case
-    pub default_var: DefaultVar<EnvOffset>,
+    pub default_param: DefaultVar<EnvOffset>,
     pub thens: Box<[BlockExpr]>,
 }
 
@@ -739,7 +746,7 @@ impl Serialize for JumpTable {
             expr,
             transformer,
             remap,
-            default_var,
+            default_param: default_var,
             thens,
         } = self;
         expr.serialize(stream)?;
@@ -756,7 +763,7 @@ impl Deserialize for JumpTable {
             expr: stream.deserialize()?,
             transformer: stream.deserialize()?,
             remap: stream.deserialize()?,
-            default_var: stream.deserialize()?,
+            default_param: stream.deserialize()?,
             thens: stream.deserialize()?,
         })
     }
@@ -770,7 +777,7 @@ impl JumpTable {
             expr,
             transformer,
             remap,
-            default_var,
+            default_param: default_var,
             thens,
         } = self;
         // TODO: assign the default case variable

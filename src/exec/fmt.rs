@@ -874,7 +874,7 @@ impl MirDisplay for mir::JumpTable {
             expr,
             transformer,
             remap,
-            default_var,
+            default_param: default_var,
             thens,
         } = self;
         if remap.is_some() {
