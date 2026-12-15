@@ -546,7 +546,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
 }
 
 impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
-    /// `program -> ( statement )*`
+    /// `program -> ( declaration | expression_statement )*`
     pub fn program(&mut self) -> Result<ast::ProgramUnit<()>> {
         push_parse_call!(self, "program");
         std::iter::from_fn(|| {
@@ -567,7 +567,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         .inspect_always(|x| pop_parse_call!(self, "program", x))
     }
 
-    /// `declaration -> rec_declaration | cat_declaration | mod_declaration | var_declaration | dfer_declaration | nonexpression_statement`
+    /// `declaration -> rec_declaration | cat_declaration | mod_declaration | on_declaration | var_declaration | fun_declaration | dfer_declaration | nonexpression_statement`
     pub fn declaration(&mut self) -> Option<Result<ast::Decl<()>>> {
         push_parse_call!(self, "declaration");
         self.rec_declaration()
@@ -610,7 +610,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "mod_declaration", x))
     }
 
-    /// `var_declaration -> ( "uni" | "pvt" | "let" ) pattern ( type_annotation )? ( assignment )? ";"`
+    /// `var_declaration -> ( "uni" | "pvt" | "let" ) bind_pattern ( type_annotation )? ( assignment )? ";"`
     pub fn var_declaration(&mut self) -> Option<Result<ast::DeclVar<()>>> {
         push_parse_call!(self, "var_declaration");
         self.pull_into()
@@ -645,7 +645,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fun_signature -> "fun" IDENT ( generic_params )?
-    ///     "(" ( IDENT type_annotation ( "," IDENT type_annotation )* ( "," )? )? ")"
+    ///     "(" ( fun_param ( "," fun_param )* ( "," )? )? ")"
     ///     ( fun_ret )? ( iff_clause )?`
     pub fn fun_signature(&mut self) -> Option<Result<ast::FnSignature<()>>> {
         push_parse_call!(self, "fun_signature");
@@ -752,16 +752,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|name| {
                 Ok(ast::Field {
                     name,
-                    ty: self.type_annotation().ok_or_else_flat(|| {
-                        self.unexpected(ExpectedToken::Verbatim(TokenKind::Punc(
-                            Punctuation::Colon,
-                        )))
-                    })?,
+                    ty: self.type_annotation().ok_or_unexpected(self)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "field", x))
     }
 
+    // TODO: repr type annotation
     /// `cat_declaration -> "cat" name ( generic_params )? cat_disc_set`
     pub fn cat_declaration(&mut self) -> Option<Result<ast::DeclCat<()>>> {
         push_parse_call!(self, "cat_declaration");
@@ -1466,7 +1463,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "block_expression", x))
     }
 
-    /// `or -> xor ( ("|" | "!|") xor )*`
+    /// `or -> xor ( ( "|" | "!|" ) xor )*`
     fn or(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "or");
         self.xor()
@@ -1487,7 +1484,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "or", x))
     }
 
-    /// `xor -> and ( ("^" | "!^") and )*`
+    /// `xor -> and ( ( "^" | "!^" ) and )*`
     fn xor(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "xor");
         self.and()
@@ -1508,7 +1505,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "xor", x))
     }
 
-    /// `and -> equality ( ("&" | "!&") equality )*`
+    /// `and -> equality ( ( "&" | "!&" ) equality )*`
     fn and(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "and");
         self.equality()
@@ -1529,7 +1526,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "and", x))
     }
 
-    /// `equality -> comparison ( ("!=" | "==") comparison )*`
+    /// `equality -> comparison ( ( "!=" | "==" ) comparison )*`
     fn equality(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "equality");
         self.comparison()
@@ -1682,7 +1679,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "exponent", x))
     }
 
-    /// `szof -> "szof" conversion`
+    /// `szof -> ( "szof" )* conversion`
     fn szof(&mut self) -> Result<ast::Expr<()>> {
         use Operator::Szof;
         push_parse_call!(self, "szof");
@@ -1723,7 +1720,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "conversion", x))
     }
 
-    /// `unary_postfix -> postfix_bracketed ( "?" | "++" | "--" | member_access )*`
+    /// `unary_postfix -> member_access ( "?" | "++" | "--" )*`
     fn unary_postfix(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "unary_postfix");
         self.member_access()
@@ -1821,7 +1818,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "directive", x))
     }
 
-    /// `pattern -> IDENTIFIER`
+    /// `bind_pattern -> IDENTIFIER`
     fn bind_pattern(&mut self) -> Option<ast::BindingPattern<()>> {
         push_parse_call!(self, "bind_pattern");
         self.pull_if_eq(TokenKind::Ident)
@@ -1888,7 +1885,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "literal", x))
     }
 
-    /// `sequence -> "[" expression "]"`
+    /// `sequence -> "[" ( expression ( "," expression )* ( "," )? )? "]"`
     fn sequence(&mut self) -> Option<Result<ast::Sequence<()>>> {
         push_parse_call!(self, "sequence");
         self.pull_if_delim(Bracket::Brack, |parser| {
@@ -1983,7 +1980,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "fallible_type", x))
     }
 
-    /// `ref_type -> ( "@" )* ref_type | assoc_type`
+    /// `ref_type -> "@" ref_type | assoc_type`
     fn ref_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "ref_type");
         self.pull_if_eq(Punctuation::Ref)
@@ -2054,8 +2051,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "primary_type", x))
     }
 
-    // TBD: are the parentheses necessary?
-    /// `opaque_type -> ":" "(" type_bound ")"`
+    /// `opaque_type -> ":" type_bound`
     fn opaque_type(&mut self) -> Option<Result<ast::OpaqueType<()>>> {
         push_parse_call!(self, "opaque_type");
         self.pull_if_eq(Punctuation::Colon)
@@ -2281,7 +2277,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         .inspect_always(|x| pop_parse_call!(self, "not_bound", x))
     }
 
-    /// `primary_bound -> exact_bound | member_bound | fun_type | expr_bound | grouped_bound`
+    /// `primary_bound -> exact_bound | has_bound | fun_type | satisfies_bound | grouped_bound`
     fn primary_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "primary_bound");
         self.exact_bound()
@@ -2319,7 +2315,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "exact_bound", x))
     }
 
-    /// `member_bound -> "has" IDENTIFIER ( colon_bound )?`
+    /// `has_bound -> "has" IDENTIFIER ( colon_bound )?`
     fn has_bound(&mut self) -> Option<Result<ast::MemberBound<()>>> {
         push_parse_call!(self, "has_bound");
         self.pull_if_eq(Keyword::Has)
@@ -2333,7 +2329,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "has_bound", x))
     }
 
-    /// `type_bound -> ":" type_bound`
+    /// `colon_bound -> ":" type_bound`
     fn colon_bound(&mut self) -> Option<Result<ast::ColonBound<()>>> {
         push_parse_call!(self, "colon_bound");
         self.pull_if_eq(Punctuation::Colon)
@@ -2346,7 +2342,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "colon_bound", x))
     }
 
-    /// `expr_bound -> "for" IDENTIFIER ":" expression`
+    /// `satisfies_bound -> "for" IDENTIFIER ":" expression`
     fn satisfies_bound(&mut self) -> Option<Result<ast::ExprBound<()>>> {
         push_parse_call!(self, "satisfies_bound");
         self.pull_if_eq(Keyword::For)
