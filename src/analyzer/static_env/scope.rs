@@ -1,5 +1,5 @@
 use crate::{
-    analyzer::static_env::{ItemId, LabelId, LibId, ModId, VarId},
+    analyzer::static_env::{DeclId, LabelId, LibId, ModId, VarId},
     parse::ast::{self},
     src_code::span::Span,
 };
@@ -25,7 +25,7 @@ const _: () = {
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ItemKind {
+pub enum DeclKind {
     /// Declared with `pvt`
     Pvt,
     /// Declared with `uni`
@@ -66,7 +66,7 @@ pub enum ItemKind {
     Label,
 }
 
-impl std::fmt::Debug for ItemKind {
+impl std::fmt::Debug for DeclKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let decl = match self {
             Self::Pvt => "pvt",
@@ -135,7 +135,7 @@ impl std::fmt::Debug for ItemKind {
     }
 }
 
-impl crate::highlight::syntax::GetSyntax for ItemKind {
+impl crate::highlight::syntax::GetSyntax for DeclKind {
     fn syntax(&self) -> crate::highlight::syntax::Syntax {
         use crate::highlight::syntax::Syntax;
         match self {
@@ -157,7 +157,7 @@ impl crate::highlight::syntax::GetSyntax for ItemKind {
     }
 }
 
-impl ItemKind {
+impl DeclKind {
     /// Should be an offset from the stack
     pub const fn is_data(self) -> bool {
         // TBD: do fields count?
@@ -189,17 +189,17 @@ impl ItemKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Item {
+pub struct Decl {
     pub decl: Span,
-    pub kind: ItemKind,
-    pub parent: Option<ItemId>,
-    pub children: BTreeMap<String, ItemId>,
+    pub kind: DeclKind,
+    pub parent: Option<DeclId>,
+    pub children: BTreeMap<String, DeclId>,
 
     pub scope: ScopeId,
 }
 
-impl Item {
-    pub const fn new(decl: Span, kind: ItemKind, scope: ScopeId) -> Self {
+impl Decl {
+    pub const fn new(decl: Span, kind: DeclKind, scope: ScopeId) -> Self {
         Self {
             decl,
             kind,
@@ -229,7 +229,7 @@ pub struct DuplicateModuleError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
 pub struct DuplicateItemError {
     /// The ID of the first declaration of an item by this name in the current scope
-    pub og: ItemId,
+    pub og: DeclId,
 }
 
 /// An ancestor loop shares a name with this label
@@ -242,7 +242,7 @@ pub struct LabelJrError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkMemberError {
     Access(std::slice::GetDisjointMutError),
-    ReParent { existing: ItemId },
+    ReParent { existing: DeclId },
     AlreadyLinked,
     DuplicateChild(DuplicateItemError),
 }
@@ -255,8 +255,8 @@ pub enum CreateSubmoduleError {
 
 #[derive(Debug, Default)]
 pub struct ScopeEnvironment {
-    /// Indexed with [`ItemId`]
-    decls: Vec<Item>,
+    /// Indexed with [`DeclId`]
+    decls: Vec<Decl>,
 
     /// The set of all modules in the program
     ///
@@ -294,7 +294,7 @@ impl ScopeEnvironment {
         }
     }
 
-    pub fn get_decl(&self, id: ItemId) -> Option<&Item> {
+    pub fn get_decl(&self, id: DeclId) -> Option<&Decl> {
         self.decls.get(id.0)
     }
 
@@ -361,14 +361,14 @@ impl ScopeEnvironment {
     pub fn decl_member(
         &mut self,
         within: ModId,
-        parent: ItemId,
+        parent: DeclId,
         name: String,
-        kind: ItemKind,
+        kind: DeclKind,
         decl: Span,
-    ) -> Result<ItemId, LinkMemberError> {
-        let child = ItemId(self.decls.len());
+    ) -> Result<DeclId, LinkMemberError> {
+        let child = DeclId(self.decls.len());
         self.decls
-            .push(Item::new(decl, kind, self[within].curr_scope_id()));
+            .push(Decl::new(decl, kind, self[within].curr_scope_id()));
         // TODO: duplicate name check on parent
         let [parent_item, child_item] = self
             .decls
@@ -398,13 +398,13 @@ impl ScopeEnvironment {
         &mut self,
         within: ModId,
         name: String,
-        kind: ItemKind,
+        kind: DeclKind,
         decl: Span,
-    ) -> Result<ItemId, DuplicateItemError> {
-        let id = ItemId(self.decls.len()); // does not actually refer to an item yet!
+    ) -> Result<DeclId, DuplicateItemError> {
+        let id = DeclId(self.decls.len()); // does not actually refer to an item yet!
         self[within].decl_item(name, id)?;
         let scope = self[within].curr_scope_id();
-        self.decls.push(Item::new(decl, kind, scope)); // now `id` refers to an item
+        self.decls.push(Decl::new(decl, kind, scope)); // now `id` refers to an item
         Ok(id)
     }
 
@@ -416,19 +416,19 @@ impl ScopeEnvironment {
         name: String,
         decl: Span,
     ) -> (LabelId, Result<(), LabelJrError>) {
-        let id = ItemId(self.decls.len()); // does not actually refer to an item yet!
+        let id = DeclId(self.decls.len()); // does not actually refer to an item yet!
         let res = self[within].decl_label(name, id);
         let scope = self[within].curr_scope_id();
-        self.decls.push(Item::new(decl, ItemKind::Label, scope)); // now `id` refers to an item
+        self.decls.push(Decl::new(decl, DeclKind::Label, scope)); // now `id` refers to an item
         (id, res)
     }
 
     /// Declare a variable at the current scope, generating a new ID.
-    pub fn decl_var(&mut self, within: ModId, name: String, kind: ItemKind, decl: Span) -> VarId {
-        let id = ItemId(self.decls.len()); // does not actually refer to an item yet!
+    pub fn decl_var(&mut self, within: ModId, name: String, kind: DeclKind, decl: Span) -> VarId {
+        let id = DeclId(self.decls.len()); // does not actually refer to an item yet!
         self[within].decl_var(name, id);
         let scope = self[within].curr_scope_id();
-        self.decls.push(Item::new(decl, kind, scope)); // now `id` refers to an item
+        self.decls.push(Decl::new(decl, kind, scope)); // now `id` refers to an item
         id
     }
 
@@ -443,7 +443,7 @@ impl ScopeEnvironment {
 
 /// Does not support shadowing, every item in a scope must be unique
 #[derive(Clone, PartialEq, Eq)]
-pub struct ItemScope(HashMap<String, ItemId>);
+pub struct ItemScope(HashMap<String, DeclId>);
 
 impl std::fmt::Debug for ItemScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -466,14 +466,14 @@ impl ItemScope {
         self.0.clear();
     }
 
-    fn decl(&mut self, key: String, id: ItemId) -> Result<(), DuplicateItemError> {
+    fn decl(&mut self, key: String, id: DeclId) -> Result<(), DuplicateItemError> {
         self.0
             .try_insert(key, id)
             .map_err(|e| DuplicateItemError { og: *e.entry.get() })
             .map(|_| ())
     }
 
-    pub fn get(&self, key: &str) -> Option<&ItemId> {
+    pub fn get(&self, key: &str) -> Option<&DeclId> {
         self.0.get(key)
     }
 }
@@ -522,7 +522,7 @@ pub struct Module {
     global: Layer,
     layers: Vec<Layer>,
 
-    /// Items exported by the module
+    /// [`Decl`]s exported by the module
     exports: Layer,
 }
 
@@ -628,7 +628,7 @@ impl Module {
 
     /// Insert an item with an existing ID into the current scope. \
     /// Returns [`Err`] if an item with `name` already exists at the current scope.
-    pub fn decl_item(&mut self, name: String, id: ItemId) -> Result<(), DuplicateItemError> {
+    pub fn decl_item(&mut self, name: String, id: DeclId) -> Result<(), DuplicateItemError> {
         let layer = self.curr_layer_mut();
         layer.curr_scope_mut().items.decl(name, id)
     }
@@ -660,7 +660,7 @@ impl Module {
             .copied()
     }
 
-    pub fn lookup_item(&self, name: &str) -> impl Iterator<Item = ItemId> {
+    pub fn lookup_item(&self, name: &str) -> impl Iterator<Item = DeclId> {
         self.scope_iter()
             .rev()
             .filter_map(|scope| scope.items.get(name))

@@ -1,6 +1,6 @@
 //! Stack offsets, for dynamic function memory
 
-use crate::analyzer::static_env::{ItemId, RelId};
+use crate::analyzer::static_env::{DeclId, RelId};
 use std::{
     collections::HashMap,
     range::{RangeFrom, RangeFromIter},
@@ -8,7 +8,7 @@ use std::{
 
 #[derive(Debug)]
 pub struct StackEnvironment {
-    decls: HashMap<ItemId, RelId>,
+    decls: HashMap<DeclId, RelId>,
     global: RangeFromIter<usize>,
     layer: Vec<RangeFromIter<usize>>,
 }
@@ -28,15 +28,15 @@ impl StackEnvironment {
         }
     }
 
-    pub fn get_decl(&self, id: ItemId) -> Option<&RelId> {
+    pub fn get_decl(&self, id: DeclId) -> Option<&RelId> {
         self.decls.get(&id)
     }
 
-    pub fn get_mut_decl(&mut self, id: ItemId) -> Option<&mut RelId> {
+    pub fn get_mut_decl(&mut self, id: DeclId) -> Option<&mut RelId> {
         self.decls.get_mut(&id)
     }
 
-    pub fn decl_item(&mut self, id: ItemId) {
+    pub fn decl_item(&mut self, id: DeclId) {
         let rel = self
             .layer
             .last_mut()

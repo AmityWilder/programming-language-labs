@@ -1,7 +1,7 @@
 use crate::{
     analyzer::{
         static_env::{
-            scope::{Item, ScopeEnvironment},
+            scope::{Decl, ScopeEnvironment},
             stack::StackEnvironment,
         },
         types::{StaticTypeSize, TypeSize, TypeSizeError},
@@ -27,7 +27,7 @@ impl StaticEnvironment {
         }
     }
 
-    pub fn get_decl(&self, id: ItemId) -> Option<(&Item, Option<&RelId>)> {
+    pub fn get_decl(&self, id: DeclId) -> Option<(&Decl, Option<&RelId>)> {
         self.items
             .get_decl(id)
             .map(|item| (item, self.rels.get_decl(id)))
@@ -52,27 +52,27 @@ impl StaticEnvironment {
 
 /// A unique ID for distinguishing items that may have the same identifier.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ItemId(pub(self) usize);
+pub struct DeclId(pub(self) usize);
 
-impl ItemId {
+impl DeclId {
     pub const fn get(self) -> usize {
         self.0
     }
 }
 
-pub type TypeId = ItemId;
-pub type VarId = ItemId;
-pub type LabelId = ItemId;
+pub type TypeId = DeclId;
+pub type VarId = DeclId;
+pub type LabelId = DeclId;
 
-impl std::fmt::Debug for ItemId {
+impl std::fmt::Debug for DeclId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ItemId({:#X})", self.0)
+        write!(f, "DeclId({:#X})", self.0)
     }
 }
 
-impl std::fmt::Display for ItemId {
+impl std::fmt::Display for DeclId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "item.{:#x}", self.0)
+        write!(f, "decl.{:#x}", self.0)
     }
 }
 
@@ -94,7 +94,7 @@ impl std::fmt::Debug for RelId {
 
 impl std::fmt::Display for RelId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "item{{sp+{:#x}}}", self.0)
+        write!(f, "decl{{sp+{:#x}}}", self.0)
     }
 }
 

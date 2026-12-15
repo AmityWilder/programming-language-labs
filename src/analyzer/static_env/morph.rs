@@ -1,5 +1,5 @@
 use crate::analyzer::{
-    static_env::ItemId,
+    static_env::DeclId,
     types::{
         AbstractType,
         bounds::{Satisfaction, TypeBound, TypeSatisfaction as _, error::UnsatisfiedBoundError},
@@ -69,7 +69,7 @@ impl<'src> Entry<'src> {
 
 #[derive(Debug)]
 pub struct MorphEnvironment<'src> {
-    items: HashMap<ItemId, Entry<'src>>,
+    items: HashMap<DeclId, Entry<'src>>,
 }
 
 impl<'src> MorphEnvironment<'src> {
@@ -79,11 +79,11 @@ impl<'src> MorphEnvironment<'src> {
         }
     }
 
-    pub fn get(&self, id: ItemId) -> Option<&Entry<'src>> {
+    pub fn get(&self, id: DeclId) -> Option<&Entry<'src>> {
         self.items.get(&id)
     }
 
-    pub fn get_mut(&mut self, id: ItemId) -> Option<&mut Entry<'src>> {
+    pub fn get_mut(&mut self, id: DeclId) -> Option<&mut Entry<'src>> {
         self.items.get_mut(&id)
     }
 }

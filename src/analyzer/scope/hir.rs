@@ -12,7 +12,7 @@
 use crate::{
     analyzer::{
         scope::visitor::{HirPass, TreeWalk, Visitor, Walkable},
-        static_env::{ItemId, LabelId, ModId, TypeId, VarId, scope::ItemKind},
+        static_env::{DeclId, LabelId, ModId, TypeId, VarId, scope::DeclKind},
         types::bounds::Combinator,
     },
     error::CheckDiagnostics,
@@ -225,7 +225,7 @@ impl From<ast::GenericParam> for GenericParam<UnlinkedPass> {
     fn from(value: ast::GenericParam) -> Self {
         match value {
             ast::GenericParam::Type(ident) => Self::Type(UnlinkedDecl {
-                kind: ItemKind::TypeParam,
+                kind: DeclKind::TypeParam,
                 ident,
             }),
         }
@@ -980,7 +980,7 @@ impl From<ast::ExprBound> for ExprBound<UnlinkedPass> {
         Self {
             kw,
             param: UnlinkedDecl {
-                kind: ItemKind::BoundParam,
+                kind: DeclKind::BoundParam,
                 ident: name,
             },
             expr: expr.into(),
@@ -1186,7 +1186,7 @@ impl From<ast::PickPattern> for PickPattern<UnlinkedPass> {
                          name: ast::BindingPattern { ident },
                          arrow: _,
                      }| UnlinkedDecl {
-                        kind: ItemKind::PickDefault,
+                        kind: DeclKind::PickDefault,
                         ident,
                     },
                 ),
@@ -1287,7 +1287,7 @@ impl From<ast::Decl> for Decl<UnlinkedPass> {
                 match kw {
                     ast::VarKeyword::Let => Self::Let(DeclLet {
                         id: UnlinkedDecl {
-                            kind: ItemKind::Var,
+                            kind: DeclKind::Var,
                             ident,
                         },
                         ty,
@@ -1295,7 +1295,7 @@ impl From<ast::Decl> for Decl<UnlinkedPass> {
                     }),
                     ast::VarKeyword::Uni => Self::Uni(DeclUni {
                         id: UnlinkedDecl {
-                            kind: ItemKind::Uni,
+                            kind: DeclKind::Uni,
                             ident,
                         },
                         ty,
@@ -1303,7 +1303,7 @@ impl From<ast::Decl> for Decl<UnlinkedPass> {
                     }),
                     ast::VarKeyword::Pvt => Self::Pvt(DeclPvt {
                         id: UnlinkedDecl {
-                            kind: ItemKind::Pvt,
+                            kind: DeclKind::Pvt,
                             ident,
                         },
                         ty,
@@ -1459,7 +1459,7 @@ impl From<ast::SelfParam> for SelfParam<UnlinkedPass> {
     fn from(ast::SelfParam { span }: ast::SelfParam) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Me,
+                kind: DeclKind::Me,
                 ident: span,
             },
         }
@@ -1538,7 +1538,7 @@ impl From<ast::DeclFun> for DeclFun<UnlinkedPass> {
         };
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Fun,
+                kind: DeclKind::Fun,
                 ident: name,
             },
             generics: generics.map(Into::into),
@@ -1576,7 +1576,7 @@ impl From<ast::FnParam> for FunParam<UnlinkedPass> {
     fn from(ast::FnParam { name, ty }: ast::FnParam) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Param,
+                kind: DeclKind::Param,
                 ident: name,
             },
             ty: ty.into(),
@@ -1637,7 +1637,7 @@ impl From<ast::DeclRec> for DeclRec<UnlinkedPass> {
     ) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Rec,
+                kind: DeclKind::Rec,
                 ident: name,
             },
             generics: generics.map(Into::into),
@@ -1670,7 +1670,7 @@ impl From<ast::Field> for Field<UnlinkedPass> {
     fn from(ast::Field { name, ty }: ast::Field) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Field,
+                kind: DeclKind::Field,
                 ident: name,
             },
             ty: ty.into(),
@@ -1716,7 +1716,7 @@ impl From<ast::DeclCat> for DeclCat<UnlinkedPass> {
     ) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Cat,
+                kind: DeclKind::Cat,
                 ident: name,
             },
             discriminants: convert_iter(items),
@@ -1748,7 +1748,7 @@ impl From<ast::CatDisc> for Discriminant<UnlinkedPass> {
     fn from(ast::CatDisc { name, val }: ast::CatDisc) -> Self {
         Self {
             id: UnlinkedDecl {
-                kind: ItemKind::Discrim,
+                kind: DeclKind::Discrim,
                 ident: name,
             },
             val: val.map(Into::into),
@@ -2340,7 +2340,7 @@ impl From<ast::Directive> for Directive {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash)]
 pub struct UnlinkedDecl {
-    pub kind: ItemKind,
+    pub kind: DeclKind,
     pub ident: RelSpan,
 }
 
@@ -2353,7 +2353,7 @@ impl AstNode for UnlinkedDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedDecl {
     pub ident: RelSpan,
-    pub id: ItemId,
+    pub id: DeclId,
 }
 
 impl AstNode for LinkedDecl {
@@ -2513,7 +2513,7 @@ impl From<ast::BlockExpr> for BlockExpr<UnlinkedPass> {
                         kw,
                         var: BindingPattern {
                             var: UnlinkedDecl {
-                                kind: ItemKind::ForParam,
+                                kind: DeclKind::ForParam,
                                 ident,
                             },
                         },
@@ -2604,7 +2604,7 @@ impl From<ast::DeclDfer> for DeclDfer<UnlinkedPass> {
                      close: _,
                  }| BindingPattern {
                     var: UnlinkedDecl {
-                        kind: ItemKind::DferParam,
+                        kind: DeclKind::DferParam,
                         ident,
                     },
                 },
@@ -2715,7 +2715,7 @@ impl From<ast::Stmt> for Stmt<UnlinkedPass> {
                         kw,
                         var: BindingPattern {
                             var: UnlinkedDecl {
-                                kind: ItemKind::Var,
+                                kind: DeclKind::Var,
                                 ident,
                             },
                         },

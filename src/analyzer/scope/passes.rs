@@ -12,7 +12,7 @@ use crate::{
         },
         static_env::{
             ModId,
-            scope::{ItemKind, ScopeEnvironment},
+            scope::{DeclKind, ScopeEnvironment},
             stack::StackEnvironment,
         },
     },
@@ -538,7 +538,7 @@ impl visitor::VarRefVisitor<hir::UnlinkedVar> for VarRefVisitor<'_, '_, '_> {
                         .expect("lookup item should return a valid ID")
                         .kind;
                     debug_assert!(!kind.is_data(), "found a data item with lookup_item that wasn't found with lookup_var: {kind:?}");
-                    matches!(kind, ItemKind::Fun)
+                    matches!(kind, DeclKind::Fun)
                 })
             })
             .map(|id| hir::LinkedVar { span, id })

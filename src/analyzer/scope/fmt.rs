@@ -15,8 +15,8 @@ use crate::{
             visitor::HirPass,
         },
         static_env::{
-            ItemId, ModId,
-            scope::{Item, ScopeEnvironment, ScopeId},
+            DeclId, ModId,
+            scope::{Decl, ScopeEnvironment, ScopeId},
         },
     },
     highlight::{
@@ -216,7 +216,7 @@ impl<S: HirPass> fmt::Display for DisplayHir<'_, '_, '_, S> {
     }
 }
 
-impl HirDisplay for ItemId {
+impl HirDisplay for DeclId {
     #[expect(
         clippy::only_used_in_recursion,
         reason = "the parameter is required in the trait definition, so it can't be removed. \
@@ -230,7 +230,7 @@ impl HirDisplay for ItemId {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         let item = env.get_decl(*self).expect("HIR IDs should be valid");
-        let Item {
+        let Decl {
             decl,
             kind,
             parent,
