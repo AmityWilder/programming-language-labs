@@ -239,10 +239,6 @@ pub struct LabelJrError {
     pub og: LabelId,
 }
 
-/// Attempted to push a shadowable variable to global scope (only unique items can be at global scope)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Hash, Default)]
-pub struct GlobalVarError;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkMemberError {
     Access(std::slice::GetDisjointMutError),
@@ -250,10 +246,6 @@ pub enum LinkMemberError {
     AlreadyLinked,
     DuplicateChild(DuplicateItemError),
 }
-
-/// Attempted to reference a module that was never declared
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct UndeclaredModuleError;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CreateSubmoduleError {
@@ -530,7 +522,7 @@ pub struct Module {
     global: Layer,
     layers: Vec<Layer>,
 
-    /// Items exported by the module, or declared later in the module
+    /// Items exported by the module
     exports: Layer,
 }
 
@@ -669,9 +661,7 @@ impl Module {
     }
 
     pub fn lookup_item(&self, name: &str) -> impl Iterator<Item = ItemId> {
-        self.exports
-            .scope_iter()
-            .chain(self.scope_iter())
+        self.scope_iter()
             .rev()
             .filter_map(|scope| scope.items.get(name))
             .copied()

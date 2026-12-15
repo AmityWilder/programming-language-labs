@@ -195,6 +195,7 @@ fn transformer(
             LitVal::None => mir::JumpLookup::None,
 
             LitVal::Bool(_) => {
+                // TODO: exhaustiveness requires type checking
                 todo!("bool jump table - need to check if every case is covered")
             }
 
