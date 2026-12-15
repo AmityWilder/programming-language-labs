@@ -1,13 +1,19 @@
 use crate::{
     analyzer::{
+        LiteralValue,
         static_env::{
             scope::{Decl, ScopeEnvironment},
             stack::StackEnvironment,
         },
         types::{StaticTypeSize, TypeSize, TypeSizeError},
     },
+    error::{CheckDiagnostics, Diagnostic},
+    exec::EnvOffset,
+    parse::ast,
+    src_code::map::SourceMap,
     todo_types::Todo,
 };
+use std::collections::BTreeMap;
 
 pub mod morph;
 pub mod scope;
@@ -25,6 +31,181 @@ impl StaticEnvironment {
             items: ScopeEnvironment::new(),
             rels: StackEnvironment::new(),
         }
+    }
+
+    pub fn analyze_mods<'a, T: ast::HirPass>(
+        &'a mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+        submods: &mut BTreeMap<String, ModId>,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = ModId,
+                VarDcl = T::VarDcl,
+                MbrDcl = T::MbrDcl,
+                FunDcl = T::FunDcl,
+                TyDcl = T::TyDcl,
+                LblDcl = T::LblDcl,
+                VarRef = T::VarRef,
+                MbrRef = T::MbrRef,
+                FunRef = T::FunRef,
+                TyRef = T::TyRef,
+                LblRef = T::LblRef,
+                LitVal = T::LitVal,
+            > + 'a,
+        >,
+        CheckDiagnostics,
+    > {
+        todo!()
+    }
+
+    pub fn analyze_decls<T: ast::HirPass>(
+        &mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = T::ModDcl,
+                VarDcl = DeclId,
+                MbrDcl = DeclId,
+                FunDcl = DeclId,
+                TyDcl = DeclId,
+                LblDcl = T::LblDcl,
+                VarRef = T::VarRef,
+                MbrRef = T::MbrRef,
+                FunRef = T::FunRef,
+                TyRef = T::TyRef,
+                LblRef = T::LblRef,
+                LitVal = T::LitVal,
+            >,
+        >,
+        CheckDiagnostics,
+    > {
+        todo!()
+    }
+
+    pub fn analyze_refs<T>(
+        &mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = T::ModDcl,
+                VarDcl = T::VarDcl,
+                MbrDcl = T::MbrDcl,
+                FunDcl = T::FunDcl,
+                TyDcl = T::TyDcl,
+                LblDcl = T::LblDcl,
+                VarRef = DeclId,
+                MbrRef = DeclId,
+                FunRef = DeclId,
+                TyRef = DeclId,
+                LblRef = T::LblRef,
+                LitVal = T::LitVal,
+            >,
+        >,
+        CheckDiagnostics,
+    >
+    where
+        T: ast::HirPass<VarDcl = DeclId, MbrDcl = DeclId, FunDcl = DeclId, TyDcl = DeclId>,
+    {
+        todo!()
+    }
+
+    pub fn analyze_labels<T: ast::HirPass>(
+        &mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = T::ModDcl,
+                VarDcl = T::VarDcl,
+                MbrDcl = T::MbrDcl,
+                FunDcl = T::FunDcl,
+                TyDcl = T::TyDcl,
+                LblDcl = DeclId,
+                VarRef = T::VarRef,
+                MbrRef = T::MbrRef,
+                FunRef = T::FunRef,
+                TyRef = T::TyRef,
+                LblRef = DeclId,
+                LitVal = T::LitVal,
+            >,
+        >,
+        CheckDiagnostics,
+    > {
+        todo!()
+    }
+
+    pub fn analyze_literals<T: ast::HirPass>(
+        &mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = T::ModDcl,
+                VarDcl = T::VarDcl,
+                MbrDcl = T::MbrDcl,
+                FunDcl = T::FunDcl,
+                TyDcl = T::TyDcl,
+                LblDcl = T::LblDcl,
+                VarRef = T::VarRef,
+                MbrRef = T::MbrRef,
+                FunRef = T::FunRef,
+                TyRef = T::TyRef,
+                LblRef = T::LblRef,
+                LitVal = LiteralValue,
+            >,
+        >,
+        CheckDiagnostics,
+    > {
+        todo!()
+    }
+
+    pub fn analyze_offsets<T>(
+        &mut self,
+        unit: ast::ProgramUnit<T>,
+        source: &SourceMap,
+        diagnostics: &mut Vec<Diagnostic>,
+        mod_id: ModId,
+    ) -> Result<
+        ast::ProgramUnit<
+            impl ast::HirPass<
+                ModDcl = T::ModDcl,
+                VarDcl = EnvOffset,
+                MbrDcl = EnvOffset,
+                FunDcl = T::FunDcl,
+                TyDcl = T::TyDcl,
+                LblDcl = T::LblDcl,
+                VarRef = T::VarRef,
+                MbrRef = T::MbrRef,
+                FunRef = T::FunRef,
+                TyRef = T::TyRef,
+                LblRef = T::LblRef,
+                LitVal = T::LitVal,
+            >,
+        >,
+        CheckDiagnostics,
+    >
+    where
+        T: ast::HirPass<VarRef = DeclId, MbrRef = DeclId>,
+    {
+        todo!()
     }
 
     pub fn get_decl(&self, id: DeclId) -> Option<(&Decl, Option<&RelId>)> {

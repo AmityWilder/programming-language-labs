@@ -632,14 +632,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         push_parse_call!(self, "fun_declaration");
         self.fun_signature()
             .map(|head| {
-                let head = head?;
-                if let Some(semi) = self.pull_if_eq(Punctuation::Semi) {
-                    Ok(ast::DeclFun::Declare(ast::AnnounceFun { head, semi }))
-                } else if let Some(body) = self.block_statement() {
-                    body.map(|body| ast::DeclFun::Define(ast::DefFun { head, body }))
-                } else {
-                    Err(self.unexpected(ExpectedToken::SemiOrBody))
-                }
+                Ok(ast::DeclFun {
+                    head: head?,
+                    body: self
+                        .pull_if_eq(Punctuation::Semi)
+                        .map(|semi| Ok(ast::FunBody::Declare(semi)))
+                        .or_else(|| self.block_statement().map_inner(ast::FunBody::Define))
+                        .ok_or_else_flat(|| self.unexpected(ExpectedToken::SemiOrBody))?,
+                })
             })
             .inspect_always(|x| pop_parse_call!(self, "fun_declaration", x))
     }
@@ -672,6 +672,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                 Ok(ast::FnSignature {
                     kw,
                     name,
+                    id: (),
                     generics,
                     open,
                     self_param,
@@ -691,6 +692,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|name| {
                 Ok(ast::FnParam {
                     name,
+                    id: (),
                     ty: self.type_annotation().ok_or_unexpected(self)?,
                 })
             })

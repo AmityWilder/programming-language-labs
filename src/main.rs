@@ -137,16 +137,7 @@
 use crate::{
     analyzer::{
         finalize,
-        scope::{
-            fmt::DisplayHir,
-            hir,
-            passes::{
-                DeclModVisitor, DeclVisitor, LitVisitor, PostDeclModPass, StackVisitor,
-                VarRefVisitor,
-            },
-            visitor::TreeWalk as _,
-        },
-        static_env::{ModId, StaticEnvironment, scope::ScopeEnvironment},
+        static_env::{ModId, StaticEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, fail::Failure},
     exec::{
@@ -158,7 +149,7 @@ use crate::{
         style::{Color, Style, StyleWrapper},
         syntax::{Syntax, SyntaxStyle, syntax_style},
     },
-    parse::ast::VisitSpans as _,
+    parse::ast::{self, VisitSpans as _},
     src_code::{
         code::{CreateSourceCodeError, ExpansionData, SourceCode, SourceLoc, eq_module_name},
         map::SourceMap,
@@ -676,9 +667,9 @@ fn comp_file(
     id: FileId,
     queue: &mut VecDeque<FileId>,
     file_mod_ids: &mut BTreeMap<FileId, ModId>,
-    scope_env: &mut ScopeEnvironment,
+    static_env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<hir::HirUnit<PostDeclModPass>, CheckDiagnostics> {
+) -> Result<ast::ProgramUnit<impl ast::HirPass<ModDcl = ModId>>, CheckDiagnostics> {
     // scanner
     println!("scanning...");
     {
@@ -823,15 +814,13 @@ fn comp_file(
     }
     let code = &source[id];
 
-    let unit: hir::HirUnit<hir::UnlinkedPass> = unit.into();
-
     println!("searching for dependencies...");
     let og_id = source[unit.file].loc().original();
     let arbitrary_unique = file_mod_ids.len();
     let mod_id = file_mod_ids
         .entry(og_id.unwrap_or(id))
         .or_try_insert_with(|| {
-            scope_env.decl_library(
+            static_env.scope_env_mut().decl_library(
                 code.loc()
                     .name()
                     .map_or_else(|| format!("<REPL.{arbitrary_unique}>"), str::to_owned),
@@ -844,9 +833,8 @@ fn comp_file(
             if og_id.is_some() {
                 file_mod_ids.insert(id, mod_id);
             }
-            let mut visitor = DeclModVisitor::new(source, scope_env, diagnostics, id, mod_id);
-            let unit = unit.walk(&mut visitor)?;
-            let submods = visitor.mapping();
+            let mut submods = BTreeMap::new();
+            let unit = static_env.analyze_mods(unit, source, diagnostics, mod_id, &mut submods)?;
             if submods.is_empty() {
                 println!("no submodules declared");
             } else if let Some(parent) = code.loc().path() {
@@ -867,12 +855,13 @@ fn comp_file(
             } else {
                 todo!("error: REPL cannot have modules");
             }
+            #[cfg(false)]
             if config.dbg_hir {
                 println!(
                     "HIR: {:#}",
                     DisplayHir {
                         source,
-                        env: scope_env,
+                        env: env,
                         hir: &unit,
                     }
                 );
@@ -907,7 +896,7 @@ fn compile(
             id,
             &mut queue,
             &mut file_mod_ids,
-            static_env.scope_env_mut(),
+            static_env,
             diagnostics,
         ) {
             units.push(unit);
@@ -944,27 +933,23 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = DeclVisitor::new(
-                source,
-                static_env.scope_env_mut(),
-                diagnostics,
-                mod_id,
-                unit.file,
-            );
-            unit.walk(&mut visitor).inspect(|hir| {
-                if config.dbg_hir {
-                    println!(
-                        "HIR:\n{:#}",
-                        DisplayHir {
-                            source,
-                            env: static_env.scope_env(),
-                            hir,
-                        }
-                    );
-                }
-                #[cfg(all(debug_assertions, false))]
-                static_env.scope_env()[mod_id].debug_exports();
-            })
+            static_env
+                .analyze_decls(unit, source, diagnostics, mod_id)
+                .inspect(|hir| {
+                    #[cfg(false)]
+                    if config.dbg_hir {
+                        println!(
+                            "HIR:\n{:#}",
+                            DisplayHir {
+                                source,
+                                env: static_env.scope_env(),
+                                hir,
+                            }
+                        );
+                    }
+                    #[cfg(all(debug_assertions, false))]
+                    static_env.scope_env()[mod_id].debug_exports();
+                })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
         .inspect_err(|_| {
@@ -990,27 +975,23 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = VarRefVisitor::new(
-                source,
-                static_env.scope_env_mut(),
-                diagnostics,
-                mod_id,
-                unit.file,
-            );
-            let unit = unit.walk(&mut visitor).inspect(|hir| {
-                if config.dbg_hir {
-                    println!(
-                        "linked HIR:\n{:#}",
-                        DisplayHir {
-                            source,
-                            env: static_env.scope_env(),
-                            hir,
-                        }
-                    );
-                }
-                #[cfg(all(debug_assertions, false))]
-                static_env.scope_env()[mod_id].debug_exports();
-            })?;
+            let unit = static_env
+                .analyze_refs(unit, source, diagnostics, mod_id)
+                .inspect(|hir| {
+                    #[cfg(false)]
+                    if config.dbg_hir {
+                        println!(
+                            "linked HIR:\n{:#}",
+                            DisplayHir {
+                                source,
+                                env: static_env.scope_env(),
+                                hir,
+                            }
+                        );
+                    }
+                    #[cfg(all(debug_assertions, false))]
+                    static_env.scope_env()[mod_id].debug_exports();
+                })?;
 
             // stack
             if cfg!(false) {
@@ -1019,27 +1000,23 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = StackVisitor::new(
-                source,
-                static_env.stack_env_mut(),
-                diagnostics,
-                mod_id,
-                unit.file,
-            );
-            let unit = unit.walk(&mut visitor).inspect(|hir| {
-                if config.dbg_hir {
-                    println!(
-                        "HIR:\n{:#}",
-                        DisplayHir {
-                            source,
-                            env: static_env.scope_env(),
-                            hir,
-                        }
-                    );
-                }
-                #[cfg(all(debug_assertions, false))]
-                static_env.scope_env()[mod_id].debug_exports();
-            })?;
+            let unit = static_env
+                .analyze_offsets(unit, source, diagnostics, mod_id)
+                .inspect(|hir| {
+                    #[cfg(false)]
+                    if config.dbg_hir {
+                        println!(
+                            "HIR:\n{:#}",
+                            DisplayHir {
+                                source,
+                                env: static_env.scope_env(),
+                                hir,
+                            }
+                        );
+                    }
+                    #[cfg(all(debug_assertions, false))]
+                    static_env.scope_env()[mod_id].debug_exports();
+                })?;
 
             // literals
             if cfg!(false) {
@@ -1048,27 +1025,23 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
-            let mut visitor = LitVisitor::new(
-                source,
-                static_env.scope_env_mut(),
-                diagnostics,
-                mod_id,
-                unit.file,
-            );
-            unit.walk(&mut visitor).inspect(|hir| {
-                if config.dbg_hir {
-                    println!(
-                        "HIR:\n{:#}",
-                        DisplayHir {
-                            source,
-                            env: static_env.scope_env(),
-                            hir,
-                        }
-                    );
-                }
-                #[cfg(all(debug_assertions, false))]
-                static_env.scope_env()[mod_id].debug_exports();
-            })
+            static_env
+                .analyze_literals(unit, source, diagnostics, mod_id)
+                .inspect(|hir| {
+                    #[cfg(false)]
+                    if config.dbg_hir {
+                        println!(
+                            "HIR:\n{:#}",
+                            DisplayHir {
+                                source,
+                                env: static_env.scope_env(),
+                                hir,
+                            }
+                        );
+                    }
+                    #[cfg(all(debug_assertions, false))]
+                    static_env.scope_env()[mod_id].debug_exports();
+                })
         })
         .collect_or_acc_errs::<Vec<_>, CheckDiagnostics>()
         .inspect_err(|_| {

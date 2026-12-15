@@ -1,16 +1,17 @@
 use crate::{
     analyzer::{
+        LiteralValue,
         finalize::{
-            Finalize, FuncInfo,
+            FinalPass, Finalize, FuncInfo,
             Reach::{self, Reachable, Unreachable},
         },
-        scope::hir::{self, LinkedLiteralValue as LitVal},
-        static_env::StaticEnvironment,
+        static_env::{DeclId, StaticEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind},
     exec::{EnvOffset, FunId, mir},
     lex::token::keyword::Keyword,
     needs_review,
+    parse::ast,
     src_code::{
         map::SourceMap,
         span::{FileId, RelSpan},
@@ -57,7 +58,7 @@ where
     (*b - T::ONE == *a)
 }
 
-impl Finalize for hir::PickExpr<hir::FinalPass> {
+impl<T: FinalPass> Finalize for ast::PickStmt<T> {
     /// [`Unreachable`] if the expression being matched is.
     type Output = Reach<mir::Branch>;
 
@@ -115,10 +116,10 @@ impl Finalize for hir::PickExpr<hir::FinalPass> {
     }
 }
 
-fn remap<T: Default>(
-    thens: &mut Vec<T>,
+fn remap<T: FinalPass, U: Default>(
+    thens: &mut Vec<U>,
     default_param: mir::DefaultVar<EnvOffset>,
-    pats: &[hir::PickPatternValue<hir::FinalPass>],
+    pats: &[ast::PickPatternValue<T>],
     mut intermediate: Vec<usize>,
 ) -> Option<mir::JumpRemap> {
     if cfg!(debug_assertions) {
@@ -150,9 +151,10 @@ fn remap<T: Default>(
     if !intermediate.is_sorted()
         && !matches!(
             pats.iter().next(),
-            Some(hir::PickPatternValue::Literal(hir::LinkedLiteral {
+            Some(ast::PickPatternValue::Literal(ast::Literal {
+                kind: _,
                 span: _,
-                val: LitVal::Text(_)
+                val: LiteralValue::Text(_)
             }))
         )
     {
@@ -182,8 +184,8 @@ fn range_len<T: std::iter::Step>(range: RangeInclusive<T>) -> usize {
         .unwrap_or_else(|| todo!("error: range exceeds limit"))
 }
 
-fn transformer(
-    pats: impl IntoIterator<Item = hir::PickPatternValue<hir::FinalPass>>,
+fn transformer<T: FinalPass>(
+    pats: impl IntoIterator<Item = ast::PickPatternValue<T>>,
 ) -> mir::JumpLookup {
     let mut pats = pats.into_iter().peekable();
     // determine the type of the pattern
@@ -191,24 +193,24 @@ fn transformer(
         .peek()
         .expect("no patterns; should be caught by parser");
     match first {
-        hir::PickPatternValue::Literal(x) => match &x.val {
-            LitVal::None => mir::JumpLookup::None,
+        ast::PickPatternValue::Literal(x) => match &x.val {
+            LiteralValue::None => mir::JumpLookup::None,
 
-            LitVal::Bool(_) => {
+            LiteralValue::Bool(_) => {
                 // TODO: exhaustiveness requires type checking
                 todo!("bool jump table - need to check if every case is covered")
             }
 
-            LitVal::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
+            LiteralValue::Byte(_) => mir::JumpLookup::Bytes(mir::JumpClusters::<byte>::new(
                 pats.map(|x| match x {
-                    hir::PickPatternValue::Literal(x) => {
-                        if let LitVal::Byte(x) = x.val {
+                    ast::PickPatternValue::Literal(x) => {
+                        if let LiteralValue::Byte(x) = x.val {
                             x
                         } else {
                             todo!("multi-type jump table")
                         }
                     }
-                    hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+                    ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
                 })
                 .collect::<Vec<byte>>()
                 .as_slice(),
@@ -216,16 +218,16 @@ fn transformer(
                 range_len,
             )),
 
-            LitVal::Uint(_) => mir::JumpLookup::Uints(mir::JumpClusters::<uint>::new(
+            LiteralValue::Uint(_) => mir::JumpLookup::Uints(mir::JumpClusters::<uint>::new(
                 pats.map(|x| match x {
-                    hir::PickPatternValue::Literal(x) => {
-                        if let LitVal::Uint(x) = x.val {
+                    ast::PickPatternValue::Literal(x) => {
+                        if let LiteralValue::Uint(x) = x.val {
                             x
                         } else {
                             todo!("multi-type jump table")
                         }
                     }
-                    hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+                    ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
                 })
                 .collect::<Vec<uint>>()
                 .as_slice(),
@@ -233,16 +235,16 @@ fn transformer(
                 range_len,
             )),
 
-            LitVal::Sint(_) => mir::JumpLookup::Sints(mir::JumpClusters::<sint>::new(
+            LiteralValue::Sint(_) => mir::JumpLookup::Sints(mir::JumpClusters::<sint>::new(
                 pats.map(|x| match x {
-                    hir::PickPatternValue::Literal(x) => {
-                        if let LitVal::Sint(x) = x.val {
+                    ast::PickPatternValue::Literal(x) => {
+                        if let LiteralValue::Sint(x) = x.val {
                             x
                         } else {
                             todo!("multi-type jump table")
                         }
                     }
-                    hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+                    ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
                 })
                 .collect::<Vec<sint>>()
                 .as_slice(),
@@ -250,16 +252,16 @@ fn transformer(
                 range_len,
             )),
 
-            LitVal::Char(_) => mir::JumpLookup::Chars(mir::JumpClusters::<u32>::new(
+            LiteralValue::Char(_) => mir::JumpLookup::Chars(mir::JumpClusters::<u32>::new(
                 pats.map(|x| match x {
-                    hir::PickPatternValue::Literal(x) => {
-                        if let LitVal::Char(x) = x.val {
+                    ast::PickPatternValue::Literal(x) => {
+                        if let LiteralValue::Char(x) = x.val {
                             x.to_u32()
                         } else {
                             todo!("multi-type jump table")
                         }
                     }
-                    hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+                    ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
                 })
                 .collect::<Vec<u32>>()
                 .as_slice(),
@@ -267,62 +269,70 @@ fn transformer(
                 range_len,
             )),
 
-            LitVal::Text(_) => mir::JumpLookup::Strings(mir::TextJumpTable::new(
+            LiteralValue::Text(_) => mir::JumpLookup::Strings(mir::TextJumpTable::new(
                 &pats
                     .map(|x| match x {
-                        hir::PickPatternValue::Literal(x) => {
-                            if let LitVal::Text(x) = x.val {
+                        ast::PickPatternValue::Literal(x) => {
+                            if let LiteralValue::Text(x) = x.val {
                                 x
                             } else {
                                 todo!("multi-type jump table")
                             }
                         }
-                        hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+                        ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
                     })
                     .collect::<BTreeSet<_>>(),
             )),
 
-            LitVal::Flpt(_) => unimplemented!("cannot jump with floats"),
+            LiteralValue::Flpt(_) => unimplemented!("cannot jump with floats"),
 
-            LitVal::Nevr => unimplemented!(
+            LiteralValue::Nevr => unimplemented!(
                 "cannot use `{}` as a `{}` pattern; should have been filtered out by convert_arms",
                 Keyword::Nevr,
                 Keyword::Pick
             ),
         },
 
-        hir::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
+        ast::PickPatternValue::Constant(_) => todo!("non-literal jump table"),
     }
 }
 
-type PatternVec = Vec<(hir::PickPatternValue<hir::FinalPass>, usize)>;
+type PatternVec<T: FinalPass> = Vec<(ast::PickPatternValue<T>, usize)>;
 
-fn convert_arms(
+fn convert_arms<T: FinalPass>(
     funcs: &mut BTreeMap<FunId, FuncInfo>,
     calls: &mut BTreeMap<FunId, usize>,
     source: &SourceMap,
     file: FileId,
     env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-    arms: impl IntoIterator<Item = hir::PickArm<hir::FinalPass>>,
-) -> Result<(PatternVec, Vec<mir::BlockExpr>, mir::DefaultVar<EnvOffset>), CheckDiagnostics> {
-    let mut pats: PatternVec = Vec::new();
+    arms: impl IntoIterator<Item = ast::PickArm<T>>,
+) -> Result<
+    (
+        PatternVec<T>,
+        Vec<mir::BlockExpr>,
+        mir::DefaultVar<EnvOffset>,
+    ),
+    CheckDiagnostics,
+> {
+    let mut pats: PatternVec<T> = Vec::new();
     let mut thens: Vec<mir::BlockExpr> = Vec::new();
-    let mut default_arm: Option<((RelSpan, Option<hir::LinkedDecl>), mir::BlockExpr)> = None;
+    let mut default_arm: Option<((RelSpan, Option<DeclId>), mir::BlockExpr)> = None;
     let mut has_nevr_pat = false;
     for arm in arms {
-        let hir::PickArm { pat, expr } = arm;
-        let expr = match expr.finalize(funcs, calls, source, file, env, diagnostics)? {
+        let ast::PickArm { pattern, then } = arm;
+        let then = match then.finalize(funcs, calls, source, file, env, diagnostics)? {
             Unreachable => needs_review!(continue, "pick arm promises to be unreachable"),
             Reachable(x) => x,
         };
-        match pat {
-            hir::PickPattern::Values(hir::OrPattern { options }) => {
+        match pattern {
+            ast::PickPattern::Values(ast::OrPattern { options, arrow: _ }) => {
                 let id = thens.len(); // the position of the to-be-pushed `then`; not a valid index yet!
                 let mut kept_any = false;
                 for option in options {
-                    if let hir::PickPatternValue::Literal(hir::LinkedLiteral {
-                        val: LitVal::Nevr,
+                    if let ast::PickPatternValue::Literal(ast::Literal {
+                        kind: _,
+                        val: LiteralValue::Nevr,
                         span,
                     }) = option
                     {
@@ -351,17 +361,20 @@ fn convert_arms(
                 }
                 // now `id` is valid
                 if kept_any {
-                    thens.push(expr);
+                    thens.push(then);
                 }
             }
 
-            hir::PickPattern::Default { kw, bind } => {
+            ast::PickPattern::Default(ast::PickPatternDefault { kw, bind }) => {
                 if let Some((existing, _)) = &default_arm {
                     // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
                     let span = bind.map_or_else(
                         || kw.within_file(file),
-                        |id| {
-                            env.get_decl(id.id)
+                        |ast::PickDefaultBinding {
+                             name: ast::BindingPattern { ident: _, id },
+                             arrow: _,
+                         }| {
+                            env.get_decl(id)
                                 .expect("passes should not provide an invalid decl ID")
                                 .0
                                 .decl
@@ -371,7 +384,7 @@ fn convert_arms(
                         // NOTE: assumes pick pattern arms cannot inhabit multiple files
                         || existing.0.within_file(file),
                         |id| {
-                            env.get_decl(id.id)
+                            env.get_decl(id)
                                 .expect("passes should not provide an invalid decl ID")
                                 .0
                                 .decl
@@ -382,7 +395,7 @@ fn convert_arms(
                         DiagnosticKind::UnreachablePattern { prev },
                     ));
                 } else {
-                    default_arm = Some(((kw, bind), expr));
+                    default_arm = Some(((kw, bind.map(|x| x.name.id)), then));
                 }
             }
         }
@@ -394,7 +407,7 @@ fn convert_arms(
         thens.push(then);
         if let Some(param) = param {
             let id = env
-                .get_var_id(param.id)
+                .get_var_id(param)
                 .expect("default parameter should be a var ID");
             mir::DefaultVar::Some(id)
         } else {
@@ -407,17 +420,17 @@ fn convert_arms(
 }
 
 /// Returns `true` if kept
-fn pattern_part(
+fn pattern_part<T: FinalPass>(
     file: FileId,
     diagnostics: &mut Vec<Diagnostic>,
-    pats: &mut PatternVec,
+    pats: &mut PatternVec<T>,
     id: usize,
-    option: hir::PickPatternValue<hir::FinalPass>,
+    option: ast::PickPatternValue<T>,
 ) -> bool {
     match &option {
-        hir::PickPatternValue::Constant(_) => todo!("non-literal pick"),
+        ast::PickPatternValue::Constant(_) => todo!("non-literal pick"),
 
-        hir::PickPatternValue::Literal(seek) => {
+        ast::PickPatternValue::Literal(seek) => {
             // build a sorted vec (can't use a `BTree` because it isn't realistic to have an `Ord` implementation for these)
             match pats.binary_search_by(|(probe, _)| pat_ord(probe, seek)) {
                 // already in the list
@@ -428,14 +441,14 @@ fn pattern_part(
                     )]
                     let existing = &pats[i];
                     let span = match option {
-                        hir::PickPatternValue::Literal(x) => x.span.within_file(file),
-                        hir::PickPatternValue::Constant(_) => {
+                        ast::PickPatternValue::Literal(x) => x.span.within_file(file),
+                        ast::PickPatternValue::Constant(_) => {
                             todo!("non-literal jump table")
                         }
                     };
                     let prev = match &existing.0 {
-                        hir::PickPatternValue::Literal(x) => x.span.within_file(file),
-                        hir::PickPatternValue::Constant(_) => {
+                        ast::PickPatternValue::Literal(x) => x.span.within_file(file),
+                        ast::PickPatternValue::Constant(_) => {
                             todo!("non-literal jump table")
                         }
                     };
@@ -456,47 +469,47 @@ fn pattern_part(
     }
 }
 
-fn pat_ord(
-    probe: &hir::PickPatternValue<hir::FinalPass>,
-    seek: &hir::LinkedLiteral,
+fn pat_ord<T: FinalPass>(
+    probe: &ast::PickPatternValue<T>,
+    seek: &ast::Literal<T>,
 ) -> std::cmp::Ordering {
     match probe {
-        hir::PickPatternValue::Constant(_) => todo!("non-literal pick"),
+        ast::PickPatternValue::Constant(_) => todo!("non-literal pick"),
 
-        hir::PickPatternValue::Literal(probe) => {
+        ast::PickPatternValue::Literal(probe) => {
             match (&probe.val, &seek.val) {
-                (a @ LitVal::None, b) | (a, b @ LitVal::None) => {
+                (a @ LiteralValue::None, b) | (a, b @ LiteralValue::None) => {
                     needs_review!(
-                        matches!(a, LitVal::None)
-                            .cmp(&matches!(b, LitVal::None))
+                        matches!(a, LiteralValue::None)
+                            .cmp(&matches!(b, LiteralValue::None))
                             // reverse ording because `none` should always be first
                             .reverse(),
                         "is this actually useful? we negate the `!!` elsewhere..."
                     )
                 }
 
-                (LitVal::Nevr, _) | (_, LitVal::Nevr) => {
+                (LiteralValue::Nevr, _) | (_, LiteralValue::Nevr) => {
                     unreachable!("should be caught by ealier step")
                 }
 
-                (LitVal::Bool(a), LitVal::Bool(b)) => a.cmp(b),
-                (LitVal::Byte(a), LitVal::Byte(b)) => a.cmp(b),
-                (LitVal::Uint(a), LitVal::Uint(b)) => a.cmp(b),
-                (LitVal::Sint(a), LitVal::Sint(b)) => a.cmp(b),
-                (LitVal::Char(a), LitVal::Char(b)) => a.cmp(b),
-                (LitVal::Text(a), LitVal::Text(b)) => a.cmp(b),
+                (LiteralValue::Bool(a), LiteralValue::Bool(b)) => a.cmp(b),
+                (LiteralValue::Byte(a), LiteralValue::Byte(b)) => a.cmp(b),
+                (LiteralValue::Uint(a), LiteralValue::Uint(b)) => a.cmp(b),
+                (LiteralValue::Sint(a), LiteralValue::Sint(b)) => a.cmp(b),
+                (LiteralValue::Char(a), LiteralValue::Char(b)) => a.cmp(b),
+                (LiteralValue::Text(a), LiteralValue::Text(b)) => a.cmp(b),
 
-                (LitVal::Flpt(_), _) | (_, LitVal::Flpt(_)) => {
+                (LiteralValue::Flpt(_), _) | (_, LiteralValue::Flpt(_)) => {
                     unimplemented!("cannot jump with floats")
                 }
 
                 (
-                    LitVal::Bool(_)
-                    | LitVal::Byte(_)
-                    | LitVal::Uint(_)
-                    | LitVal::Sint(_)
-                    | LitVal::Char(_)
-                    | LitVal::Text(_),
+                    LiteralValue::Bool(_)
+                    | LiteralValue::Byte(_)
+                    | LiteralValue::Uint(_)
+                    | LiteralValue::Sint(_)
+                    | LiteralValue::Char(_)
+                    | LiteralValue::Text(_),
                     _,
                 ) => todo!("multi-type jump table"),
             }
