@@ -93,7 +93,7 @@ impl<T: Expectable> ParserExpect for Option<Result<T>> {
 pub fn parse<'src, I>(
     iter: I,
     diagnostics: &mut Vec<Diagnostic>,
-) -> std::result::Result<ast::Program, CheckDiagnostics>
+) -> std::result::Result<ast::Program<()>, CheckDiagnostics>
 where
     I: IntoIterator<Item = (FileId, &'src SourceCode)>,
 {
@@ -115,7 +115,7 @@ pub fn parse_unit<I>(
     file_len: uspan,
     tokens: I,
     diagnostics: &mut Vec<Diagnostic>,
-) -> std::result::Result<ast::ProgramUnit, CheckDiagnostics>
+) -> std::result::Result<ast::ProgramUnit<()>, CheckDiagnostics>
 where
     I: IntoIterator<Item = (RelSpan, TokenKind)>,
 {
@@ -547,7 +547,7 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
 
 impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `program -> ( statement )*`
-    pub fn program(&mut self) -> Result<ast::ProgramUnit> {
+    pub fn program(&mut self) -> Result<ast::ProgramUnit<()>> {
         push_parse_call!(self, "program");
         std::iter::from_fn(|| {
             self.peek().is_some().then(|| {
@@ -568,7 +568,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `declaration -> rec_declaration | cat_declaration | mod_declaration | var_declaration | dfer_declaration | nonexpression_statement`
-    pub fn declaration(&mut self) -> Option<Result<ast::Decl>> {
+    pub fn declaration(&mut self) -> Option<Result<ast::Decl<()>>> {
         push_parse_call!(self, "declaration");
         self.rec_declaration()
             .map_inner(ast::DeclType::Rec)
@@ -584,7 +584,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `assignment -> "=" expression`
-    pub fn assignment(&mut self) -> Option<Result<ast::Assignment>> {
+    pub fn assignment(&mut self) -> Option<Result<ast::Assignment<()>>> {
         push_parse_call!(self, "assignment");
         self.pull_if_eq(Punctuation::Assign)
             .map(|op| {
@@ -611,7 +611,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `var_declaration -> ( "uni" | "pvt" | "let" ) pattern ( type_annotation )? ( assignment )? ";"`
-    pub fn var_declaration(&mut self) -> Option<Result<ast::DeclVar>> {
+    pub fn var_declaration(&mut self) -> Option<Result<ast::DeclVar<()>>> {
         push_parse_call!(self, "var_declaration");
         self.pull_into()
             .map(|(kw_span, kw)| {
@@ -628,7 +628,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fun_declaration -> fun_signature ( ";" | block_statement )`
-    pub fn fun_declaration(&mut self) -> Option<Result<ast::DeclFun>> {
+    pub fn fun_declaration(&mut self) -> Option<Result<ast::DeclFun<()>>> {
         push_parse_call!(self, "fun_declaration");
         self.fun_signature()
             .map(|head| {
@@ -647,7 +647,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `fun_signature -> "fun" IDENT ( generic_params )?
     ///     "(" ( IDENT type_annotation ( "," IDENT type_annotation )* ( "," )? )? ")"
     ///     ( fun_ret )? ( iff_clause )?`
-    pub fn fun_signature(&mut self) -> Option<Result<ast::FnSignature>> {
+    pub fn fun_signature(&mut self) -> Option<Result<ast::FnSignature<()>>> {
         push_parse_call!(self, "fun_signature");
         self.pull_if_eq(Keyword::Fun)
             .map(|kw| {
@@ -657,7 +657,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     .pull_if_delim(Bracket::Paren, |p| {
                         let kw = p
                             .pull_if_eq(Keyword::Me)
-                            .map(|span| ast::SelfParam { span });
+                            .map(|span| ast::SelfParam { span, id: () });
                         if kw.is_some() && p.pull_if_eq(Punctuation::Comma).is_none() {
                             return Ok((kw, Vec::new()));
                         }
@@ -685,7 +685,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fun_param -> IDENT type_annotation`
-    pub fn fun_param(&mut self) -> Option<Result<ast::FnParam>> {
+    pub fn fun_param(&mut self) -> Option<Result<ast::FnParam<()>>> {
         push_parse_call!(self, "fun_param");
         self.pull_if_eq(TokenKind::Ident)
             .map(|name| {
@@ -698,7 +698,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `on_declaration -> "on" ( generic_params )? type_expression ( iff_clause )? block_statement`
-    pub fn on_declaration(&mut self) -> Option<Result<ast::DeclOn>> {
+    pub fn on_declaration(&mut self) -> Option<Result<ast::DeclOn<()>>> {
         push_parse_call!(self, "on_declaration");
         self.pull_if_eq(Keyword::On)
             .map(|kw| {
@@ -714,13 +714,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `rec_declaration -> "rec" IDENT ( generic_params )? field_set`
-    pub fn rec_declaration(&mut self) -> Option<Result<ast::DeclRec>> {
+    pub fn rec_declaration(&mut self) -> Option<Result<ast::DeclRec<()>>> {
         push_parse_call!(self, "rec_declaration");
         self.pull_if_eq(Keyword::Rec)
             .map(|kw| {
                 Ok(ast::DeclRec {
                     kw,
                     name: self.try_pull_eq(TokenKind::Ident)?,
+                    id: (),
                     generics: self.generic_params().transpose()?,
                     body: self
                         .field_set()
@@ -731,7 +732,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `field_set -> "{" ( field ( "," field )* ( "," )? )? "}"`
-    pub fn field_set(&mut self) -> Option<Result<ast::FieldSet>> {
+    pub fn field_set(&mut self) -> Option<Result<ast::FieldSet<()>>> {
         push_parse_call!(self, "field_set");
         self.pull_if_delim(Bracket::Brace, |parser| {
             parser.pull_terminated(Punctuation::Comma, Self::field)
@@ -745,7 +746,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `field -> IDENT type_annotation`
-    pub fn field(&mut self) -> Option<Result<ast::Field>> {
+    pub fn field(&mut self) -> Option<Result<ast::Field<()>>> {
         push_parse_call!(self, "field");
         self.pull_if_eq(TokenKind::Ident)
             .map(|name| {
@@ -762,13 +763,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `cat_declaration -> "cat" name ( generic_params )? cat_disc_set`
-    pub fn cat_declaration(&mut self) -> Option<Result<ast::DeclCat>> {
+    pub fn cat_declaration(&mut self) -> Option<Result<ast::DeclCat<()>>> {
         push_parse_call!(self, "cat_declaration");
         self.pull_if_eq(Keyword::Cat)
             .map(|kw| {
                 Ok(ast::DeclCat {
                     kw,
                     name: self.try_pull_eq(TokenKind::Ident)?,
+                    id: (),
                     discriminants: self.cat_disc_set().ok_or_else_flat(|| {
                         self.unexpected(ExpectedToken::Verbatim(TokenKind::Punc(
                             Punctuation::LBrace,
@@ -780,7 +782,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `cat_disc_set -> "{" ( cat_disc ( "," cat_disc )* ( "," )? )? "}"`
-    pub fn cat_disc_set(&mut self) -> Option<Result<ast::CatDiscSet>> {
+    pub fn cat_disc_set(&mut self) -> Option<Result<ast::CatDiscSet<()>>> {
         push_parse_call!(self, "cat_disc_set");
         self.pull_if_delim(Bracket::Brace, |parser| {
             parser.pull_terminated(Punctuation::Comma, Self::cat_disc)
@@ -790,7 +792,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `cat_disc -> IDENT ( assignment )?`
-    pub fn cat_disc(&mut self) -> Option<Result<ast::CatDisc>> {
+    pub fn cat_disc(&mut self) -> Option<Result<ast::CatDisc<()>>> {
         push_parse_call!(self, "cat_disc");
         self.pull_if_eq(TokenKind::Ident)
             .map(|name| {
@@ -803,7 +805,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_annotation -> ":" type_expression`
-    pub fn type_annotation(&mut self) -> Option<Result<ast::TypeAnnotation>> {
+    pub fn type_annotation(&mut self) -> Option<Result<ast::TypeAnnotation<()>>> {
         push_parse_call!(self, "type_annotation");
         self.pull_if_eq(Punctuation::Colon)
             .map(|colon| {
@@ -824,7 +826,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     ///     | if_statement
     ///     | pick_statement
     ///     | loop_block`
-    pub fn nonexpression_statement(&mut self) -> Option<Result<ast::Stmt>> {
+    pub fn nonexpression_statement(&mut self) -> Option<Result<ast::Stmt<()>>> {
         push_parse_call!(self, "nonexpression_statement");
         self.block_statement()
             .map_inner(ast::Stmt::Block)
@@ -840,14 +842,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `statement_expression -> assign`
-    pub fn statement_expression(&mut self) -> Result<ast::Expr> {
+    pub fn statement_expression(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "statement_expression");
         self.assign()
             .inspect_always(|x| pop_parse_call!(self, "statement_expression", x))
     }
 
     /// `expression_statement -> statement_expression ";"`
-    pub fn expression_statement(&mut self) -> Result<ast::ExprStmt> {
+    pub fn expression_statement(&mut self) -> Result<ast::ExprStmt<()>> {
         push_parse_call!(self, "expression_statement");
         self.statement_expression()
             .and_then(|expr| {
@@ -860,7 +862,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `dfer_declaration -> "dfer" ( dfer_param )? block_statement`
-    pub fn dfer_declaration(&mut self) -> Option<Result<ast::DeclDfer>> {
+    pub fn dfer_declaration(&mut self) -> Option<Result<ast::DeclDfer<()>>> {
         push_parse_call!(self, "dfer_declaration");
         self.pull_if_eq(Keyword::Dfer)
             .map(|kw| {
@@ -874,7 +876,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `dfer_param -> "(" bind_pattern ")"`
-    pub fn dfer_param(&mut self) -> Option<Result<ast::DferParam>> {
+    pub fn dfer_param(&mut self) -> Option<Result<ast::DferParam<()>>> {
         push_parse_call!(self, "dfer_param");
         self.pull_if_delim(Bracket::Paren, |parser| {
             parser.bind_pattern().ok_or_unexpected(parser)
@@ -884,7 +886,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_statement -> "pick" expression "{" ( pick_arm )* "}"`
-    pub fn pick_statement(&mut self) -> Option<Result<ast::PickStmt>> {
+    pub fn pick_statement(&mut self) -> Option<Result<ast::PickStmt<()>>> {
         push_parse_call!(self, "pick_statement");
         self.pull_if_eq(Keyword::Pick)
             .map(|kw| {
@@ -914,7 +916,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_arm -> pick_pattern "=>" block_statement`
-    pub fn pick_arm(&mut self, pick_span: RelSpan) -> Result<ast::PickArm> {
+    pub fn pick_arm(&mut self, pick_span: RelSpan) -> Result<ast::PickArm<()>> {
         push_parse_call!(self, "pick_arm");
         self.pick_pattern()
             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
@@ -930,7 +932,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_pattern -> default_pattern | or_pattern`
-    pub fn pick_pattern(&mut self) -> Option<Result<ast::PickPattern>> {
+    pub fn pick_pattern(&mut self) -> Option<Result<ast::PickPattern<()>>> {
         push_parse_call!(self, "pick_pattern");
         self.default_pattern()
             .map_inner(ast::PickPattern::Default)
@@ -939,7 +941,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `or_pattern -> pick_value_pattern ( "|" pick_value_pattern )* "=>"`
-    pub fn or_pattern(&mut self) -> Option<Result<ast::OrPattern>> {
+    pub fn or_pattern(&mut self) -> Option<Result<ast::OrPattern<()>>> {
         push_parse_call!(self, "or_pattern");
         self.pick_value_pattern()
             .map(|res| {
@@ -957,7 +959,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_value_pattern -> literal | non_me_variable`
-    pub fn pick_value_pattern(&mut self) -> Option<Result<ast::PickPatternValue>> {
+    pub fn pick_value_pattern(&mut self) -> Option<Result<ast::PickPatternValue<()>>> {
         push_parse_call!(self, "pick_value_pattern");
         self.literal()
             .map_inner(ast::PickPatternValue::Literal)
@@ -969,7 +971,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `default_pattern -> "or" ( default_pattern_bind )?`
-    pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault>> {
+    pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault<()>>> {
         push_parse_call!(self, "default_pattern");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
@@ -982,7 +984,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `default_pattern_bind -> bind_pattern "=>"`
-    pub fn default_pattern_bind(&mut self) -> Option<Result<ast::PickDefaultBinding>> {
+    pub fn default_pattern_bind(&mut self) -> Option<Result<ast::PickDefaultBinding<()>>> {
         push_parse_call!(self, "default_pattern_bind");
         self.bind_pattern()
             .map(|name| {
@@ -995,7 +997,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `if_statement -> "if" expression block_statement ( or_statement )?`
-    pub fn if_statement(&mut self, pick_span: Option<RelSpan>) -> Option<Result<ast::IfStmt>> {
+    pub fn if_statement(&mut self, pick_span: Option<RelSpan>) -> Option<Result<ast::IfStmt<()>>> {
         push_parse_call!(self, "if_statement");
         self.pull_if_eq(Keyword::If)
             .map(|kw| {
@@ -1014,7 +1016,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         &mut self,
         if_span: RelSpan,
         pick_span: Option<RelSpan>,
-    ) -> Option<Result<ast::OrStmt>> {
+    ) -> Option<Result<ast::OrStmt<()>>> {
         push_parse_call!(self, "or_statement");
         self.pull_if_eq(Keyword::Or)
             .map(|kw| {
@@ -1129,7 +1131,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `loop_block -> ( scope_label )? loop_block1`
-    pub fn loop_block(&mut self) -> Option<Result<ast::LoopBlock>> {
+    pub fn loop_block(&mut self) -> Option<Result<ast::LoopBlock<()>>> {
         push_parse_call!(self, "loop_block");
         // this may consume the label if there's no block...
         match self.scope_label().transpose() {
@@ -1154,20 +1156,21 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `label -> "." IDENTIFIER`
-    pub fn label(&mut self) -> Option<Result<ast::Label>> {
+    pub fn label(&mut self) -> Option<Result<ast::Label<()>>> {
         push_parse_call!(self, "label");
         self.pull_if_eq(Punctuation::Dot)
             .map(|dot| {
                 Ok(ast::Label {
                     dot,
                     name: self.try_pull_eq(TokenKind::Ident)?,
+                    id: (),
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "label", x))
     }
 
     /// `scope_label -> label ":"`
-    pub fn scope_label(&mut self) -> Option<Result<ast::ScopeLabel>> {
+    pub fn scope_label(&mut self) -> Option<Result<ast::ScopeLabel<()>>> {
         push_parse_call!(self, "scope_label");
         self.label()
             .map(|label| {
@@ -1180,7 +1183,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `loop_block1 -> ( "loop" | "cord" | "for" bind_pattern "in" expression | "rep" expression ) block_statement`
-    pub fn loop_block1(&mut self) -> Option<Result<ast::LoopBlock>> {
+    pub fn loop_block1(&mut self) -> Option<Result<ast::LoopBlock<()>>> {
         push_parse_call!(self, "loop_block1");
         self.pull_if_eq(Keyword::Loop)
             .map(|kw| Result::Ok((kw, ast::LoopKind::Loop)))
@@ -1225,7 +1228,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fail_statement -> "fail" ( expression )? ";"`
-    pub fn fail_statement(&mut self) -> Option<Result<ast::FailStmt>> {
+    pub fn fail_statement(&mut self) -> Option<Result<ast::FailStmt<()>>> {
         push_parse_call!(self, "fail_statement");
         self.pull_if_eq(Keyword::Fail)
             .map(|kw| {
@@ -1240,7 +1243,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `give_statement -> "give" ( expression )? ";"`
-    pub fn give_statement(&mut self) -> Option<Result<ast::GiveStmt>> {
+    pub fn give_statement(&mut self) -> Option<Result<ast::GiveStmt<()>>> {
         push_parse_call!(self, "give_statement");
         self.pull_if_eq(Keyword::Give)
             .map(|kw| {
@@ -1255,7 +1258,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `emit_statement -> "emit" ( expression )? ";"`
-    pub fn emit_statement(&mut self) -> Option<Result<ast::EmitStmt>> {
+    pub fn emit_statement(&mut self) -> Option<Result<ast::EmitStmt<()>>> {
         push_parse_call!(self, "emit_statement");
         self.pull_if_eq(Keyword::Emit)
             .map(|kw| {
@@ -1270,7 +1273,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `done_statement -> "done" ( label )? ( expression )? ";"`
-    pub fn done_statement(&mut self) -> Option<Result<ast::DoneStmt>> {
+    pub fn done_statement(&mut self) -> Option<Result<ast::DoneStmt<()>>> {
         push_parse_call!(self, "done_statement");
         self.pull_if_eq(Keyword::Done)
             .map(|kw| {
@@ -1287,7 +1290,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `skip_statement -> "skip" ( label )? ";"`
-    pub fn skip_statement(&mut self) -> Option<Result<ast::SkipStmt>> {
+    pub fn skip_statement(&mut self) -> Option<Result<ast::SkipStmt<()>>> {
         push_parse_call!(self, "skip_statement");
         self.pull_into()
             .map(|(kw_span, kw)| {
@@ -1302,7 +1305,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `block_statement -> "{" ( declaration | statement_expression ";" )* ( statement_expression )? "}"`
-    pub fn block_statement(&mut self) -> Option<Result<ast::BlockStmt>> {
+    pub fn block_statement(&mut self) -> Option<Result<ast::BlockStmt<()>>> {
         push_parse_call!(self, "block_statement");
         self.pull_if_delim(Bracket::Brace, |parser| {
             let mut body = Vec::new();
@@ -1395,7 +1398,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     ///     | "!&="
     ///     | "!^="
     /// ) expression | expression`
-    fn assign(&mut self) -> Result<ast::Expr> {
+    fn assign(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "assign");
         self.expression()
             .and_then(|expr| {
@@ -1435,7 +1438,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `expression -> block_expression | or`
-    pub fn expression(&mut self) -> Result<ast::Expr> {
+    pub fn expression(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "expression");
         self.block_expression(None)
             .map_inner(ast::Expr::Block)
@@ -1447,7 +1450,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     pub fn block_expression(
         &mut self,
         pick_span: Option<RelSpan>,
-    ) -> Option<Result<ast::BlockExpr>> {
+    ) -> Option<Result<ast::BlockExpr<()>>> {
         push_parse_call!(self, "block_expression");
         self.if_statement(pick_span)
             .map_inner(|x| ast::BlockExpr::If(Box::new(x)))
@@ -1464,7 +1467,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `or -> xor ( ("|" | "!|") xor )*`
-    fn or(&mut self) -> Result<ast::Expr> {
+    fn or(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "or");
         self.xor()
             .and_then(|mut expr| {
@@ -1485,7 +1488,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `xor -> and ( ("^" | "!^") and )*`
-    fn xor(&mut self) -> Result<ast::Expr> {
+    fn xor(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "xor");
         self.and()
             .and_then(|mut expr| {
@@ -1506,7 +1509,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `and -> equality ( ("&" | "!&") equality )*`
-    fn and(&mut self) -> Result<ast::Expr> {
+    fn and(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "and");
         self.equality()
             .and_then(|mut expr| {
@@ -1527,7 +1530,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `equality -> comparison ( ("!=" | "==") comparison )*`
-    fn equality(&mut self) -> Result<ast::Expr> {
+    fn equality(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "equality");
         self.comparison()
             .and_then(|mut expr| {
@@ -1548,7 +1551,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `comparison -> shift ( ( ">" | ">=" | "<" | "<=" ) shift )*`
-    fn comparison(&mut self) -> Result<ast::Expr> {
+    fn comparison(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "comparison");
         self.shift()
             .and_then(|mut expr| {
@@ -1572,7 +1575,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `shift -> term ( ( "<<" | ">>" | "[<<]" | "[>>]" ) term )*`
-    fn shift(&mut self) -> Result<ast::Expr> {
+    fn shift(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "shift");
         self.term()
             .and_then(|mut expr| {
@@ -1596,7 +1599,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `term -> factor ( ( "+" | "-" ) factor )*`
-    fn term(&mut self) -> Result<ast::Expr> {
+    fn term(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "term");
         self.factor()
             .and_then(|mut expr| {
@@ -1617,7 +1620,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `factor -> unary_prefix ( ( "*" | "/" | "%" ) unary_prefix )*`
-    fn factor(&mut self) -> Result<ast::Expr> {
+    fn factor(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "factor");
         self.unary_prefix()
             .and_then(|mut expr| {
@@ -1639,7 +1642,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
 
     // TBD: what precedence should `@` have?
     /// `unary_prefix -> ( "@" | "!" | "!!" | "-" )* exponent`
-    fn unary_prefix(&mut self) -> Result<ast::Expr> {
+    fn unary_prefix(&mut self) -> Result<ast::Expr<()>> {
         use Operator::{Exists, Not, Ref, SubNeg};
         push_parse_call!(self, "unary_prefix");
         if let Some((op_span, op)) = self.pull_into_if(|k| matches!(k, Ref | Not | Exists | SubNeg))
@@ -1659,7 +1662,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `exponent -> szof ( "**" szof )*`
-    fn exponent(&mut self) -> Result<ast::Expr> {
+    fn exponent(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "exponent");
         self.szof()
             .and_then(|mut expr| {
@@ -1680,7 +1683,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `szof -> "szof" conversion`
-    fn szof(&mut self) -> Result<ast::Expr> {
+    fn szof(&mut self) -> Result<ast::Expr<()>> {
         use Operator::Szof;
         push_parse_call!(self, "szof");
         if let Some((op_span, op)) = self.pull_into_if(|k| matches!(k, Szof)) {
@@ -1699,7 +1702,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `conversion -> unary_postfix ( "-:>" | "=:>" ) type_expression`
-    fn conversion(&mut self) -> Result<ast::Expr> {
+    fn conversion(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "conversion");
         self.unary_postfix()
             .and_then(|mut expr| {
@@ -1721,7 +1724,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `unary_postfix -> postfix_bracketed ( "?" | "++" | "--" | member_access )*`
-    fn unary_postfix(&mut self) -> Result<ast::Expr> {
+    fn unary_postfix(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "unary_postfix");
         self.member_access()
             .map(|mut expr| {
@@ -1741,7 +1744,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `member_access -> primary ( "." IDENT | "[" expression "]" | "(" ( expression ( "," expression )* ( "," )? )? ")" )*`
-    fn member_access(&mut self) -> Result<ast::Expr> {
+    fn member_access(&mut self) -> Result<ast::Expr<()>> {
         push_parse_call!(self, "member_access");
         self.primary()
             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Expr))
@@ -1756,6 +1759,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                             rhs: ast::Expr::Variable(ast::Variable {
                                 path: Some(Vec::new()),
                                 ident: self.try_pull_eq(TokenKind::Ident)?,
+                                id: (),
                             }),
                         }))
                     } else if let Some((open, index, close)) = self
@@ -1791,7 +1795,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `primary -> literal | sequence | group | directive | variable | type_expression`
-    fn primary(&mut self) -> Option<Result<ast::Expr>> {
+    fn primary(&mut self) -> Option<Result<ast::Expr<()>>> {
         push_parse_call!(self, "primary");
         self.literal()
             .map_inner(ast::Expr::Literal)
@@ -1818,21 +1822,22 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pattern -> IDENTIFIER`
-    fn bind_pattern(&mut self) -> Option<ast::BindingPattern> {
+    fn bind_pattern(&mut self) -> Option<ast::BindingPattern<()>> {
         push_parse_call!(self, "bind_pattern");
         self.pull_if_eq(TokenKind::Ident)
-            .map(|ident| ast::BindingPattern { ident })
+            .map(|ident| ast::BindingPattern { ident, id: () })
             .inspect_always(|x| pop_parse_call!(self, "bind_pattern", x))
     }
 
     /// `variable -> "me" | non_me_variable`
-    fn variable(&mut self) -> Option<Result<ast::Variable>> {
+    fn variable(&mut self) -> Option<Result<ast::Variable<()>>> {
         push_parse_call!(self, "variable");
         self.pull_if_eq(Keyword::Me)
             .map(|kw| {
                 Ok(ast::Variable {
                     path: None,
                     ident: kw,
+                    id: (),
                 })
             })
             .or_else(|| self.non_me_variable())
@@ -1840,7 +1845,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `non_me_variable -> ( IDENT "::" )* IDENT`
-    fn non_me_variable(&mut self) -> Option<Result<ast::Variable>> {
+    fn non_me_variable(&mut self) -> Option<Result<ast::Variable<()>>> {
         push_parse_call!(self, "non_me_variable");
         self.pull_if_eq(TokenKind::Ident)
             .map(|mut ident| {
@@ -1852,13 +1857,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                 Ok(ast::Variable {
                     path: Some(path),
                     ident,
+                    id: (),
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "non_me_variable", x))
     }
 
     /// `literal -> "true" | "fals" | "none" | "nevr" | BYTE | ( "-" )? NUM | CHAR | TEXT | MACRO`
-    fn literal(&mut self) -> Option<Result<ast::Literal>> {
+    fn literal(&mut self) -> Option<Result<ast::Literal<()>>> {
         push_parse_call!(self, "literal");
         // we are already looking for a literal, not an expression.
         // if we find a `-`, it would be an error anyway.
@@ -1873,13 +1879,17 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                         return Err(self.unexpected(ExpectedToken::Literal));
                     }
                 }
-                Ok(ast::Literal { kind, span })
+                Ok(ast::Literal {
+                    kind,
+                    span,
+                    val: (),
+                })
             })
             .inspect_always(|x| pop_parse_call!(self, "literal", x))
     }
 
     /// `sequence -> "[" expression "]"`
-    fn sequence(&mut self) -> Option<Result<ast::Sequence>> {
+    fn sequence(&mut self) -> Option<Result<ast::Sequence<()>>> {
         push_parse_call!(self, "sequence");
         self.pull_if_delim(Bracket::Brack, |parser| {
             parser.pull_terminated(Punctuation::Comma, |parser| {
@@ -1891,24 +1901,32 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `group -> "(" expression ")"`
-    fn group(&mut self) -> Option<Result<ast::Grouping>> {
+    fn group(&mut self) -> Option<Result<ast::Grouping<()>>> {
         push_parse_call!(self, "group");
         self.pull_if_delim(Bracket::Paren, Self::expression)
             .map_inner(|(open, expr, close)| ast::Grouping { open, expr, close })
             .inspect_always(|x| pop_parse_call!(self, "group", x))
     }
 
-    /// `generic_param -> IDENT`
-    fn generic_param(&mut self) -> Option<Result<ast::GenericParam>> {
+    /// `type_param -> IDENT`
+    fn type_param(&mut self) -> Option<ast::TypeParam<()>> {
+        push_parse_call!(self, "type_param");
+        self.pull_if_eq(TokenKind::Ident)
+            .map(|ident| ast::TypeParam { ident, id: () })
+            .inspect_always(|x| pop_parse_call!(self, "type_param", x))
+    }
+
+    /// `generic_param -> type_param`
+    fn generic_param(&mut self) -> Option<Result<ast::GenericParam<()>>> {
         // TODO: constants
         push_parse_call!(self, "generic_param");
-        self.pull_if_eq(TokenKind::Ident)
+        self.type_param()
             .map(|x| Ok(ast::GenericParam::Type(x)))
             .inspect_always(|x| pop_parse_call!(self, "generic_param", x))
     }
 
     /// `generic_params -> "<" ( generic_param ( "," generic_param )* ( "," )? )? ">"`
-    fn generic_params(&mut self) -> Option<Result<ast::GenericParams>> {
+    fn generic_params(&mut self) -> Option<Result<ast::GenericParams<()>>> {
         push_parse_call!(self, "generic_params");
         self.pull_if_delim(Bracket::Angle, |parser| {
             parser.pull_terminated(Punctuation::Comma, |parser| {
@@ -1924,7 +1942,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `generic_args -> "<" ( type_expression ( "," type_expression )* ( "," )? )? ">"`
-    fn generic_args(&mut self) -> Option<Result<ast::GenericArgs>> {
+    fn generic_args(&mut self) -> Option<Result<ast::GenericArgs<()>>> {
         push_parse_call!(self, "generic_args");
         self.pull_if_delim(Bracket::Angle, |parser| {
             parser.pull_terminated(Punctuation::Comma, |parser| {
@@ -1938,14 +1956,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_expression -> fallible_type`
-    fn type_expression(&mut self) -> Option<Result<ast::TypeExpr>> {
+    fn type_expression(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "type_expression");
         self.fallible_type()
             .inspect_always(|x| pop_parse_call!(self, "type_expression", x))
     }
 
     /// `fallible_type -> ref_type ( "|" ( "none" | "nevr" | "fail" ) )?`
-    fn fallible_type(&mut self) -> Option<Result<ast::TypeExpr>> {
+    fn fallible_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "fallible_type");
         self.ref_type()
             .map(|then_ty| {
@@ -1966,7 +1984,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `ref_type -> ( "@" )* ref_type | assoc_type`
-    fn ref_type(&mut self) -> Option<Result<ast::TypeExpr>> {
+    fn ref_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "ref_type");
         self.pull_if_eq(Punctuation::Ref)
             .map(|sym| {
@@ -1982,7 +2000,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `assoc_type -> ( type_source ( "::" type_instance )? ) | primary_type`
-    fn assoc_type(&mut self) -> Option<Result<ast::TypeExpr>> {
+    fn assoc_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "assoc_type");
         self.type_source()
             .map(|base| {
@@ -2013,7 +2031,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_source -> grouped_type | typename`
-    fn type_source(&mut self) -> Option<Result<ast::AssocTypeSource>> {
+    fn type_source(&mut self) -> Option<Result<ast::AssocTypeSource<()>>> {
         push_parse_call!(self, "type_source");
         self.grouped_type()
             .map_inner(ast::AssocTypeSource::Grouped)
@@ -2022,7 +2040,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `primary_type -> opaque_type | view_type | fun_type | primitive_type | type_instance`
-    fn primary_type(&mut self) -> Option<Result<ast::TypeExpr>> {
+    fn primary_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "primary_type");
         self.opaque_type()
             .map_inner(ast::TypeExpr::Opaque)
@@ -2038,7 +2056,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
 
     // TBD: are the parentheses necessary?
     /// `opaque_type -> ":" "(" type_bound ")"`
-    fn opaque_type(&mut self) -> Option<Result<ast::OpaqueType>> {
+    fn opaque_type(&mut self) -> Option<Result<ast::OpaqueType<()>>> {
         push_parse_call!(self, "opaque_type");
         self.pull_if_eq(Punctuation::Colon)
             .map(|colon| {
@@ -2051,7 +2069,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fun_type -> "fun" "(" ( type_expression ( "," type_expression )* ( "," )? )? ")" "->" type_expression`
-    fn fun_type(&mut self) -> Option<Result<ast::FunType>> {
+    fn fun_type(&mut self) -> Option<Result<ast::FunType<()>>> {
         push_parse_call!(self, "fun_type");
         self.pull_if_eq(Keyword::Fun)
             .map(|kw| {
@@ -2080,7 +2098,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `fun_ret -> "->" type_expression`
-    fn fun_ret(&mut self) -> Option<Result<ast::FunRet>> {
+    fn fun_ret(&mut self) -> Option<Result<ast::FunRet<()>>> {
         push_parse_call!(self, "fun_ret");
         self.pull_if_eq(Punctuation::Arrow)
             .map(|arrow| {
@@ -2093,7 +2111,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `grouped_type -> "<" type_expression ">"`
-    fn grouped_type(&mut self) -> Option<Result<ast::GroupedType>> {
+    fn grouped_type(&mut self) -> Option<Result<ast::GroupedType<()>>> {
         push_parse_call!(self, "grouped_type");
         self.pull_if_delim(Bracket::Angle, |parser| {
             parser.type_expression().ok_or_unexpected(parser)
@@ -2103,7 +2121,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `view_type -> "[" type_expression ( ";" expression )? "]"`
-    fn view_type(&mut self) -> Option<Result<ast::ViewType>> {
+    fn view_type(&mut self) -> Option<Result<ast::ViewType<()>>> {
         push_parse_call!(self, "view_type");
         self.pull_if_delim(Bracket::Brack, |parser| {
             let item = parser.type_expression().ok_or_unexpected(parser)?;
@@ -2136,7 +2154,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_instance -> typename ( generic_args )?`
-    fn type_instance(&mut self) -> Option<Result<ast::TypeInstance>> {
+    fn type_instance(&mut self) -> Option<Result<ast::TypeInstance<()>>> {
         push_parse_call!(self, "type_instance");
         self.typename()
             .map(|name| {
@@ -2149,14 +2167,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `typename -> variable`
-    fn typename(&mut self) -> Option<Result<ast::Typename>> {
+    fn typename(&mut self) -> Option<Result<ast::Typename<()>>> {
         push_parse_call!(self, "typename");
         self.variable()
             .inspect_always(|x| pop_parse_call!(self, "typename", x))
     }
 
     /// `type_bound_clause -> type_expression ":" type_bound`
-    fn type_bound_clause(&mut self) -> Option<Result<ast::TypeBoundClause>> {
+    fn type_bound_clause(&mut self) -> Option<Result<ast::TypeBoundClause<()>>> {
         push_parse_call!(self, "iff_clause");
         self.type_expression()
             .map(|ty| {
@@ -2170,7 +2188,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `iff_clause -> "<=>" type_bound_clause ( "," type_bound_clause )* ( "," )?`
-    fn iff_clause(&mut self) -> Option<Result<ast::IffClause>> {
+    fn iff_clause(&mut self) -> Option<Result<ast::IffClause<()>>> {
         push_parse_call!(self, "iff_clause");
         self.pull_if_eq(Punctuation::Iff)
             .map(|iff| {
@@ -2188,14 +2206,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_bound -> or_bound`
-    fn type_bound(&mut self) -> Result<ast::TypeBound> {
+    fn type_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "type_bound");
         self.or_bound()
             .inspect_always(|x| pop_parse_call!(self, "type_bound", x))
     }
 
     /// `or_bound -> xor_bound ( "|" xor_bound )*`
-    fn or_bound(&mut self) -> Result<ast::TypeBound> {
+    fn or_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "or_bound");
         self.xor_bound()
             .and_then(|mut bound| {
@@ -2214,7 +2232,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `xor_bound -> and_bound ( "/" and_bound )*`
-    fn xor_bound(&mut self) -> Result<ast::TypeBound> {
+    fn xor_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "xor_bound");
         self.and_bound()
             .and_then(|mut bound| {
@@ -2233,7 +2251,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `and_bound -> not_bound ( "+" not_bound )*`
-    fn and_bound(&mut self) -> Result<ast::TypeBound> {
+    fn and_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "and_bound");
         self.not_bound()
             .and_then(|mut bound| {
@@ -2252,7 +2270,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `not_bound -> ( "!" )* primary_bound`
-    fn not_bound(&mut self) -> Result<ast::TypeBound> {
+    fn not_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "not_bound");
         if let Some(not) = self.pull_if_eq(Punctuation::Not) {
             self.not_bound()
@@ -2264,7 +2282,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `primary_bound -> exact_bound | member_bound | fun_type | expr_bound | grouped_bound`
-    fn primary_bound(&mut self) -> Result<ast::TypeBound> {
+    fn primary_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "primary_bound");
         self.exact_bound()
             .map_inner(|x| ast::TypeBound::Exact(Box::new(x)))
@@ -2289,7 +2307,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `exact_bound -> "only" type_expression`
-    fn exact_bound(&mut self) -> Option<Result<ast::ExactTypeBound>> {
+    fn exact_bound(&mut self) -> Option<Result<ast::ExactTypeBound<()>>> {
         push_parse_call!(self, "exact_bound");
         self.pull_if_eq(Keyword::Only)
             .map(|kw| {
@@ -2302,7 +2320,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `member_bound -> "has" IDENTIFIER ( colon_bound )?`
-    fn has_bound(&mut self) -> Option<Result<ast::MemberBound>> {
+    fn has_bound(&mut self) -> Option<Result<ast::MemberBound<()>>> {
         push_parse_call!(self, "has_bound");
         self.pull_if_eq(Keyword::Has)
             .map(|kw| {
@@ -2316,7 +2334,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `type_bound -> ":" type_bound`
-    fn colon_bound(&mut self) -> Option<Result<ast::ColonBound>> {
+    fn colon_bound(&mut self) -> Option<Result<ast::ColonBound<()>>> {
         push_parse_call!(self, "colon_bound");
         self.pull_if_eq(Punctuation::Colon)
             .map(|colon| {
@@ -2329,13 +2347,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `expr_bound -> "for" IDENTIFIER ":" expression`
-    fn satisfies_bound(&mut self) -> Option<Result<ast::ExprBound>> {
+    fn satisfies_bound(&mut self) -> Option<Result<ast::ExprBound<()>>> {
         push_parse_call!(self, "satisfies_bound");
         self.pull_if_eq(Keyword::For)
             .map(|kw| {
                 Ok(ast::ExprBound {
                     kw,
                     name: self.try_pull_eq(TokenKind::Ident)?,
+                    id: (),
                     colon: self.try_pull_eq(Punctuation::Colon)?,
                     expr: self.expression()?,
                 })
@@ -2344,7 +2363,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `grouped_bound -> "(" type_bound ")"`
-    fn grouped_bound(&mut self) -> Option<Result<ast::GroupedBound>> {
+    fn grouped_bound(&mut self) -> Option<Result<ast::GroupedBound<()>>> {
         push_parse_call!(self, "grouped_bound");
         self.pull_if_delim(Bracket::Paren, Self::type_bound)
             .map_inner(|(open, inner, close)| ast::GroupedBound { open, inner, close })

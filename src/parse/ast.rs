@@ -8,6 +8,34 @@ use crate::{
 
 // TODO: exact-lexeme RelSpans could be replaced with uspans
 
+pub trait HirPass: std::fmt::Debug + Clone + PartialEq {
+    type VDcl: std::fmt::Debug + Clone + PartialEq;
+    type MDcl: std::fmt::Debug + Clone + PartialEq;
+    type FDcl: std::fmt::Debug + Clone + PartialEq;
+    type TDcl: std::fmt::Debug + Clone + PartialEq;
+    type LDcl: std::fmt::Debug + Clone + PartialEq;
+    type VRef: std::fmt::Debug + Clone + PartialEq;
+    type MRef: std::fmt::Debug + Clone + PartialEq;
+    type FRef: std::fmt::Debug + Clone + PartialEq;
+    type TRef: std::fmt::Debug + Clone + PartialEq;
+    type LRef: std::fmt::Debug + Clone + PartialEq;
+    type LVal: std::fmt::Debug + Clone + PartialEq;
+}
+
+impl HirPass for () {
+    type VDcl = ();
+    type MDcl = ();
+    type FDcl = ();
+    type TDcl = ();
+    type LDcl = ();
+    type VRef = ();
+    type MRef = ();
+    type FRef = ();
+    type TRef = ();
+    type LRef = ();
+    type LVal = ();
+}
+
 pub trait Expectable {
     const EXPECTED: ExpectedToken;
 }
@@ -48,65 +76,6 @@ impl AstNode for RelSpan {
     }
 }
 
-macro_rules! AstNodeEnum {
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis enum $Enum:ident {
-            $(
-                $(#[$vm:meta])*
-                $Variant:ident(
-                    $(#[$fm:meta])*
-                    $Type:ty
-                )
-            ),* $(,)?
-        }
-    } => {
-        impl $crate::parse::ast::AstNode for $Enum {
-            fn span_start(&self) -> $crate::src_code::span::uspan {
-                match self {
-                    $(Self::$Variant(x) => x.span_start()),*
-                }
-            }
-
-            fn span_end(&self) -> $crate::src_code::span::uspan {
-                match self {
-                    $(Self::$Variant(x) => x.span_end()),*
-                }
-            }
-
-            fn span(&self) -> $crate::src_code::span::RelSpan {
-                match self {
-                    $(Self::$Variant(x) => x.span()),*
-                }
-            }
-        }
-    };
-}
-
-macro_rules! VisitSpansEnum {
-    derive() {
-        $(#[$m:meta])*
-        $vis:vis enum $Enum:ident {
-            $(
-                $(#[$vm:meta])*
-                $Variant:ident(
-                    $(#[$fm:meta])*
-                    $Type:ty
-                )
-            ),* $(,)?
-        }
-    } => {
-        impl<F: FnMut(RelSpan, Syntax)> $crate::parse::ast::VisitSpans<F> for $Enum {
-            fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
-                match self {
-                    $(Self::$Variant(x) => x.visit_spans(hint, brack_depth, visit)),*
-                }
-            }
-        }
-    };
-}
-// pub(crate) use VisitSpansEnum;
-
 pub trait ExpectableExt: Sized {
     type Item;
 
@@ -143,14 +112,14 @@ pub enum ExprPrecedence {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Binary {
-    pub lhs: Expr,
+pub struct Binary<T: HirPass> {
+    pub lhs: Expr<T>,
     pub op: Operator,
     pub op_span: RelSpan,
-    pub rhs: Expr,
+    pub rhs: Expr<T>,
 }
 
-impl AstNode for Binary {
+impl<T: HirPass> AstNode for Binary<T> {
     fn span_start(&self) -> uspan {
         self.lhs.span_start()
     }
@@ -160,7 +129,7 @@ impl AstNode for Binary {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref lhs,
@@ -174,7 +143,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Binary {
     }
 }
 
-impl Binary {
+impl<T: HirPass> Binary<T> {
     pub const fn precedence(&self) -> ExprPrecedence {
         if matches!(self.op, Operator::Sub) {
             ExprPrecedence::Term
@@ -185,14 +154,14 @@ impl Binary {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Unary {
+pub struct Unary<T: HirPass> {
     pub op: Operator,
     pub op_span: RelSpan,
-    pub operand: Expr,
+    pub operand: Expr<T>,
     pub side: OpSide,
 }
 
-impl AstNode for Unary {
+impl<T: HirPass> AstNode for Unary<T> {
     fn span_start(&self) -> uspan {
         match self.side {
             OpSide::Postfix => self.operand.span_start(),
@@ -208,7 +177,7 @@ impl AstNode for Unary {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             op,
@@ -230,7 +199,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Unary {
     }
 }
 
-impl Unary {
+impl<T: HirPass> Unary<T> {
     pub const fn precedence(&self) -> ExprPrecedence {
         if matches!(self.op, Operator::Neg) {
             ExprPrecedence::UnaryPre
@@ -241,16 +210,16 @@ impl Unary {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Subscript {
-    pub arr: Expr,
+pub struct Subscript<T: HirPass> {
+    pub arr: Expr<T>,
     /// `[`
     pub open: RelSpan,
-    pub index: Expr,
+    pub index: Expr<T>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for Subscript {
+impl<T: HirPass> AstNode for Subscript<T> {
     fn span_start(&self) -> uspan {
         self.arr.span_start()
     }
@@ -260,7 +229,7 @@ impl AstNode for Subscript {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref arr,
@@ -275,24 +244,24 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Subscript {
     }
 }
 
-impl Subscript {
+impl<T: HirPass> Subscript<T> {
     pub const fn precedence() -> ExprPrecedence {
         ExprPrecedence::UnaryPost
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FnCall {
-    pub fun: Expr,
+pub struct FnCall<T: HirPass> {
+    pub fun: Expr<T>,
     /// `(`
     pub open: RelSpan,
     /// Comma-separated, but the commas arent kept
-    pub args: Vec<Expr>,
+    pub args: Vec<Expr<T>>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for FnCall {
+impl<T: HirPass> AstNode for FnCall<T> {
     fn span_start(&self) -> uspan {
         self.fun.span_start()
     }
@@ -302,7 +271,7 @@ impl AstNode for FnCall {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref fun,
@@ -320,22 +289,22 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnCall {
     }
 }
 
-impl FnCall {
+impl<T: HirPass> FnCall<T> {
     pub const fn precedence() -> ExprPrecedence {
         ExprPrecedence::UnaryPost
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Grouping {
+pub struct Grouping<T: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<T>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for Grouping {
+impl<T: HirPass> AstNode for Grouping<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -345,7 +314,7 @@ impl AstNode for Grouping {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -358,21 +327,21 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Grouping {
     }
 }
 
-impl Expectable for Grouping {
+impl<T: HirPass> Expectable for Grouping<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::ParenExpr;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Sequence {
+pub struct Sequence<T: HirPass> {
     /// `[`
     pub open: RelSpan,
     /// Comma-separated list (commas are not stored)
-    pub items: Vec<Expr>,
+    pub items: Vec<Expr<T>>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for Sequence {
+impl<T: HirPass> AstNode for Sequence<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -382,7 +351,7 @@ impl AstNode for Sequence {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Sequence<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -551,43 +520,69 @@ impl TryFrom<TokenKind> for Option<TypenameKeyword> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum GenericParam {
-    Type(RelSpan),
+pub struct TypeParam<T: HirPass> {
+    pub ident: RelSpan,
+    // TBD: should parameters have their own ID type?
+    pub id: T::TDcl,
+}
+
+impl<T: HirPass> AstNode for TypeParam<T> {
+    fn span(&self) -> RelSpan {
+        self.ident
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeParam<T> {
+    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
+        let &Self { ident, id: _ } = self;
+        visit(ident, Syntax::Typename);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GenericParam<T: HirPass> {
+    Type(TypeParam<T>),
     // TODO: constant
 }
 
-impl AstNode for GenericParam {
+impl<T: HirPass> AstNode for GenericParam<T> {
     fn span_start(&self) -> uspan {
         match self {
-            Self::Type(span) => span.start,
+            Self::Type(x) => x.span_start(),
         }
     }
 
     fn span_end(&self) -> uspan {
         match self {
-            Self::Type(span) => span.end,
+            Self::Type(x) => x.span_end(),
+        }
+    }
+
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Type(x) => x.span(),
         }
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParam {
-    fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParam<T> {
+    fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         match self {
-            Self::Type(name) => visit(*name, Syntax::Typename),
+            Self::Type(x) => x.visit_spans(None, brack_depth, visit),
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GenericParams {
+pub struct GenericParams<T: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub list: Vec<GenericParam>,
+    pub list: Vec<GenericParam<T>>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GenericParams {
+impl<T: HirPass> AstNode for GenericParams<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -597,7 +592,7 @@ impl AstNode for GenericParams {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -614,15 +609,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericParams {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GenericArgs {
+pub struct GenericArgs<T: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub list: Vec<TypeExpr>,
+    pub list: Vec<TypeExpr<T>>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GenericArgs {
+impl<T: HirPass> AstNode for GenericArgs<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -632,7 +627,7 @@ impl AstNode for GenericArgs {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -649,14 +644,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GenericArgs {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TypeBoundClause {
-    pub ty: TypeExpr,
+pub struct TypeBoundClause<T: HirPass> {
+    pub ty: TypeExpr<T>,
     /// `:`
     pub colon: RelSpan,
-    pub bound: TypeBound,
+    pub bound: TypeBound<T>,
 }
 
-impl AstNode for TypeBoundClause {
+impl<T: HirPass> AstNode for TypeBoundClause<T> {
     fn span_start(&self) -> uspan {
         self.ty.span_start()
     }
@@ -666,7 +661,7 @@ impl AstNode for TypeBoundClause {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref ty,
@@ -680,14 +675,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBoundClause {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct IffClause {
+pub struct IffClause<T: HirPass> {
     /// `<=>`
     pub iff: RelSpan,
     /// Comma separated (comma is not stored)
-    pub bounds: Vec<TypeBoundClause>,
+    pub bounds: Vec<TypeBoundClause<T>>,
 }
 
-impl AstNode for IffClause {
+impl<T: HirPass> AstNode for IffClause<T> {
     fn span_start(&self) -> uspan {
         self.iff.start
     }
@@ -699,7 +694,7 @@ impl AstNode for IffClause {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IffClause {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IffClause<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { iff, ref bounds } = self;
         visit(iff, Syntax::Keyword);
@@ -728,19 +723,20 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PrimitiveType {
     }
 }
 
-pub type Typename = Variable;
+/// Alias for [`Variable`]
+pub type Typename<T> = Variable<T>;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TypeInstance {
-    pub name: Typename,
-    pub args: Option<GenericArgs>,
+pub struct TypeInstance<T: HirPass> {
+    pub name: Typename<T::TRef>,
+    pub args: Option<GenericArgs<T>>,
 }
 
-impl Expectable for TypeInstance {
+impl<T: HirPass> Expectable for TypeInstance<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Typename;
 }
 
-impl AstNode for TypeInstance {
+impl<T: HirPass> AstNode for TypeInstance<T> {
     fn span_start(&self) -> uspan {
         self.name.span_start()
     }
@@ -754,7 +750,7 @@ impl AstNode for TypeInstance {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self { name, args } = self;
         name.visit_spans(Some(hint.unwrap_or(Syntax::Typename)), brack_depth, visit);
@@ -766,8 +762,8 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeInstance {
 
 /// Fallible Type
 #[derive(Debug, Clone, PartialEq)]
-pub struct FallType {
-    pub then_ty: Box<TypeExpr>,
+pub struct FallType<T: HirPass> {
+    pub then_ty: Box<TypeExpr<T>>,
     // `|`
     pub pipe: RelSpan,
     // `none`, `fail`, or `nevr`
@@ -775,7 +771,7 @@ pub struct FallType {
     pub ty_span: RelSpan,
 }
 
-impl AstNode for FallType {
+impl<T: HirPass> AstNode for FallType<T> {
     fn span_start(&self) -> uspan {
         self.then_ty.span_start()
     }
@@ -785,7 +781,7 @@ impl AstNode for FallType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref then_ty,
@@ -800,14 +796,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FallType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct RefType {
+pub struct RefType<T: HirPass> {
     /// `@`
     pub sym: RelSpan,
     // TBD: reference mutability?
-    pub ty: Box<TypeExpr>,
+    pub ty: Box<TypeExpr<T>>,
 }
 
-impl AstNode for RefType {
+impl<T: HirPass> AstNode for RefType<T> {
     fn span_start(&self) -> uspan {
         self.sym.span_start()
     }
@@ -817,7 +813,7 @@ impl AstNode for RefType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { sym, ref ty } = self;
         visit(sym, Syntax::Keyword); // TBD: what syntax should this be?
@@ -826,13 +822,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for RefType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ArrCount {
+pub struct ArrCount<T: HirPass> {
     /// `;`
     pub semi: RelSpan,
-    pub count: Expr,
+    pub count: Expr<T>,
 }
 
-impl AstNode for ArrCount {
+impl<T: HirPass> AstNode for ArrCount<T> {
     fn span_start(&self) -> uspan {
         self.semi.start
     }
@@ -842,7 +838,7 @@ impl AstNode for ArrCount {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { semi, ref count } = self;
         visit(semi, Syntax::Normal);
@@ -851,16 +847,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ArrCount {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ViewType {
+pub struct ViewType<T: HirPass> {
     /// `[`
     pub open: RelSpan,
-    pub item: Box<TypeExpr>,
-    pub count: Option<ArrCount>,
+    pub item: Box<TypeExpr<T>>,
+    pub count: Option<ArrCount<T>>,
     /// `]`
     pub close: RelSpan,
 }
 
-impl AstNode for ViewType {
+impl<T: HirPass> AstNode for ViewType<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -870,7 +866,7 @@ impl AstNode for ViewType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -889,15 +885,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ViewType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GroupedType {
+pub struct GroupedType<T: HirPass> {
     /// `<`
     pub open: RelSpan,
-    pub inner: TypeExpr,
+    pub inner: TypeExpr<T>,
     /// `>`
     pub close: RelSpan,
 }
 
-impl AstNode for GroupedType {
+impl<T: HirPass> AstNode for GroupedType<T> {
     fn span_start(&self) -> uspan {
         self.open.span_start()
     }
@@ -907,7 +903,7 @@ impl AstNode for GroupedType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -924,21 +920,51 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum AssocTypeSource {
-    Simple(Typename),
-    Grouped(GroupedType),
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssocTypeSource<T: HirPass> {
+    Simple(Typename<T::TRef>),
+    Grouped(GroupedType<T>),
+}
+
+impl<T: HirPass> AstNode for AssocTypeSource<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Simple(x) => x.span_start(),
+            Self::Grouped(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Simple(x) => x.span_end(),
+            Self::Grouped(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Simple(x) => x.span(),
+            Self::Grouped(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocTypeSource<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Simple(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Grouped(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct AssocType {
-    pub base: AssocTypeSource,
+pub struct AssocType<T: HirPass> {
+    pub base: AssocTypeSource<T>,
     /// `::`
     pub sep: RelSpan,
-    pub assoc: TypeInstance,
+    pub assoc: TypeInstance<T>,
 }
 
-impl AstNode for AssocType {
+impl<T: HirPass> AstNode for AssocType<T> {
     fn span_start(&self) -> uspan {
         self.base.span_start()
     }
@@ -948,7 +974,7 @@ impl AstNode for AssocType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref base,
@@ -962,13 +988,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AssocType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FunRet {
+pub struct FunRet<T: HirPass> {
     /// `->`
     pub arrow: RelSpan,
-    pub ty: TypeExpr,
+    pub ty: TypeExpr<T>,
 }
 
-impl AstNode for FunRet {
+impl<T: HirPass> AstNode for FunRet<T> {
     fn span_start(&self) -> uspan {
         self.arrow.start
     }
@@ -978,7 +1004,7 @@ impl AstNode for FunRet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { arrow, ref ty } = self;
         visit(arrow, Syntax::Normal);
@@ -987,18 +1013,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunRet {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FunType {
+pub struct FunType<T: HirPass> {
     /// `fun`
     pub kw: RelSpan,
     /// `(`
     pub open: RelSpan,
-    pub params: Vec<TypeExpr>,
+    pub params: Vec<TypeExpr<T>>,
     /// `)`
     pub close: RelSpan,
-    pub ret: Option<Box<FunRet>>,
+    pub ret: Option<Box<FunRet<T>>>,
 }
 
-impl AstNode for FunType {
+impl<T: HirPass> AstNode for FunType<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1012,7 +1038,7 @@ impl AstNode for FunType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -1035,13 +1061,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FunType {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OpaqueType {
+pub struct OpaqueType<T: HirPass> {
     /// `:`
     pub colon: RelSpan,
-    pub bound: TypeBound,
+    pub bound: TypeBound<T>,
 }
 
-impl AstNode for OpaqueType {
+impl<T: HirPass> AstNode for OpaqueType<T> {
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -1051,7 +1077,7 @@ impl AstNode for OpaqueType {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { colon, ref bound } = self;
         visit(colon, Syntax::Keyword);
@@ -1059,32 +1085,90 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OpaqueType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum TypeExpr {
-    Group(Box<GroupedType>),
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeExpr<T: HirPass> {
+    Group(Box<GroupedType<T>>),
     Primitive(PrimitiveType),
-    Instance(TypeInstance),
-    Fallible(FallType),
-    Ref(RefType),
-    View(ViewType),
-    Assoc(Box<AssocType>),
-    FunPtr(FunType),
-    Opaque(OpaqueType),
+    Instance(TypeInstance<T>),
+    Fallible(FallType<T>),
+    Ref(RefType<T>),
+    View(ViewType<T>),
+    Assoc(Box<AssocType<T>>),
+    FunPtr(FunType<T>),
+    Opaque(OpaqueType<T>),
 }
 
-impl Expectable for TypeExpr {
+impl<T: HirPass> AstNode for TypeExpr<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Group(x) => x.span_start(),
+            Self::Primitive(x) => x.span_start(),
+            Self::Instance(x) => x.span_start(),
+            Self::Fallible(x) => x.span_start(),
+            Self::Ref(x) => x.span_start(),
+            Self::View(x) => x.span_start(),
+            Self::Assoc(x) => x.span_start(),
+            Self::FunPtr(x) => x.span_start(),
+            Self::Opaque(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Group(x) => x.span_end(),
+            Self::Primitive(x) => x.span_end(),
+            Self::Instance(x) => x.span_end(),
+            Self::Fallible(x) => x.span_end(),
+            Self::Ref(x) => x.span_end(),
+            Self::View(x) => x.span_end(),
+            Self::Assoc(x) => x.span_end(),
+            Self::FunPtr(x) => x.span_end(),
+            Self::Opaque(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Group(x) => x.span(),
+            Self::Primitive(x) => x.span(),
+            Self::Instance(x) => x.span(),
+            Self::Fallible(x) => x.span(),
+            Self::Ref(x) => x.span(),
+            Self::View(x) => x.span(),
+            Self::Assoc(x) => x.span(),
+            Self::FunPtr(x) => x.span(),
+            Self::Opaque(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeExpr<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Group(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Primitive(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Instance(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Fallible(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Ref(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::View(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Assoc(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::FunPtr(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Opaque(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+impl<T: HirPass> Expectable for TypeExpr<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeExpr;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ComboBound {
-    pub lhs: TypeBound,
+pub struct ComboBound<T: HirPass> {
+    pub lhs: TypeBound<T>,
     pub sep: Combinator,
     pub sep_span: RelSpan,
-    pub rhs: TypeBound,
+    pub rhs: TypeBound<T>,
 }
 
-impl AstNode for ComboBound {
+impl<T: HirPass> AstNode for ComboBound<T> {
     fn span_start(&self) -> uspan {
         self.lhs.span_start()
     }
@@ -1094,7 +1178,7 @@ impl AstNode for ComboBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref lhs,
@@ -1109,13 +1193,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct NegativeBound {
+pub struct NegativeBound<T: HirPass> {
     /// `!`
     pub not: RelSpan,
-    pub rhs: TypeBound,
+    pub rhs: TypeBound<T>,
 }
 
-impl AstNode for NegativeBound {
+impl<T: HirPass> AstNode for NegativeBound<T> {
     fn span_start(&self) -> uspan {
         self.not.start
     }
@@ -1125,7 +1209,7 @@ impl AstNode for NegativeBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { not, ref rhs } = self;
         visit(not, Syntax::Normal);
@@ -1134,13 +1218,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExactTypeBound {
+pub struct ExactTypeBound<T: HirPass> {
     /// `only`
     pub kw: RelSpan,
-    pub ty: TypeExpr,
+    pub ty: TypeExpr<T>,
 }
 
-impl AstNode for ExactTypeBound {
+impl<T: HirPass> AstNode for ExactTypeBound<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1150,7 +1234,7 @@ impl AstNode for ExactTypeBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { kw, ref ty } = self;
         visit(kw, Syntax::Keyword);
@@ -1159,13 +1243,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExactTypeBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ColonBound {
+pub struct ColonBound<T: HirPass> {
     /// `:`
     pub colon: RelSpan,
-    pub bound: TypeBound,
+    pub bound: TypeBound<T>,
 }
 
-impl AstNode for ColonBound {
+impl<T: HirPass> AstNode for ColonBound<T> {
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -1175,7 +1259,7 @@ impl AstNode for ColonBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { colon, ref bound } = self;
         visit(colon, Syntax::Normal);
@@ -1184,15 +1268,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ColonBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct MemberBound {
+pub struct MemberBound<T: HirPass> {
     /// `has`
     pub kw: RelSpan,
     /// Identifier
     pub member: RelSpan,
-    pub req: Option<ColonBound>,
+    pub req: Option<ColonBound<T>>,
 }
 
-impl AstNode for MemberBound {
+impl<T: HirPass> AstNode for MemberBound<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1206,7 +1290,7 @@ impl AstNode for MemberBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for MemberBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for MemberBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -1245,17 +1329,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OverloadBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExprBound {
+pub struct ExprBound<T: HirPass> {
     /// `for`
     pub kw: RelSpan,
     /// Identifier
     pub name: RelSpan,
+    pub id: T::VDcl,
     /// `:`
     pub colon: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<T>,
 }
 
-impl AstNode for ExprBound {
+impl<T: HirPass> AstNode for ExprBound<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1265,11 +1350,12 @@ impl AstNode for ExprBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
             name,
+            id: _,
             colon,
             ref expr,
         } = self;
@@ -1281,15 +1367,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprBound {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GroupedBound {
+pub struct GroupedBound<T: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub inner: TypeBound,
+    pub inner: TypeBound<T>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for GroupedBound {
+impl<T: HirPass> AstNode for GroupedBound<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -1299,7 +1385,7 @@ impl AstNode for GroupedBound {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -1312,19 +1398,73 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedBound {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum TypeBound {
-    Combo(Box<ComboBound>),
-    Not(Box<NegativeBound>),
-    Exact(Box<ExactTypeBound>),
-    Has(Box<MemberBound>),
-    Shape(Box<FunType>),
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeBound<T: HirPass> {
+    Combo(Box<ComboBound<T>>),
+    Not(Box<NegativeBound<T>>),
+    Exact(Box<ExactTypeBound<T>>),
+    Has(Box<MemberBound<T>>),
+    Shape(Box<FunType<T>>),
     Supports(Box<OverloadBound>),
-    Satisfies(Box<ExprBound>),
-    Group(Box<GroupedBound>),
+    Satisfies(Box<ExprBound<T>>),
+    Group(Box<GroupedBound<T>>),
 }
 
-impl Expectable for TypeBound {
+impl<T: HirPass> AstNode for TypeBound<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Combo(x) => x.span_start(),
+            Self::Not(x) => x.span_start(),
+            Self::Exact(x) => x.span_start(),
+            Self::Has(x) => x.span_start(),
+            Self::Shape(x) => x.span_start(),
+            Self::Supports(x) => x.span_start(),
+            Self::Satisfies(x) => x.span_start(),
+            Self::Group(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Combo(x) => x.span_end(),
+            Self::Not(x) => x.span_end(),
+            Self::Exact(x) => x.span_end(),
+            Self::Has(x) => x.span_end(),
+            Self::Shape(x) => x.span_end(),
+            Self::Supports(x) => x.span_end(),
+            Self::Satisfies(x) => x.span_end(),
+            Self::Group(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Combo(x) => x.span(),
+            Self::Not(x) => x.span(),
+            Self::Exact(x) => x.span(),
+            Self::Has(x) => x.span(),
+            Self::Shape(x) => x.span(),
+            Self::Supports(x) => x.span(),
+            Self::Satisfies(x) => x.span(),
+            Self::Group(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeBound<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Combo(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Not(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Exact(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Has(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Shape(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Supports(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Satisfies(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Group(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+impl<T: HirPass> Expectable for TypeBound<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeBound;
 }
 
@@ -1384,20 +1524,21 @@ impl From<LiteralKind> for TokenKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Literal {
+pub struct Literal<T: HirPass> {
     pub kind: LiteralKind,
     pub span: RelSpan,
+    pub val: T::LVal,
 }
 
-impl AstNode for Literal {
+impl<T: HirPass> AstNode for Literal<T> {
     fn span(&self) -> RelSpan {
         self.span
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
-        let &Self { kind, span } = self;
+        let &Self { kind, span, val: _ } = self;
         if let LiteralKind::Number(Some(neg)) = kind {
             visit(neg, Syntax::NumberLiteral);
         }
@@ -1416,7 +1557,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Literal {
     }
 }
 
-impl Expectable for Literal {
+impl<T: HirPass> Expectable for Literal<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Literal;
 }
 
@@ -1556,39 +1697,41 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ModPathPart {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Member {
+pub struct Member<T> {
     /// Identifier
     pub ident: RelSpan,
+    pub id: T,
 }
 
-impl AstNode for Member {
+impl<T> AstNode for Member<T> {
     fn span(&self) -> RelSpan {
         self.ident
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Member {
+impl<T, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Member<T> {
     fn visit_spans(&self, hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
-        let &Self { ident } = self;
+        let &Self { ident, id: _ } = self;
         visit(ident, hint.unwrap_or(Syntax::Variable)); // NOTE: a member could be a function
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Variable {
+pub struct Variable<T> {
     /// [`None`] if `me`, otherwise not a `me` variable
     pub path: Option<Vec<ModPathPart>>,
     /// Identifier or `me`
     pub ident: RelSpan,
+    pub id: T,
 }
 
-impl Variable {
+impl<T> Variable<T> {
     pub const fn is_me(&self) -> bool {
         self.path.is_none()
     }
 }
 
-impl AstNode for Variable {
+impl<T> AstNode for Variable<T> {
     fn span_start(&self) -> uspan {
         self.path
             .as_ref()
@@ -1601,9 +1744,13 @@ impl AstNode for Variable {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
+impl<T, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
-        let &Self { ref path, ident } = self;
+        let &Self {
+            ref path,
+            ident,
+            id: _,
+        } = self;
         if let Some(path) = path {
             let mut hint = Some(Syntax::Keyword);
             for part in path {
@@ -1621,44 +1768,152 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Variable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum BlockExpr {
-    If(Box<IfStmt>),
-    Pick(Box<PickStmt>),
-    Loop(Box<LoopBlock>),
-    Block(BlockStmt),
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockExpr<T: HirPass> {
+    If(Box<IfStmt<T>>),
+    Pick(Box<PickStmt<T>>),
+    Loop(Box<LoopBlock<T>>),
+    Block(BlockStmt<T>),
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Expr {
-    Block(BlockExpr),
-    Binary(Box<Binary>),
-    Unary(Box<Unary>),
-    Index(Box<Subscript>),
-    Call(Box<FnCall>),
-    Literal(Literal),
+impl<T: HirPass> AstNode for BlockExpr<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::If(x) => x.span_start(),
+            Self::Pick(x) => x.span_start(),
+            Self::Loop(x) => x.span_start(),
+            Self::Block(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::If(x) => x.span_end(),
+            Self::Pick(x) => x.span_end(),
+            Self::Loop(x) => x.span_end(),
+            Self::Block(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::If(x) => x.span(),
+            Self::Pick(x) => x.span(),
+            Self::Loop(x) => x.span(),
+            Self::Block(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockExpr<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::If(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Pick(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Loop(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Block(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr<T: HirPass> {
+    Block(BlockExpr<T>),
+    Binary(Box<Binary<T>>),
+    Unary(Box<Unary<T>>),
+    Index(Box<Subscript<T>>),
+    Call(Box<FnCall<T>>),
+    Literal(Literal<T>),
     /// Array literal
-    Sequence(Box<Sequence>),
+    Sequence(Box<Sequence<T>>),
     // TODO: `rec` literal
     Directive(Directive),
-    Member(Member),
-    Variable(Variable),
-    Grouping(Box<Grouping>),
-    Type(Box<TypeExpr>),
+    Member(Member<T::MRef>),
+    Variable(Variable<T::VRef>),
+    Grouping(Box<Grouping<T>>),
+    Type(Box<TypeExpr<T>>),
 }
 
-impl Expectable for Expr {
+impl<T: HirPass> AstNode for Expr<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Block(x) => x.span_start(),
+            Self::Binary(x) => x.span_start(),
+            Self::Unary(x) => x.span_start(),
+            Self::Index(x) => x.span_start(),
+            Self::Call(x) => x.span_start(),
+            Self::Literal(x) => x.span_start(),
+            Self::Sequence(x) => x.span_start(),
+            Self::Directive(x) => x.span_start(),
+            Self::Member(x) => x.span_start(),
+            Self::Variable(x) => x.span_start(),
+            Self::Grouping(x) => x.span_start(),
+            Self::Type(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Block(x) => x.span_end(),
+            Self::Binary(x) => x.span_end(),
+            Self::Unary(x) => x.span_end(),
+            Self::Index(x) => x.span_end(),
+            Self::Call(x) => x.span_end(),
+            Self::Literal(x) => x.span_end(),
+            Self::Sequence(x) => x.span_end(),
+            Self::Directive(x) => x.span_end(),
+            Self::Member(x) => x.span_end(),
+            Self::Variable(x) => x.span_end(),
+            Self::Grouping(x) => x.span_end(),
+            Self::Type(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Block(x) => x.span(),
+            Self::Binary(x) => x.span(),
+            Self::Unary(x) => x.span(),
+            Self::Index(x) => x.span(),
+            Self::Call(x) => x.span(),
+            Self::Literal(x) => x.span(),
+            Self::Sequence(x) => x.span(),
+            Self::Directive(x) => x.span(),
+            Self::Member(x) => x.span(),
+            Self::Variable(x) => x.span(),
+            Self::Grouping(x) => x.span(),
+            Self::Type(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Expr<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Block(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Binary(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Unary(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Index(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Call(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Literal(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Sequence(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Directive(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Member(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Variable(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Grouping(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Type(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+impl<T: HirPass> Expectable for Expr<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Expr;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OrStmt {
+pub struct OrStmt<T: HirPass> {
     /// `or`
     pub kw: RelSpan,
-    pub body: BlockExpr,
+    pub body: BlockExpr<T>,
 }
 
-impl AstNode for OrStmt {
+impl<T: HirPass> AstNode for OrStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1668,7 +1923,7 @@ impl AstNode for OrStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { kw, ref body } = self;
         visit(kw, Syntax::FlowKeyword);
@@ -1677,15 +1932,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct IfStmt {
+pub struct IfStmt<T: HirPass> {
     /// `if`
     pub kw: RelSpan,
-    pub pred: Expr,
-    pub then: BlockStmt,
-    pub or: Option<Box<OrStmt>>,
+    pub pred: Expr<T>,
+    pub then: BlockStmt<T>,
+    pub or: Option<Box<OrStmt<T>>>,
 }
 
-impl AstNode for IfStmt {
+impl<T: HirPass> AstNode for IfStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1699,7 +1954,7 @@ impl AstNode for IfStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -1717,14 +1972,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for IfStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PickDefaultBinding {
+pub struct PickDefaultBinding<T: HirPass> {
     /// Ident
-    pub name: BindingPattern,
+    pub name: BindingPattern<T>,
     /// `=>`
     pub arrow: RelSpan,
 }
 
-impl AstNode for PickDefaultBinding {
+impl<T: HirPass> AstNode for PickDefaultBinding<T> {
     fn span_start(&self) -> uspan {
         self.name.span_start()
     }
@@ -1734,7 +1989,7 @@ impl AstNode for PickDefaultBinding {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickDefaultBinding {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickDefaultBinding<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { ref name, arrow } = self;
         name.visit_spans(Some(Syntax::Variable), brack_depth, visit);
@@ -1743,13 +1998,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickDefaultBinding {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PickPatternDefault {
+pub struct PickPatternDefault<T: HirPass> {
     /// `or`
     pub kw: RelSpan,
-    pub bind: Option<PickDefaultBinding>,
+    pub bind: Option<PickDefaultBinding<T>>,
 }
 
-impl AstNode for PickPatternDefault {
+impl<T: HirPass> AstNode for PickPatternDefault<T> {
     fn span_start(&self) -> uspan {
         self.kw.span_start()
     }
@@ -1763,7 +2018,7 @@ impl AstNode for PickPatternDefault {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { kw, ref bind } = self;
         visit(kw, Syntax::FlowKeyword);
@@ -1774,15 +2029,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternDefault {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct OrPattern {
+pub struct OrPattern<T: HirPass> {
     /// Must have at least 1 element.
     /// Separated by `|` (which is not stored)
-    pub options: Vec<PickPatternValue>,
+    pub options: Vec<PickPatternValue<T>>,
     /// `=>`
     pub arrow: RelSpan,
 }
 
-impl AstNode for OrPattern {
+impl<T: HirPass> AstNode for OrPattern<T> {
     fn span_start(&self) -> uspan {
         self.options
             .first()
@@ -1795,7 +2050,7 @@ impl AstNode for OrPattern {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { ref options, arrow } = self;
         for option in options {
@@ -1805,13 +2060,34 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for OrPattern {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum)]
-pub enum PickPatternValue {
-    Constant(Variable),
-    Literal(Literal),
+#[derive(Debug, Clone, PartialEq)]
+pub enum PickPatternValue<T: HirPass> {
+    Constant(Variable<T::VRef>),
+    Literal(Literal<T>),
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternValue {
+impl<T: HirPass> AstNode for PickPatternValue<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Constant(x) => x.span_start(),
+            Self::Literal(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Constant(x) => x.span_end(),
+            Self::Literal(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Constant(x) => x.span(),
+            Self::Literal(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternValue<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         match self {
             Self::Constant(x) => x.visit_spans(Some(Syntax::Constant), brack_depth, visit),
@@ -1820,19 +2096,49 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPatternValue {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum PickPattern {
-    Values(OrPattern),
-    Default(PickPatternDefault),
+#[derive(Debug, Clone, PartialEq)]
+pub enum PickPattern<T: HirPass> {
+    Values(OrPattern<T>),
+    Default(PickPatternDefault<T>),
+}
+
+impl<T: HirPass> AstNode for PickPattern<T> {
+    fn span_start(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Values(x) => x.span_start(),
+            Self::Default(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Values(x) => x.span_end(),
+            Self::Default(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> crate::src_code::span::RelSpan {
+        match self {
+            Self::Values(x) => x.span(),
+            Self::Default(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickPattern<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Values(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Default(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PickArm {
-    pub pattern: PickPattern,
-    pub then: BlockExpr,
+pub struct PickArm<T: HirPass> {
+    pub pattern: PickPattern<T>,
+    pub then: BlockExpr<T>,
 }
 
-impl AstNode for PickArm {
+impl<T: HirPass> AstNode for PickArm<T> {
     fn span_start(&self) -> uspan {
         self.pattern.span_start()
     }
@@ -1842,7 +2148,7 @@ impl AstNode for PickArm {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self { pattern, then } = self;
         pattern.visit_spans(None, brack_depth, visit);
@@ -1851,18 +2157,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickArm {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct PickStmt {
+pub struct PickStmt<T: HirPass> {
     /// `pick`
     pub kw: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<T>,
     /// `{`
     pub open: RelSpan,
-    pub arms: Vec<PickArm>,
+    pub arms: Vec<PickArm<T>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for PickStmt {
+impl<T: HirPass> AstNode for PickStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1872,7 +2178,7 @@ impl AstNode for PickStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -1893,15 +2199,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for PickStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DferParam {
+pub struct DferParam<T: HirPass> {
     /// `(`
     pub open: RelSpan,
-    pub param: BindingPattern,
+    pub param: BindingPattern<T>,
     /// `)`
     pub close: RelSpan,
 }
 
-impl AstNode for DferParam {
+impl<T: HirPass> AstNode for DferParam<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -1911,7 +2217,7 @@ impl AstNode for DferParam {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -1925,14 +2231,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DferParam {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DeclDfer {
+pub struct DeclDfer<T: HirPass> {
     /// `dfer`
     pub kw: RelSpan,
-    pub param: Option<DferParam>,
-    pub on_pop: BlockStmt,
+    pub param: Option<DferParam<T>>,
+    pub on_pop: BlockStmt<T>,
 }
 
-impl AstNode for DeclDfer {
+impl<T: HirPass> AstNode for DeclDfer<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -1942,7 +2248,7 @@ impl AstNode for DeclDfer {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -1958,7 +2264,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclDfer {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum LoopKind {
+pub enum LoopKind<T: HirPass> {
     /// `kw` is `loop`
     Loop,
 
@@ -1968,32 +2274,32 @@ pub enum LoopKind {
     /// `kw` is `rep`
     Rep {
         /// The condition on which the loop will continue
-        pred: Expr,
+        pred: Expr<T>,
     },
 
     /// `kw` is `for`
     For {
         /// The variable `iter` items are stored in
-        bind: BindingPattern,
+        bind: BindingPattern<T>,
         /// `in`
         in_kw: RelSpan,
         /// An expression which produces an iterable value
         /// (i.e. a value which overloads `++`)
-        iter: Expr,
+        iter: Expr<T>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct LoopBlock {
-    pub label: Option<ScopeLabel>,
+pub struct LoopBlock<T: HirPass> {
+    pub label: Option<ScopeLabel<T>>,
     /// variant-dependent
     pub kw: RelSpan,
-    pub kind: LoopKind,
+    pub kind: LoopKind<T>,
     /// the code that gets repeated
-    pub block: BlockStmt,
+    pub block: BlockStmt<T>,
 }
 
-impl AstNode for LoopBlock {
+impl<T: HirPass> AstNode for LoopBlock<T> {
     fn span_start(&self) -> uspan {
         if let Some(label) = &self.label {
             label.span_start()
@@ -2007,7 +2313,7 @@ impl AstNode for LoopBlock {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             ref label,
@@ -2041,20 +2347,20 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for LoopBlock {
     }
 }
 
-impl Expectable for LoopBlock {
+impl<T: HirPass> Expectable for LoopBlock<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::LoopBlock;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FailStmt {
+pub struct FailStmt<T: HirPass> {
     /// `fail`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<T>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for FailStmt {
+impl<T: HirPass> AstNode for FailStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2064,7 +2370,7 @@ impl AstNode for FailStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2080,15 +2386,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FailStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct GiveStmt {
+pub struct GiveStmt<T: HirPass> {
     /// `give`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<T>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for GiveStmt {
+impl<T: HirPass> AstNode for GiveStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2098,7 +2404,7 @@ impl AstNode for GiveStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2114,15 +2420,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GiveStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct EmitStmt {
+pub struct EmitStmt<T: HirPass> {
     /// `emit`
     pub kw: RelSpan,
-    pub value: Option<Expr>,
+    pub value: Option<Expr<T>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for EmitStmt {
+impl<T: HirPass> AstNode for EmitStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2132,7 +2438,7 @@ impl AstNode for EmitStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2148,16 +2454,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for EmitStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DoneStmt {
+pub struct DoneStmt<T: HirPass> {
     /// `done`
     pub kw: RelSpan,
-    pub label: Option<Label>,
-    pub value: Option<Expr>,
+    pub label: Option<Label<T::LRef>>,
+    pub value: Option<Expr<T>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for DoneStmt {
+impl<T: HirPass> AstNode for DoneStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2167,7 +2473,7 @@ impl AstNode for DoneStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DoneStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2216,16 +2522,16 @@ impl TryFrom<TokenKind> for SkipRedo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SkipStmt {
+pub struct SkipStmt<T: HirPass> {
     pub kw: SkipRedo,
     /// `skip` | `redo`
     pub kw_span: RelSpan,
-    pub label: Option<Label>,
+    pub label: Option<Label<T::LRef>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for SkipStmt {
+impl<T: HirPass> AstNode for SkipStmt<T> {
     fn span_start(&self) -> uspan {
         self.kw_span.start
     }
@@ -2235,7 +2541,7 @@ impl AstNode for SkipStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw: _,
@@ -2252,16 +2558,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SkipStmt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BlockStmt {
+pub struct BlockStmt<T: HirPass> {
     /// `{`
     pub open: RelSpan,
-    pub body: Vec<Decl>,
-    pub out: Option<Box<Expr>>,
+    pub body: Vec<Decl<T>>,
+    pub out: Option<Box<Expr<T>>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for BlockStmt {
+impl<T: HirPass> AstNode for BlockStmt<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -2271,7 +2577,7 @@ impl AstNode for BlockStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -2291,18 +2597,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BlockStmt {
     }
 }
 
-impl Expectable for BlockStmt {
+impl<T: HirPass> Expectable for BlockStmt<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::BlockStmt;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ExprStmt {
-    pub expr: Expr,
+pub struct ExprStmt<T: HirPass> {
+    pub expr: Expr<T>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for ExprStmt {
+impl<T: HirPass> AstNode for ExprStmt<T> {
     fn span_start(&self) -> uspan {
         self.expr.span_start()
     }
@@ -2312,7 +2618,7 @@ impl AstNode for ExprStmt {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { ref expr, semi } = self;
         expr.visit_spans(None, brack_depth, visit);
@@ -2320,64 +2626,126 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ExprStmt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Stmt {
-    Expr(ExprStmt),
-    If(IfStmt),
-    Pick(PickStmt),
-    Loop(LoopBlock),
-    Fail(FailStmt),
-    Give(GiveStmt),
-    Emit(EmitStmt),
-    Done(DoneStmt),
-    Skip(SkipStmt),
-    Block(BlockStmt),
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt<T: HirPass> {
+    Expr(ExprStmt<T>),
+    If(IfStmt<T>),
+    Pick(PickStmt<T>),
+    Loop(LoopBlock<T>),
+    Fail(FailStmt<T>),
+    Give(GiveStmt<T>),
+    Emit(EmitStmt<T>),
+    Done(DoneStmt<T>),
+    Skip(SkipStmt<T>),
+    Block(BlockStmt<T>),
 }
 
-impl Expectable for Stmt {
+impl<T: HirPass> AstNode for Stmt<T> {
+    fn span_start(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Expr(x) => x.span_start(),
+            Self::If(x) => x.span_start(),
+            Self::Pick(x) => x.span_start(),
+            Self::Loop(x) => x.span_start(),
+            Self::Fail(x) => x.span_start(),
+            Self::Give(x) => x.span_start(),
+            Self::Emit(x) => x.span_start(),
+            Self::Done(x) => x.span_start(),
+            Self::Skip(x) => x.span_start(),
+            Self::Block(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Expr(x) => x.span_end(),
+            Self::If(x) => x.span_end(),
+            Self::Pick(x) => x.span_end(),
+            Self::Loop(x) => x.span_end(),
+            Self::Fail(x) => x.span_end(),
+            Self::Give(x) => x.span_end(),
+            Self::Emit(x) => x.span_end(),
+            Self::Done(x) => x.span_end(),
+            Self::Skip(x) => x.span_end(),
+            Self::Block(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> crate::src_code::span::RelSpan {
+        match self {
+            Self::Expr(x) => x.span(),
+            Self::If(x) => x.span(),
+            Self::Pick(x) => x.span(),
+            Self::Loop(x) => x.span(),
+            Self::Fail(x) => x.span(),
+            Self::Give(x) => x.span(),
+            Self::Emit(x) => x.span(),
+            Self::Done(x) => x.span(),
+            Self::Skip(x) => x.span(),
+            Self::Block(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Stmt<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Expr(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::If(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Pick(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Loop(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Fail(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Give(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Emit(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Done(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Skip(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Block(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+impl<T: HirPass> Expectable for Stmt<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Statement;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Program {
-    pub units: Vec<ProgramUnit>,
+pub struct Program<T: HirPass> {
+    pub units: Vec<ProgramUnit<T>>,
 }
 
-impl std::ops::Deref for Program {
-    type Target = Vec<ProgramUnit>;
+impl<T: HirPass> std::ops::Deref for Program<T> {
+    type Target = Vec<ProgramUnit<T>>;
 
     fn deref(&self) -> &Self::Target {
         &self.units
     }
 }
 
-impl std::ops::DerefMut for Program {
+impl<T: HirPass> std::ops::DerefMut for Program<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.units
     }
 }
 
-impl IntoIterator for Program {
-    type Item = ProgramUnit;
-    type IntoIter = std::vec::IntoIter<ProgramUnit>;
+impl<T: HirPass> IntoIterator for Program<T> {
+    type Item = ProgramUnit<T>;
+    type IntoIter = std::vec::IntoIter<ProgramUnit<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.into_iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm Program {
-    type Item = &'prgm ProgramUnit;
-    type IntoIter = std::slice::Iter<'prgm, ProgramUnit>;
+impl<'prgm, T: HirPass> IntoIterator for &'prgm Program<T> {
+    type Item = &'prgm ProgramUnit<T>;
+    type IntoIter = std::slice::Iter<'prgm, ProgramUnit<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm mut Program {
-    type Item = &'prgm mut ProgramUnit;
-    type IntoIter = std::slice::IterMut<'prgm, ProgramUnit>;
+impl<'prgm, T: HirPass> IntoIterator for &'prgm mut Program<T> {
+    type Item = &'prgm mut ProgramUnit<T>;
+    type IntoIter = std::slice::IterMut<'prgm, ProgramUnit<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.units.iter_mut()
@@ -2385,64 +2753,114 @@ impl<'prgm> IntoIterator for &'prgm mut Program {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ProgramUnit {
+pub struct ProgramUnit<T: HirPass> {
     pub file: FileId,
-    pub decls: Vec<Decl>,
+    pub decls: Vec<Decl<T>>,
 }
 
-impl std::ops::Deref for ProgramUnit {
-    type Target = Vec<Decl>;
+impl<T: HirPass> std::ops::Deref for ProgramUnit<T> {
+    type Target = Vec<Decl<T>>;
 
     fn deref(&self) -> &Self::Target {
         &self.decls
     }
 }
 
-impl std::ops::DerefMut for ProgramUnit {
+impl<T: HirPass> std::ops::DerefMut for ProgramUnit<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.decls
     }
 }
 
-impl IntoIterator for ProgramUnit {
-    type Item = Decl;
-    type IntoIter = std::vec::IntoIter<Decl>;
+impl<T: HirPass> IntoIterator for ProgramUnit<T> {
+    type Item = Decl<T>;
+    type IntoIter = std::vec::IntoIter<Decl<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.decls.into_iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm ProgramUnit {
-    type Item = &'prgm Decl;
-    type IntoIter = std::slice::Iter<'prgm, Decl>;
+impl<'prgm, T: HirPass> IntoIterator for &'prgm ProgramUnit<T> {
+    type Item = &'prgm Decl<T>;
+    type IntoIter = std::slice::Iter<'prgm, Decl<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.decls.iter()
     }
 }
 
-impl<'prgm> IntoIterator for &'prgm mut ProgramUnit {
-    type Item = &'prgm mut Decl;
-    type IntoIter = std::slice::IterMut<'prgm, Decl>;
+impl<'prgm, T: HirPass> IntoIterator for &'prgm mut ProgramUnit<T> {
+    type Item = &'prgm mut Decl<T>;
+    type IntoIter = std::slice::IterMut<'prgm, Decl<T>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.decls.iter_mut()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum Decl {
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decl<T: HirPass> {
     Mod(DeclMod),
-    On(DeclOn),
-    Var(DeclVar),
-    Fun(DeclFun),
-    Type(DeclType),
-    Dfer(DeclDfer),
-    Stmt(Stmt),
+    On(DeclOn<T>),
+    Var(DeclVar<T>),
+    Fun(DeclFun<T>),
+    Type(DeclType<T>),
+    Dfer(DeclDfer<T>),
+    Stmt(Stmt<T>),
 }
 
-impl Expectable for Decl {
+impl<T: HirPass> AstNode for Decl<T> {
+    fn span_start(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Mod(x) => x.span_start(),
+            Self::On(x) => x.span_start(),
+            Self::Var(x) => x.span_start(),
+            Self::Fun(x) => x.span_start(),
+            Self::Type(x) => x.span_start(),
+            Self::Dfer(x) => x.span_start(),
+            Self::Stmt(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Mod(x) => x.span_end(),
+            Self::On(x) => x.span_end(),
+            Self::Var(x) => x.span_end(),
+            Self::Fun(x) => x.span_end(),
+            Self::Type(x) => x.span_end(),
+            Self::Dfer(x) => x.span_end(),
+            Self::Stmt(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> crate::src_code::span::RelSpan {
+        match self {
+            Self::Mod(x) => x.span(),
+            Self::On(x) => x.span(),
+            Self::Var(x) => x.span(),
+            Self::Fun(x) => x.span(),
+            Self::Type(x) => x.span(),
+            Self::Dfer(x) => x.span(),
+            Self::Stmt(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Decl<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Mod(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::On(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Var(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Fun(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Type(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Dfer(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Stmt(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
+}
+
+impl<T: HirPass> Expectable for Decl<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Declaration;
 }
 
@@ -2477,16 +2895,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclMod {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DeclOn {
+pub struct DeclOn<T: HirPass> {
     /// `on`
     pub kw: RelSpan,
-    pub params: Option<GenericParams>,
-    pub ty: TypeExpr,
-    pub iff: Option<IffClause>,
-    pub body: BlockStmt,
+    pub params: Option<GenericParams<T>>,
+    pub ty: TypeExpr<T>,
+    pub iff: Option<IffClause<T>>,
+    pub body: BlockStmt<T>,
 }
 
-impl AstNode for DeclOn {
+impl<T: HirPass> AstNode for DeclOn<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2496,7 +2914,7 @@ impl AstNode for DeclOn {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2518,18 +2936,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclOn {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DeclVar {
+pub struct DeclVar<T: HirPass> {
     /// `uni`, `let`, or `pvt`
     pub kw: VarKeyword,
     pub kw_span: RelSpan,
-    pub binding: BindingPattern,
-    pub ty: Option<TypeAnnotation>,
-    pub assignment: Option<Assignment>,
+    pub binding: BindingPattern<T>,
+    pub ty: Option<TypeAnnotation<T>>,
+    pub assignment: Option<Assignment<T>>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for DeclVar {
+impl<T: HirPass> AstNode for DeclVar<T> {
     fn span_start(&self) -> uspan {
         self.kw_span.start
     }
@@ -2539,7 +2957,7 @@ impl AstNode for DeclVar {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
@@ -2572,13 +2990,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclVar {
 /// Same syntax as [`Field`], for now.
 /// Guaranteed not to use visibility modifiers in the future, and uses [`Syntax::Param`] instead of [`Syntax::Field`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct FnParam {
+pub struct FnParam<T: HirPass> {
     /// Ident
     pub name: RelSpan,
-    pub ty: TypeAnnotation,
+    pub ty: TypeAnnotation<T>,
 }
 
-impl AstNode for FnParam {
+impl<T: HirPass> AstNode for FnParam<T> {
     fn span_start(&self) -> uspan {
         self.name.start
     }
@@ -2588,7 +3006,7 @@ impl AstNode for FnParam {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { name, ref ty } = self;
         visit(name, hint.unwrap_or(Syntax::Param));
@@ -2597,43 +3015,44 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SelfParam {
+pub struct SelfParam<T> {
     /// `me`
     pub span: RelSpan,
+    pub id: T,
 }
 
-impl AstNode for SelfParam {
+impl<T> AstNode for SelfParam<T> {
     fn span(&self) -> RelSpan {
         self.span
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SelfParam {
+impl<T, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for SelfParam<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
-        let &Self { span } = self;
+        let &Self { span, id: _ } = self;
         visit(span, Syntax::LanguageVariable);
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FnSignature {
+pub struct FnSignature<T: HirPass> {
     /// `fun`
     pub kw: RelSpan,
     /// Ident
     pub name: RelSpan,
-    pub generics: Option<GenericParams>,
+    pub generics: Option<GenericParams<T>>,
     /// `(`
     pub open: RelSpan,
-    pub self_param: Option<SelfParam>,
+    pub self_param: Option<SelfParam<T::VDcl>>,
     /// Comma-separated (commas are not stored)
-    pub params: Vec<FnParam>,
+    pub params: Vec<FnParam<T>>,
     /// `)`
     pub close: RelSpan,
-    pub ret: Option<FunRet>,
-    pub iff: Option<IffClause>,
+    pub ret: Option<FunRet<T>>,
+    pub iff: Option<IffClause<T>>,
 }
 
-impl AstNode for FnSignature {
+impl<T: HirPass> AstNode for FnSignature<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2649,14 +3068,14 @@ impl AstNode for FnSignature {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
             name,
             ref generics,
             open,
-            self_param,
+            ref self_param,
             ref params,
             close,
             ref ret,
@@ -2669,7 +3088,7 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature {
         }
         visit(open, Syntax::Bracket(brack_depth));
         let inner_depth = brack_depth.wrapping_add(1);
-        if let Some(self_param) = &self_param {
+        if let Some(self_param) = self_param {
             self_param.visit_spans(None, brack_depth, visit);
         }
         for param in params {
@@ -2686,12 +3105,12 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FnSignature {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DefFun {
-    pub head: FnSignature,
-    pub body: BlockStmt,
+pub struct DefFun<T: HirPass> {
+    pub head: FnSignature<T>,
+    pub body: BlockStmt<T>,
 }
 
-impl AstNode for DefFun {
+impl<T: HirPass> AstNode for DefFun<T> {
     fn span_start(&self) -> uspan {
         self.head.span_start()
     }
@@ -2701,7 +3120,7 @@ impl AstNode for DefFun {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let Self { head, body } = self;
         head.visit_spans(None, brack_depth, visit);
@@ -2710,13 +3129,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DefFun {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct AnnounceFun {
-    pub head: FnSignature,
+pub struct AnnounceFun<T: HirPass> {
+    pub head: FnSignature<T>,
     /// `;`
     pub semi: RelSpan,
 }
 
-impl AstNode for AnnounceFun {
+impl<T: HirPass> AstNode for AnnounceFun<T> {
     fn span_start(&self) -> uspan {
         self.head.span_start()
     }
@@ -2726,7 +3145,7 @@ impl AstNode for AnnounceFun {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { ref head, semi } = self;
         head.visit_spans(None, brack_depth, visit);
@@ -2734,44 +3153,75 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for AnnounceFun {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum DeclFun {
-    Declare(AnnounceFun),
-    Define(DefFun),
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeclFun<T: HirPass> {
+    Declare(AnnounceFun<T>),
+    Define(DefFun<T>),
+}
+
+impl<T: HirPass> AstNode for DeclFun<T> {
+    fn span_start(&self) -> uspan {
+        match self {
+            Self::Declare(x) => x.span_start(),
+            Self::Define(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> uspan {
+        match self {
+            Self::Declare(x) => x.span_end(),
+            Self::Define(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> RelSpan {
+        match self {
+            Self::Declare(x) => x.span(),
+            Self::Define(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclFun<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Declare(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Define(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BindingPattern {
+pub struct BindingPattern<T: HirPass> {
     // TBD: what else can a pattern be?
     pub ident: RelSpan,
+    pub id: T::VDcl,
 }
 
-impl AstNode for BindingPattern {
+impl<T: HirPass> AstNode for BindingPattern<T> {
     fn span(&self) -> RelSpan {
         self.ident
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BindingPattern {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for BindingPattern<T> {
     fn visit_spans(&self, hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
-        let &Self { ident } = self;
+        let &Self { ident, id: _ } = self;
         visit(ident, hint.unwrap_or(Syntax::Variable));
     }
 }
 
-impl Expectable for BindingPattern {
+impl<T: HirPass> Expectable for BindingPattern<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Pattern;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct TypeAnnotation {
+pub struct TypeAnnotation<T: HirPass> {
     /// `:`
     pub colon: RelSpan,
     // TODO: should type annotations be different from type expressions?
-    pub ty: TypeExpr,
+    pub ty: TypeExpr<T>,
 }
 
-impl AstNode for TypeAnnotation {
+impl<T: HirPass> AstNode for TypeAnnotation<T> {
     fn span_start(&self) -> uspan {
         self.colon.start
     }
@@ -2781,7 +3231,7 @@ impl AstNode for TypeAnnotation {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { colon, ref ty } = self;
         visit(colon, Syntax::Normal);
@@ -2789,18 +3239,18 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeAnnotation {
     }
 }
 
-impl Expectable for TypeAnnotation {
+impl<T: HirPass> Expectable for TypeAnnotation<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::TypeAnnotation;
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Assignment {
+pub struct Assignment<T: HirPass> {
     /// `=`
     pub op: RelSpan,
-    pub expr: Expr,
+    pub expr: Expr<T>,
 }
 
-impl AstNode for Assignment {
+impl<T: HirPass> AstNode for Assignment<T> {
     fn span_start(&self) -> uspan {
         self.op.start
     }
@@ -2810,7 +3260,7 @@ impl AstNode for Assignment {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { op, ref expr } = self;
         visit(op, Syntax::Keyword);
@@ -2819,14 +3269,15 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Assignment {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Label {
+pub struct Label<T> {
     /// `.`
     pub dot: RelSpan,
     /// identifier
     pub name: RelSpan,
+    pub id: T,
 }
 
-impl AstNode for Label {
+impl<T> AstNode for Label<T> {
     fn span_start(&self) -> uspan {
         self.dot.start
     }
@@ -2836,22 +3287,22 @@ impl AstNode for Label {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Label {
+impl<T, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Label<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, _brack_depth: u8, visit: &mut F) {
-        let &Self { dot, name } = self;
+        let &Self { dot, name, id: _ } = self;
         visit(dot, Syntax::Label);
         visit(name, Syntax::Label);
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScopeLabel {
-    pub label: Label,
+pub struct ScopeLabel<T: HirPass> {
+    pub label: Label<T::LDcl>,
     /// `:`
     pub colon: RelSpan,
 }
 
-impl AstNode for ScopeLabel {
+impl<T: HirPass> AstNode for ScopeLabel<T> {
     fn span_start(&self) -> uspan {
         self.label.span_start()
     }
@@ -2861,7 +3312,7 @@ impl AstNode for ScopeLabel {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ScopeLabel {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ScopeLabel<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { ref label, colon } = self;
         label.visit_spans(None, brack_depth, visit);
@@ -2921,17 +3372,18 @@ impl TryFrom<TokenKind> for VarKeyword {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DeclRec {
+pub struct DeclRec<T: HirPass> {
     // TODO: visibility?
     /// `rec`
     pub kw: RelSpan,
     /// Identifier
     pub name: RelSpan,
-    pub generics: Option<GenericParams>,
-    pub body: FieldSet,
+    pub id: T::TDcl,
+    pub generics: Option<GenericParams<T>>,
+    pub body: FieldSet<T>,
 }
 
-impl AstNode for DeclRec {
+impl<T: HirPass> AstNode for DeclRec<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -2941,11 +3393,12 @@ impl AstNode for DeclRec {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
             name,
+            id: _,
             ref generics,
             ref body,
         } = self;
@@ -2959,14 +3412,14 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclRec {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Field {
+pub struct Field<T: HirPass> {
     // TODO: visibility?
     /// Identifier
     pub name: RelSpan,
-    pub ty: TypeAnnotation,
+    pub ty: TypeAnnotation<T>,
 }
 
-impl AstNode for Field {
+impl<T: HirPass> AstNode for Field<T> {
     fn span_start(&self) -> uspan {
         self.name.start
     }
@@ -2976,7 +3429,7 @@ impl AstNode for Field {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { name, ref ty } = self;
         visit(name, hint.unwrap_or(Syntax::Field));
@@ -2985,16 +3438,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for Field {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct FieldSet {
+pub struct FieldSet<T: HirPass> {
     /// `{`
     pub open: RelSpan,
     /// Comma-separated, but commas are not stored
-    pub fields: Vec<Field>,
+    pub fields: Vec<Field<T>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for FieldSet {
+impl<T: HirPass> AstNode for FieldSet<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -3004,7 +3457,7 @@ impl AstNode for FieldSet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -3021,13 +3474,13 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for FieldSet {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CatDisc {
+pub struct CatDisc<T: HirPass> {
     /// Identifier
     pub name: RelSpan,
-    pub val: Option<Assignment>,
+    pub val: Option<Assignment<T>>,
 }
 
-impl AstNode for CatDisc {
+impl<T: HirPass> AstNode for CatDisc<T> {
     fn span_start(&self) -> uspan {
         self.name.start
     }
@@ -3041,7 +3494,7 @@ impl AstNode for CatDisc {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc<T> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self { name, ref val } = self;
         visit(name, hint.unwrap_or(Syntax::Constant));
@@ -3052,16 +3505,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDisc {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct CatDiscSet {
+pub struct CatDiscSet<T: HirPass> {
     /// `{`
     pub open: RelSpan,
     /// Comma-separated, but commas aren't kept
-    pub items: Vec<CatDisc>,
+    pub items: Vec<CatDisc<T>>,
     /// `}`
     pub close: RelSpan,
 }
 
-impl AstNode for CatDiscSet {
+impl<T: HirPass> AstNode for CatDiscSet<T> {
     fn span_start(&self) -> uspan {
         self.open.start
     }
@@ -3071,7 +3524,7 @@ impl AstNode for CatDiscSet {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             open,
@@ -3088,15 +3541,16 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for CatDiscSet {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DeclCat {
+pub struct DeclCat<T: HirPass> {
     /// `cat`
     pub kw: RelSpan,
     /// Identifier
     pub name: RelSpan,
-    pub discriminants: CatDiscSet,
+    pub id: T::TDcl,
+    pub discriminants: CatDiscSet<T>,
 }
 
-impl AstNode for DeclCat {
+impl<T: HirPass> AstNode for DeclCat<T> {
     fn span_start(&self) -> uspan {
         self.kw.start
     }
@@ -3106,11 +3560,12 @@ impl AstNode for DeclCat {
     }
 }
 
-impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat {
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
         let &Self {
             kw,
             name,
+            id: _,
             ref discriminants,
         } = self;
         visit(kw, Syntax::Keyword);
@@ -3119,12 +3574,42 @@ impl<F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclCat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, AstNodeEnum, VisitSpansEnum)]
-pub enum DeclType {
-    Rec(DeclRec),
-    Cat(DeclCat),
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeclType<T: HirPass> {
+    Rec(DeclRec<T>),
+    Cat(DeclCat<T>),
     // TODO: subtypes
     // TODO: supertypes
     // TODO: category types
     // TBD: aliases?
+}
+
+impl<T: HirPass> AstNode for DeclType<T> {
+    fn span_start(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Rec(x) => x.span_start(),
+            Self::Cat(x) => x.span_start(),
+        }
+    }
+    fn span_end(&self) -> crate::src_code::span::uspan {
+        match self {
+            Self::Rec(x) => x.span_end(),
+            Self::Cat(x) => x.span_end(),
+        }
+    }
+    fn span(&self) -> crate::src_code::span::RelSpan {
+        match self {
+            Self::Rec(x) => x.span(),
+            Self::Cat(x) => x.span(),
+        }
+    }
+}
+
+impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for DeclType<T> {
+    fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
+        match self {
+            Self::Rec(x) => x.visit_spans(hint, brack_depth, visit),
+            Self::Cat(x) => x.visit_spans(hint, brack_depth, visit),
+        }
+    }
 }
