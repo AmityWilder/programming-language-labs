@@ -42,6 +42,7 @@
     derive_const,
     array_try_map,
     float_mul_add_relaxed,
+    transmute_neo,
 )]
 #![forbid(
     clippy::missing_safety_doc,

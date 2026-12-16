@@ -754,6 +754,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|name| {
                 Ok(ast::Field {
                     name,
+                    id: (),
                     ty: self.type_annotation().ok_or_unexpected(self)?,
                 })
             })
@@ -1705,16 +1706,12 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         push_parse_call!(self, "conversion");
         self.unary_postfix()
             .and_then(|mut expr| {
-                if let Some((op_span, op)) = self
-                    .pull_into_if(|kind| matches!(kind, Operator::Convert | Operator::Transmute))
-                {
-                    expr = ast::Expr::Binary(Box::new(ast::Binary {
-                        lhs: expr,
+                if let Some((op_span, op)) = self.pull_into() {
+                    expr = ast::Expr::Conversion(Box::new(ast::Conversion {
+                        value: expr,
                         op,
                         op_span,
-                        rhs: ast::Expr::Type(Box::new(
-                            self.type_expression().ok_or_unexpected(self)?,
-                        )),
+                        target: self.type_expression().ok_or_unexpected(self)?,
                     }));
                 }
                 Ok(expr)
@@ -1793,7 +1790,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .inspect_always(|x| pop_parse_call!(self, "member_access", x))
     }
 
-    /// `primary -> literal | sequence | group | directive | variable | type_expression`
+    /// `primary -> literal | sequence | group | directive | variable`
     fn primary(&mut self) -> Option<Result<ast::Expr<()>>> {
         push_parse_call!(self, "primary");
         self.literal()
@@ -1805,10 +1802,6 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .or_else(|| self.group().map_inner(|x| ast::Expr::Grouping(Box::new(x))))
             .or_else(|| self.directive().map(|x| Ok(ast::Expr::Directive(x))))
             .or_else(|| self.variable().map_inner(ast::Expr::Variable))
-            .or_else(|| {
-                self.type_expression()
-                    .map_inner(|x| ast::Expr::Type(Box::new(x)))
-            })
             .inspect_always(|x| pop_parse_call!(self, "primary", x))
     }
 

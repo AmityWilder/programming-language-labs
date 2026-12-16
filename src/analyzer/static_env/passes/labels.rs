@@ -4,7 +4,7 @@ use crate::{
     error::{CheckDiagnostics, Diagnostic},
     parse::ast,
     src_code::{map::SourceMap, span::FileId},
-    util::OrAllErrsExt,
+    util::OrAllErrsExt as _,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -63,7 +63,7 @@ impl<T: ast::HirPass> AnalyzeLabels<T> for ast::ProgramUnit<T> {
 
     fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
         let Self { file, decls } = self;
-        debug_assert_eq!(file, visitor.file);
+        debug_assert_eq!(file, visitor.file, "malformed visitor");
         decls
             .into_iter()
             .map(|decl| decl.analyze(visitor))
@@ -76,15 +76,7 @@ impl<T: ast::HirPass> AnalyzeLabels<T> for ast::Decl<T> {
     type Output = ast::Decl<ModAnalyzed<T>>;
 
     fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
-        match self {
-            Self::Mod(x) => Ok(ast::Decl::Mod(x)),
-            Self::On(x) => x.analyze(visitor),
-            Self::Var(x) => x.analyze(visitor),
-            Self::Fun(x) => x.analyze(visitor),
-            Self::Type(x) => x.analyze(visitor),
-            Self::Dfer(x) => x.analyze(visitor),
-            Self::Stmt(x) => x.analyze(visitor),
-        }
+        todo!()
     }
 }
 
@@ -100,31 +92,6 @@ impl<T: ast::HirPass> AnalyzeLabels<T> for ast::DeclVar<T> {
     type Output = ast::DeclVar<ModAnalyzed<T>>;
 
     fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
-        let Self {
-            kw,
-            kw_span,
-            binding,
-            ty,
-            assignment,
-            semi,
-        } = self;
-        let binding = binding;
-        Ok(ast::DeclVar {
-            kw,
-            kw_span,
-            binding,
-            ty: todo!(),
-            assignment: todo!(),
-            semi,
-        })
-    }
-}
-
-impl<T: ast::HirPass> AnalyzeLabels<T> for ast::BindingPattern<T> {
-    type Output = ast::DeclVar<ModAnalyzed<T>>;
-
-    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
-        let Self { ident, id } = self;
-        Ok(ast::BindingPattern { ident, id })
+        todo!()
     }
 }

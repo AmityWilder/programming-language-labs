@@ -758,6 +758,7 @@ impl<T: FinalPass> Finalize for ast::Expr<T> {
 
             ast::Expr::Binary(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             ast::Expr::Unary(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
+            ast::Expr::Conversion(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             ast::Expr::Index(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             ast::Expr::Call(x) => x.finalize(funcs, calls, source, file, env, diagnostics),
             ast::Expr::Literal(x) => x
@@ -810,8 +811,6 @@ impl<T: FinalPass> Finalize for ast::Expr<T> {
             ast::Expr::Grouping(x) => x
                 .expr
                 .finalize(funcs, calls, source, file, env, diagnostics),
-
-            ast::Expr::Type(_) => todo!(),
         }
     }
 }
@@ -953,7 +952,6 @@ impl<T: FinalPass> Finalize for ast::Binary<T> {
     }
 }
 
-#[cfg(false)]
 impl<T: FinalPass> Finalize for ast::Conversion<T> {
     type Output = Reach<mir::Expr>;
 
@@ -966,17 +964,20 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
         env: &mut StaticEnvironment,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
-        use crate::{
-            exec::builtin_op::{BuiltinConversion, ErrorHandle, TransmuteTarget},
-            lex::token::Operator,
-        };
-        let Self { op, value, target } = self;
+        use crate::exec::builtin_op::{BuiltinConversion, ErrorHandle, TransmuteTarget};
+        let Self {
+            op,
+            op_span: _,
+            value,
+            target,
+        } = self;
 
         let what = mir::Callable::Builtin(match op {
-            Operator::Convert => match target {
+            ast::ConversionOp::Convert => match target {
                 x @ (ast::TypeExpr::Primitive(_)
                 | ast::TypeExpr::Fallible(ast::FallType {
                     then_ty: ast::TypeExpr::Primitive(_),
+                    pipe: _,
                     ty: _,
                     ty_span: _,
                 })) => {
@@ -985,25 +986,26 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
 
                         ast::TypeExpr::Fallible(ast::FallType {
                             then_ty: ast::TypeExpr::Primitive(t),
+                            pipe: _,
                             ty,
                             ty_span: _,
                         }) => (t, Some(ty)),
 
                         _ => unreachable!(),
                     };
-                    let target = match t.kind {
-                        ast::PrimitiveType::None
-                        | ast::PrimitiveType::Nevr
-                        | ast::PrimitiveType::Fail => {
+                    let target = match t.ty {
+                        ast::TypenameKeyword::None
+                        | ast::TypenameKeyword::Nevr
+                        | ast::TypenameKeyword::Fail => {
                             let kind = DiagnosticKind::Other {
                                 severity: Severity::Error,
                                 category: crate::error::DiagnosticCategory::StaticAnalysis,
                                 msg: format!(
                                     "cannot convert to `{}`",
-                                    match t.kind {
-                                        ast::PrimitiveType::None => "none",
-                                        ast::PrimitiveType::Nevr => "nevr",
-                                        ast::PrimitiveType::Fail => "fail",
+                                    match t.ty {
+                                        ast::TypenameKeyword::None => "none",
+                                        ast::TypenameKeyword::Nevr => "nevr",
+                                        ast::TypenameKeyword::Fail => "fail",
                                         _ => unreachable!(),
                                     }
                                 ),
@@ -1013,16 +1015,16 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
                                     "`{}` is an or-type, meaning it can be used in the failure case and can spawn from nothing.\n\
                                     therefore, conversion to it is meaningless. instead, consider {}.\n\
                                     otherwise, check if you may have forgotten to provide the type desired for the success case.",
-                                    match t.kind {
-                                        ast::PrimitiveType::None => "none",
-                                        ast::PrimitiveType::Nevr => "nevr",
-                                        ast::PrimitiveType::Fail => "fail",
+                                    match t.ty {
+                                        ast::TypenameKeyword::None => "none",
+                                        ast::TypenameKeyword::Nevr => "nevr",
+                                        ast::TypenameKeyword::Fail => "fail",
                                         _ => unreachable!(),
                                     },
-                                    match t.kind {
-                                        ast::PrimitiveType::None => "replacing the conversion with a semicolon or using a `none` literal",
-                                        ast::PrimitiveType::Nevr => "using a `nevr` literal",
-                                        ast::PrimitiveType::Fail => "using the `fail` keyword to throw an error explicitly",
+                                    match t.ty {
+                                        ast::TypenameKeyword::None => "replacing the conversion with a semicolon or using a `none` literal",
+                                        ast::TypenameKeyword::Nevr => "using a `nevr` literal",
+                                        ast::TypenameKeyword::Fail => "using the `fail` keyword to throw an error explicitly",
                                         _ => unreachable!(),
                                     }
                                     .to_owned(),
@@ -1031,13 +1033,13 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
                             diagnostics.push(Diagnostic::new(t.span().within_file(file), kind));
                             return Err(CheckDiagnostics);
                         }
-                        ast::PrimitiveType::Bool => BuiltinConversion::Bool,
-                        ast::PrimitiveType::Byte => BuiltinConversion::Byte,
-                        ast::PrimitiveType::Uint => BuiltinConversion::Uint,
-                        ast::PrimitiveType::Sint => BuiltinConversion::Sint,
-                        ast::PrimitiveType::Flpt => BuiltinConversion::Flpt,
-                        ast::PrimitiveType::Char => BuiltinConversion::Char,
-                        ast::PrimitiveType::Text => BuiltinConversion::Text,
+                        ast::TypenameKeyword::Bool => BuiltinConversion::Bool,
+                        ast::TypenameKeyword::Byte => BuiltinConversion::Byte,
+                        ast::TypenameKeyword::Uint => BuiltinConversion::Uint,
+                        ast::TypenameKeyword::Sint => BuiltinConversion::Sint,
+                        ast::TypenameKeyword::Flpt => BuiltinConversion::Flpt,
+                        ast::TypenameKeyword::Char => BuiltinConversion::Char,
+                        ast::TypenameKeyword::Text => BuiltinConversion::Text,
                     };
 
                     mir::BuiltinOp::Convert(
@@ -1061,35 +1063,36 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
                 ast::TypeExpr::Assoc(_) => todo!("conversion to Assoc"),
                 ast::TypeExpr::FunPtr(_) => todo!("conversion to FunPtr"),
                 ast::TypeExpr::Opaque(_) => todo!("conversion to Opaque"),
+                ast::TypeExpr::Group(_) => todo!("should be unraveled"),
             },
 
-            Operator::Transmute => mir::BuiltinOp::Transmute(match target {
-                ast::TypeExpr::Primitive(t) => match t.kind {
-                    ast::PrimitiveType::None => TransmuteTarget::None,
-                    ast::PrimitiveType::Fail => TransmuteTarget::Fail,
-                    ast::PrimitiveType::Bool => TransmuteTarget::Bool,
-                    ast::PrimitiveType::Byte => TransmuteTarget::Byte,
-                    ast::PrimitiveType::Uint => TransmuteTarget::Uint,
-                    ast::PrimitiveType::Sint => TransmuteTarget::Sint,
-                    ast::PrimitiveType::Flpt => TransmuteTarget::Flpt,
-                    ast::PrimitiveType::Char => TransmuteTarget::Char,
-                    ast::PrimitiveType::Text => TransmuteTarget::Text,
+            ast::ConversionOp::Transmute => mir::BuiltinOp::Transmute(match target {
+                ast::TypeExpr::Primitive(t) => match t.ty {
+                    ast::TypenameKeyword::None => TransmuteTarget::None,
+                    ast::TypenameKeyword::Fail => TransmuteTarget::Fail,
+                    ast::TypenameKeyword::Bool => TransmuteTarget::Bool,
+                    ast::TypenameKeyword::Byte => TransmuteTarget::Byte,
+                    ast::TypenameKeyword::Uint => TransmuteTarget::Uint,
+                    ast::TypenameKeyword::Sint => TransmuteTarget::Sint,
+                    ast::TypenameKeyword::Flpt => TransmuteTarget::Flpt,
+                    ast::TypenameKeyword::Char => TransmuteTarget::Char,
+                    ast::TypenameKeyword::Text => TransmuteTarget::Text,
 
-                    ast::PrimitiveType::Nevr => {
+                    ast::TypenameKeyword::Nevr => {
                         let kind = DiagnosticKind::Other {
                             severity: Severity::Error,
                             category: crate::error::DiagnosticCategory::StaticAnalysis,
                             msg: format!(
                                 "cannot transmute to `{}`",
-                                match t.kind {
-                                    ast::PrimitiveType::Nevr => "nevr",
+                                match t.ty {
+                                    ast::TypenameKeyword::Nevr => "nevr",
                                     _ => unreachable!(),
                                 }
                             ),
                             inline: None,
                             refs: Vec::new(),
-                            help: Some(match t.kind {
-                                ast::PrimitiveType::Nevr => {
+                            help: Some(match t.ty {
+                                ast::TypenameKeyword::Nevr => {
                                     "`nevr` is a representation of unreachable code, it is even less real than `none`; transmutation to it is undefined".to_owned()
                                 }
                                 _ => unreachable!(),
@@ -1106,9 +1109,8 @@ impl<T: FinalPass> Finalize for ast::Conversion<T> {
                 ast::TypeExpr::Assoc(_) => todo!("transmutation to Assoc"),
                 ast::TypeExpr::FunPtr(_) => todo!("transmutation to FunPtr"),
                 ast::TypeExpr::Opaque(_) => todo!("transmutation to Opaque"),
+                ast::TypeExpr::Group(_) => todo!("should be unraveled"),
             }),
-
-            _ => unimplemented!("`{op}` ({op:?}) is not a conversion operator"),
         });
 
         let value = match value.finalize(funcs, calls, source, file, env, diagnostics)? {
