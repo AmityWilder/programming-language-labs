@@ -371,7 +371,11 @@ fn convert_arms<T: FinalPass>(
                     let span = bind.map_or_else(
                         || kw.within_file(file),
                         |ast::PickDefaultBinding {
-                             name: ast::BindingPattern { ident: _, id },
+                             name:
+                                 ast::BindingPattern {
+                                     ident: _,
+                                     id: (id, _),
+                                 },
                              arrow: _,
                          }| {
                             env.get_decl(id)
@@ -395,7 +399,22 @@ fn convert_arms<T: FinalPass>(
                         DiagnosticKind::UnreachablePattern { prev },
                     ));
                 } else {
-                    default_arm = Some(((kw, bind.map(|x| x.name.id)), then));
+                    default_arm = Some((
+                        (
+                            kw,
+                            bind.map(
+                                |ast::PickDefaultBinding {
+                                     name:
+                                         ast::BindingPattern {
+                                             ident: _,
+                                             id: (id, _),
+                                         },
+                                     arrow: _,
+                                 }| id,
+                            ),
+                        ),
+                        then,
+                    ));
                 }
             }
         }

@@ -19,6 +19,114 @@ pub mod morph;
 pub mod scope;
 pub mod stack;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ModAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for ModAnalyzed<T> {
+    type ModDcl = ModId;
+    type VarDcl = T::VarDcl;
+    type MbrDcl = T::MbrDcl;
+    type FunDcl = T::FunDcl;
+    type TyDcl = T::TyDcl;
+    type LblDcl = T::LblDcl;
+    type VarRef = T::VarRef;
+    type MbrRef = T::MbrRef;
+    type FunRef = T::FunRef;
+    type TyRef = T::TyRef;
+    type LblRef = T::LblRef;
+    type LitVal = T::LitVal;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct DeclAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for DeclAnalyzed<T> {
+    type ModDcl = T::ModDcl;
+    type VarDcl = DeclId;
+    type MbrDcl = DeclId;
+    type FunDcl = DeclId;
+    type TyDcl = DeclId;
+    type LblDcl = T::LblDcl;
+    type VarRef = T::VarRef;
+    type MbrRef = T::MbrRef;
+    type FunRef = T::FunRef;
+    type TyRef = T::TyRef;
+    type LblRef = T::LblRef;
+    type LitVal = T::LitVal;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct RefAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for RefAnalyzed<T> {
+    type ModDcl = T::ModDcl;
+    type VarDcl = T::VarDcl;
+    type MbrDcl = T::MbrDcl;
+    type FunDcl = T::FunDcl;
+    type TyDcl = T::TyDcl;
+    type LblDcl = T::LblDcl;
+    type VarRef = DeclId;
+    type MbrRef = DeclId;
+    type FunRef = DeclId;
+    type TyRef = DeclId;
+    type LblRef = T::LblRef;
+    type LitVal = T::LitVal;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct LblAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for LblAnalyzed<T> {
+    type ModDcl = T::ModDcl;
+    type VarDcl = T::VarDcl;
+    type MbrDcl = T::MbrDcl;
+    type FunDcl = T::FunDcl;
+    type TyDcl = T::TyDcl;
+    type LblDcl = DeclId;
+    type VarRef = T::VarRef;
+    type MbrRef = T::MbrRef;
+    type FunRef = T::FunRef;
+    type TyRef = T::TyRef;
+    type LblRef = DeclId;
+    type LitVal = T::LitVal;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct LitAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for LitAnalyzed<T> {
+    type ModDcl = T::ModDcl;
+    type VarDcl = T::VarDcl;
+    type MbrDcl = T::MbrDcl;
+    type FunDcl = T::FunDcl;
+    type TyDcl = T::TyDcl;
+    type LblDcl = T::LblDcl;
+    type VarRef = T::VarRef;
+    type MbrRef = T::MbrRef;
+    type FunRef = T::FunRef;
+    type TyRef = T::TyRef;
+    type LblRef = T::LblRef;
+    type LitVal = LiteralValue;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct OffsetAnalyzed<T>(pub T);
+
+impl<T: ast::HirPass> ast::HirPass for OffsetAnalyzed<T> {
+    type ModDcl = T::ModDcl;
+    type VarDcl = (T::VarDcl, EnvOffset);
+    type MbrDcl = (T::MbrDcl, EnvOffset);
+    type FunDcl = T::FunDcl;
+    type TyDcl = T::TyDcl;
+    type LblDcl = T::LblDcl;
+    type VarRef = (T::VarRef, EnvOffset);
+    type MbrRef = (T::MbrRef, EnvOffset);
+    type FunRef = T::FunRef;
+    type TyRef = T::TyRef;
+    type LblRef = T::LblRef;
+    type LitVal = T::LitVal;
+}
+
 #[derive(Debug, Default)]
 pub struct StaticEnvironment {
     items: ScopeEnvironment,
@@ -33,32 +141,14 @@ impl StaticEnvironment {
         }
     }
 
-    pub fn analyze_mods<'a, T: ast::HirPass>(
-        &'a mut self,
+    pub fn analyze_mods<T: ast::HirPass>(
+        &mut self,
         unit: ast::ProgramUnit<T>,
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
         submods: &mut BTreeMap<String, ModId>,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = ModId,
-                VarDcl = T::VarDcl,
-                MbrDcl = T::MbrDcl,
-                FunDcl = T::FunDcl,
-                TyDcl = T::TyDcl,
-                LblDcl = T::LblDcl,
-                VarRef = T::VarRef,
-                MbrRef = T::MbrRef,
-                FunRef = T::FunRef,
-                TyRef = T::TyRef,
-                LblRef = T::LblRef,
-                LitVal = T::LitVal,
-            > + 'a,
-        >,
-        CheckDiagnostics,
-    > {
+    ) -> Result<ast::ProgramUnit<ModAnalyzed<T>>, CheckDiagnostics> {
         todo!()
     }
 
@@ -68,25 +158,7 @@ impl StaticEnvironment {
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = T::ModDcl,
-                VarDcl = DeclId,
-                MbrDcl = DeclId,
-                FunDcl = DeclId,
-                TyDcl = DeclId,
-                LblDcl = T::LblDcl,
-                VarRef = T::VarRef,
-                MbrRef = T::MbrRef,
-                FunRef = T::FunRef,
-                TyRef = T::TyRef,
-                LblRef = T::LblRef,
-                LitVal = T::LitVal,
-            >,
-        >,
-        CheckDiagnostics,
-    > {
+    ) -> Result<ast::ProgramUnit<DeclAnalyzed<T>>, CheckDiagnostics> {
         todo!()
     }
 
@@ -96,25 +168,7 @@ impl StaticEnvironment {
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = T::ModDcl,
-                VarDcl = T::VarDcl,
-                MbrDcl = T::MbrDcl,
-                FunDcl = T::FunDcl,
-                TyDcl = T::TyDcl,
-                LblDcl = T::LblDcl,
-                VarRef = DeclId,
-                MbrRef = DeclId,
-                FunRef = DeclId,
-                TyRef = DeclId,
-                LblRef = T::LblRef,
-                LitVal = T::LitVal,
-            >,
-        >,
-        CheckDiagnostics,
-    >
+    ) -> Result<ast::ProgramUnit<RefAnalyzed<T>>, CheckDiagnostics>
     where
         T: ast::HirPass<VarDcl = DeclId, MbrDcl = DeclId, FunDcl = DeclId, TyDcl = DeclId>,
     {
@@ -127,25 +181,7 @@ impl StaticEnvironment {
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = T::ModDcl,
-                VarDcl = T::VarDcl,
-                MbrDcl = T::MbrDcl,
-                FunDcl = T::FunDcl,
-                TyDcl = T::TyDcl,
-                LblDcl = DeclId,
-                VarRef = T::VarRef,
-                MbrRef = T::MbrRef,
-                FunRef = T::FunRef,
-                TyRef = T::TyRef,
-                LblRef = DeclId,
-                LitVal = T::LitVal,
-            >,
-        >,
-        CheckDiagnostics,
-    > {
+    ) -> Result<ast::ProgramUnit<LblAnalyzed<T>>, CheckDiagnostics> {
         todo!()
     }
 
@@ -155,25 +191,7 @@ impl StaticEnvironment {
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = T::ModDcl,
-                VarDcl = T::VarDcl,
-                MbrDcl = T::MbrDcl,
-                FunDcl = T::FunDcl,
-                TyDcl = T::TyDcl,
-                LblDcl = T::LblDcl,
-                VarRef = T::VarRef,
-                MbrRef = T::MbrRef,
-                FunRef = T::FunRef,
-                TyRef = T::TyRef,
-                LblRef = T::LblRef,
-                LitVal = LiteralValue,
-            >,
-        >,
-        CheckDiagnostics,
-    > {
+    ) -> Result<ast::ProgramUnit<LitAnalyzed<T>>, CheckDiagnostics> {
         todo!()
     }
 
@@ -183,25 +201,7 @@ impl StaticEnvironment {
         source: &SourceMap,
         diagnostics: &mut Vec<Diagnostic>,
         mod_id: ModId,
-    ) -> Result<
-        ast::ProgramUnit<
-            impl ast::HirPass<
-                ModDcl = T::ModDcl,
-                VarDcl = EnvOffset,
-                MbrDcl = EnvOffset,
-                FunDcl = T::FunDcl,
-                TyDcl = T::TyDcl,
-                LblDcl = T::LblDcl,
-                VarRef = T::VarRef,
-                MbrRef = T::MbrRef,
-                FunRef = T::FunRef,
-                TyRef = T::TyRef,
-                LblRef = T::LblRef,
-                LitVal = T::LitVal,
-            >,
-        >,
-        CheckDiagnostics,
-    >
+    ) -> Result<ast::ProgramUnit<OffsetAnalyzed<T>>, CheckDiagnostics>
     where
         T: ast::HirPass<VarRef = DeclId, MbrRef = DeclId>,
     {

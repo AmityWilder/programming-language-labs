@@ -20,13 +20,13 @@ use std::collections::{BTreeMap, HashSet};
 pub trait FinalPass:
     ast::HirPass<
         ModDcl = ModId,
-        VarDcl = DeclId,
-        MbrDcl = DeclId,
+        VarDcl = (DeclId, EnvOffset),
+        MbrDcl = (DeclId, EnvOffset),
         FunDcl = DeclId,
         TyDcl = DeclId,
         LblDcl = DeclId,
-        VarRef = DeclId,
-        MbrRef = DeclId,
+        VarRef = (DeclId, EnvOffset),
+        MbrRef = (DeclId, EnvOffset),
         FunRef = DeclId,
         TyRef = DeclId,
         LblRef = DeclId,
@@ -38,13 +38,13 @@ pub trait FinalPass:
 impl<T> FinalPass for T where
     T: ast::HirPass<
             ModDcl = ModId,
-            VarDcl = DeclId,
-            MbrDcl = DeclId,
+            VarDcl = (DeclId, EnvOffset),
+            MbrDcl = (DeclId, EnvOffset),
             FunDcl = DeclId,
             TyDcl = DeclId,
             LblDcl = DeclId,
-            VarRef = DeclId,
-            MbrRef = DeclId,
+            VarRef = (DeclId, EnvOffset),
+            MbrRef = (DeclId, EnvOffset),
             FunRef = DeclId,
             TyRef = DeclId,
             LblRef = DeclId,
@@ -350,7 +350,11 @@ where
                     ret_param: param.map(
                         |ast::DferParam {
                              open: _,
-                             param: ast::BindingPattern { ident: _, id },
+                             param:
+                                 ast::BindingPattern {
+                                     ident: _,
+                                     id: (id, _),
+                                 },
                              close: _,
                          }| {
                             env.get_var_id(id)
@@ -532,7 +536,7 @@ impl<T: FinalPass> Finalize for ast::DeclFun<T> {
                         .map(|x| x.id)
                         .into_iter()
                         .chain(params.iter().map(|x| x.id))
-                        .map(|id| {
+                        .map(|(id, _)| {
                             env.get_var_id(id)
                                 .expect("function parameter should be a var ID")
                         })
@@ -615,7 +619,11 @@ impl<T: FinalPass> Finalize for ast::DeclVar<T> {
         let Self {
             kw,
             kw_span,
-            binding: ast::BindingPattern { ident: _, id },
+            binding:
+                ast::BindingPattern {
+                    ident: _,
+                    id: (id, _),
+                },
             ty,
             assignment,
             semi,
@@ -760,7 +768,7 @@ impl<T: FinalPass> Finalize for ast::Expr<T> {
             ast::Expr::Variable(ast::Variable {
                 path: _,
                 ident: _,
-                id,
+                id: (id, _),
             }) => {
                 // HACK: should function pointers be literals??
                 Ok(Reachable(env.get_var_id(id).map_or_else(
@@ -1221,7 +1229,11 @@ impl<T: FinalPass> Finalize for ast::FnCall<T> {
                 .finalize(funcs, calls, source, file, env, diagnostics)
                 .map(mir::Callable::Builtin)?,
 
-            ast::Expr::Variable(ast::Variable { path, ident, id }) => {
+            ast::Expr::Variable(ast::Variable {
+                path,
+                ident,
+                id: (id, _),
+            }) => {
                 let id = env.get_fun_id(id);
                 *calls.entry(id).or_default() += 1;
                 funcs

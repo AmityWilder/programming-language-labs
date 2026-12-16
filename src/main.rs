@@ -137,7 +137,7 @@
 use crate::{
     analyzer::{
         finalize,
-        static_env::{ModId, StaticEnvironment},
+        static_env::{ModAnalyzed, ModId, StaticEnvironment},
     },
     error::{CheckDiagnostics, Diagnostic, fail::Failure},
     exec::{
@@ -669,7 +669,7 @@ fn comp_file(
     file_mod_ids: &mut BTreeMap<FileId, ModId>,
     static_env: &mut StaticEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<ast::ProgramUnit<impl ast::HirPass<ModDcl = ModId>>, CheckDiagnostics> {
+) -> Result<ast::ProgramUnit<ModAnalyzed<()>>, CheckDiagnostics> {
     // scanner
     println!("scanning...");
     {
@@ -975,6 +975,7 @@ fn compile(
             let &mod_id = file_mod_ids
                 .get(&unit.file)
                 .expect("should have been defined by `analyze_module_tree`");
+            let unit = static_env.analyze_labels(unit, source, diagnostics, mod_id)?;
             let unit = static_env
                 .analyze_refs(unit, source, diagnostics, mod_id)
                 .inspect(|hir| {
