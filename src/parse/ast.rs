@@ -72,6 +72,48 @@ pub trait VisitSpans<F: FnMut(RelSpan, Syntax)> {
     fn visit_spans(&self, hint: Option<Syntax>, brack_depth: u8, visit: &mut F);
 }
 
+pub trait PassFrom<T> {
+    fn pass_from(value: T) -> Self;
+}
+
+pub trait PassInto<U> {
+    fn pass(self) -> U;
+}
+
+impl<T, U: PassFrom<T>> PassInto<U> for T {
+    fn pass(self) -> U {
+        U::pass_from(self)
+    }
+}
+
+impl<T, U> PassFrom<Vec<T>> for Vec<U>
+where
+    T: PassInto<U>,
+{
+    fn pass_from(value: Vec<T>) -> Self {
+        Vec::from_iter(value.into_iter().map(T::pass))
+    }
+}
+
+// TODO: what about unsized?
+impl<T, U> PassFrom<Box<T>> for Box<U>
+where
+    T: PassInto<U>,
+{
+    fn pass_from(value: Box<T>) -> Self {
+        Box::new((*value).pass())
+    }
+}
+
+impl<T, U> PassFrom<Option<T>> for Option<U>
+where
+    T: PassInto<U>,
+{
+    fn pass_from(value: Option<T>) -> Self {
+        value.map(T::pass)
+    }
+}
+
 impl AstNode for RelSpan {
     fn span(&self) -> RelSpan {
         *self
@@ -121,6 +163,27 @@ pub struct Binary<T: HirPass> {
     pub rhs: Expr<T>,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<Binary<T>> for Binary<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(
+        Binary {
+            lhs,
+            op,
+            op_span,
+            rhs,
+        }: Binary<T>,
+    ) -> Self {
+        Self {
+            lhs: lhs.pass(),
+            op,
+            op_span,
+            rhs: rhs.pass(),
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for Binary<T> {
     fn span_start(&self) -> uspan {
         self.lhs.span_start()
@@ -161,6 +224,27 @@ pub struct Unary<T: HirPass> {
     pub op_span: RelSpan,
     pub operand: Expr<T>,
     pub side: OpSide,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<Unary<T>> for Unary<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(
+        Unary {
+            op,
+            op_span,
+            operand,
+            side,
+        }: Unary<T>,
+    ) -> Self {
+        Self {
+            op,
+            op_span,
+            operand: operand.pass(),
+            side,
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for Unary<T> {
@@ -221,6 +305,27 @@ pub struct Subscript<T: HirPass> {
     pub close: RelSpan,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<Subscript<T>> for Subscript<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(
+        Subscript {
+            arr,
+            open,
+            index,
+            close,
+        }: Subscript<T>,
+    ) -> Self {
+        Self {
+            arr: arr.pass(),
+            open,
+            index: index.pass(),
+            close,
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for Subscript<T> {
     fn span_start(&self) -> uspan {
         self.arr.span_start()
@@ -261,6 +366,27 @@ pub struct FnCall<T: HirPass> {
     pub args: Vec<Expr<T>>,
     /// `)`
     pub close: RelSpan,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<FnCall<T>> for FnCall<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(
+        FnCall {
+            fun,
+            open,
+            args,
+            close,
+        }: FnCall<T>,
+    ) -> Self {
+        Self {
+            fun: fun.pass(),
+            open,
+            args: args.pass(),
+            close,
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for FnCall<T> {
@@ -306,6 +432,19 @@ pub struct Grouping<T: HirPass> {
     pub close: RelSpan,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<Grouping<T>> for Grouping<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(Grouping { open, expr, close }: Grouping<T>) -> Self {
+        Self {
+            open,
+            expr: expr.pass(),
+            close,
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for Grouping<T> {
     fn span_start(&self) -> uspan {
         self.open.start
@@ -341,6 +480,19 @@ pub struct Sequence<T: HirPass> {
     pub items: Vec<Expr<T>>,
     /// `]`
     pub close: RelSpan,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<Sequence<T>> for Sequence<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(Sequence { open, items, close }: Sequence<T>) -> Self {
+        Self {
+            open,
+            items: items.pass(),
+            close,
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for Sequence<T> {
@@ -528,6 +680,12 @@ pub struct TypeParam<T: HirPass> {
     pub id: T::TyDcl,
 }
 
+impl<T: HirPass, U: HirPass<TyDcl = T::TyDcl>> PassFrom<TypeParam<T>> for TypeParam<U> {
+    fn pass_from(TypeParam { ident, id }: TypeParam<T>) -> Self {
+        Self { ident, id }
+    }
+}
+
 impl<T: HirPass> AstNode for TypeParam<T> {
     fn span(&self) -> RelSpan {
         self.ident
@@ -545,6 +703,17 @@ impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for TypeParam<T> {
 pub enum GenericParam<T: HirPass> {
     Type(TypeParam<T>),
     // TODO: constant
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<GenericParam<T>> for GenericParam<U>
+where
+    TypeParam<T>: PassInto<TypeParam<U>>,
+{
+    fn pass_from(value: GenericParam<T>) -> Self {
+        match value {
+            GenericParam::Type(x) => Self::Type(x.pass()),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for GenericParam<T> {
@@ -584,6 +753,19 @@ pub struct GenericParams<T: HirPass> {
     pub close: RelSpan,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<GenericParams<T>> for GenericParams<U>
+where
+    GenericParam<T>: PassInto<GenericParam<U>>,
+{
+    fn pass_from(GenericParams { open, list, close }: GenericParams<T>) -> Self {
+        Self {
+            open,
+            list: list.pass(),
+            close,
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for GenericParams<T> {
     fn span_start(&self) -> uspan {
         self.open.start
@@ -617,6 +799,19 @@ pub struct GenericArgs<T: HirPass> {
     pub list: Vec<TypeExpr<T>>,
     /// `>`
     pub close: RelSpan,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<GenericArgs<T>> for GenericArgs<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(GenericArgs { open, list, close }: GenericArgs<T>) -> Self {
+        Self {
+            open,
+            list: list.pass(),
+            close,
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for GenericArgs<T> {
@@ -653,6 +848,20 @@ pub struct TypeBoundClause<T: HirPass> {
     pub bound: TypeBound<T>,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<TypeBoundClause<T>> for TypeBoundClause<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+    TypeBound<T>: PassInto<TypeBound<U>>,
+{
+    fn pass_from(TypeBoundClause { ty, colon, bound }: TypeBoundClause<T>) -> Self {
+        Self {
+            ty: ty.pass(),
+            colon,
+            bound: bound.pass(),
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for TypeBoundClause<T> {
     fn span_start(&self) -> uspan {
         self.ty.span_start()
@@ -682,6 +891,18 @@ pub struct IffClause<T: HirPass> {
     pub iff: RelSpan,
     /// Comma separated (comma is not stored)
     pub bounds: Vec<TypeBoundClause<T>>,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<IffClause<T>> for IffClause<U>
+where
+    TypeBoundClause<T>: PassInto<TypeBoundClause<U>>,
+{
+    fn pass_from(IffClause { iff, bounds }: IffClause<T>) -> Self {
+        Self {
+            iff,
+            bounds: bounds.pass(),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for IffClause<T> {
@@ -734,6 +955,18 @@ pub struct TypeInstance<T: HirPass> {
     pub args: Option<GenericArgs<T>>,
 }
 
+impl<T: HirPass, U: HirPass<TyRef = T::TyRef>> PassFrom<TypeInstance<T>> for TypeInstance<U>
+where
+    GenericArgs<T>: PassInto<GenericArgs<U>>,
+{
+    fn pass_from(TypeInstance { name, args }: TypeInstance<T>) -> Self {
+        Self {
+            name,
+            args: args.pass(),
+        }
+    }
+}
+
 impl<T: HirPass> Expectable for TypeInstance<T> {
     const EXPECTED: ExpectedToken = ExpectedToken::Typename;
 }
@@ -773,6 +1006,27 @@ pub struct FallType<T: HirPass> {
     pub ty_span: RelSpan,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<FallType<T>> for FallType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(
+        FallType {
+            then_ty,
+            pipe,
+            ty,
+            ty_span,
+        }: FallType<T>,
+    ) -> Self {
+        Self {
+            then_ty: then_ty.pass(),
+            pipe,
+            ty,
+            ty_span,
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for FallType<T> {
     fn span_start(&self) -> uspan {
         self.then_ty.span_start()
@@ -805,6 +1059,15 @@ pub struct RefType<T: HirPass> {
     pub ty: Box<TypeExpr<T>>,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<RefType<T>> for RefType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(RefType { sym, ty }: RefType<T>) -> Self {
+        Self { sym, ty: ty.pass() }
+    }
+}
+
 impl<T: HirPass> AstNode for RefType<T> {
     fn span_start(&self) -> uspan {
         self.sym.span_start()
@@ -828,6 +1091,18 @@ pub struct ArrCount<T: HirPass> {
     /// `;`
     pub semi: RelSpan,
     pub count: Expr<T>,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<ArrCount<T>> for ArrCount<U>
+where
+    Expr<T>: PassInto<Expr<U>>,
+{
+    fn pass_from(ArrCount { semi, count }: ArrCount<T>) -> Self {
+        Self {
+            semi,
+            count: count.pass(),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for ArrCount<T> {
@@ -856,6 +1131,28 @@ pub struct ViewType<T: HirPass> {
     pub count: Option<ArrCount<T>>,
     /// `]`
     pub close: RelSpan,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<ViewType<T>> for ViewType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+    ArrCount<T>: PassInto<ArrCount<U>>,
+{
+    fn pass_from(
+        ViewType {
+            open,
+            item,
+            count,
+            close,
+        }: ViewType<T>,
+    ) -> Self {
+        Self {
+            open,
+            item: item.pass(),
+            count: count.pass(),
+            close,
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for ViewType<T> {
@@ -895,6 +1192,19 @@ pub struct GroupedType<T: HirPass> {
     pub close: RelSpan,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<GroupedType<T>> for GroupedType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(GroupedType { open, inner, close }: GroupedType<T>) -> Self {
+        Self {
+            open,
+            inner: inner.pass(),
+            close,
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for GroupedType<T> {
     fn span_start(&self) -> uspan {
         self.open.span_start()
@@ -926,6 +1236,18 @@ impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for GroupedType<T> {
 pub enum AssocTypeSource<T: HirPass> {
     Simple(Typename<T::TyRef>),
     Grouped(GroupedType<T>),
+}
+
+impl<T: HirPass, U: HirPass<TyRef = T::TyRef>> PassFrom<AssocTypeSource<T>> for AssocTypeSource<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(value: AssocTypeSource<T>) -> Self {
+        match value {
+            AssocTypeSource::Simple(x) => Self::Simple(x),
+            AssocTypeSource::Grouped(x) => Self::Grouped(x.pass()),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for AssocTypeSource<T> {
@@ -966,6 +1288,20 @@ pub struct AssocType<T: HirPass> {
     pub assoc: TypeInstance<T>,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<AssocType<T>> for AssocType<U>
+where
+    AssocTypeSource<T>: PassInto<AssocTypeSource<U>>,
+    TypeInstance<T>: PassInto<TypeInstance<U>>,
+{
+    fn pass_from(AssocType { base, sep, assoc }: AssocType<T>) -> Self {
+        Self {
+            base: base.pass(),
+            sep,
+            assoc: assoc.pass(),
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for AssocType<T> {
     fn span_start(&self) -> uspan {
         self.base.span_start()
@@ -996,6 +1332,18 @@ pub struct FunRet<T: HirPass> {
     pub ty: TypeExpr<T>,
 }
 
+impl<T: HirPass, U: HirPass> PassFrom<FunRet<T>> for FunRet<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(FunRet { arrow, ty }: FunRet<T>) -> Self {
+        Self {
+            arrow,
+            ty: ty.pass(),
+        }
+    }
+}
+
 impl<T: HirPass> AstNode for FunRet<T> {
     fn span_start(&self) -> uspan {
         self.arrow.start
@@ -1024,6 +1372,29 @@ pub struct FunType<T: HirPass> {
     /// `)`
     pub close: RelSpan,
     pub ret: Option<Box<FunRet<T>>>,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<FunType<T>> for FunType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(
+        FunType {
+            kw,
+            open,
+            params,
+            close,
+            ret,
+        }: FunType<T>,
+    ) -> Self {
+        Self {
+            kw,
+            open,
+            params: params.pass(),
+            close,
+            ret: ret.pass(),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for FunType<T> {
@@ -1067,6 +1438,18 @@ pub struct OpaqueType<T: HirPass> {
     /// `:`
     pub colon: RelSpan,
     pub bound: TypeBound<T>,
+}
+
+impl<T: HirPass, U: HirPass> PassFrom<OpaqueType<T>> for OpaqueType<U>
+where
+    TypeExpr<T>: PassInto<TypeExpr<U>>,
+{
+    fn pass_from(OpaqueType { colon, bound }: OpaqueType<T>) -> Self {
+        Self {
+            colon,
+            bound: todo!(),
+        }
+    }
 }
 
 impl<T: HirPass> AstNode for OpaqueType<T> {
@@ -3179,6 +3562,12 @@ pub struct BindingPattern<T: HirPass> {
     // TBD: what else can a pattern be?
     pub ident: RelSpan,
     pub id: T::VarDcl,
+}
+
+impl<T: HirPass, U: HirPass<VarDcl = T::VarDcl>> PassFrom<BindingPattern<T>> for BindingPattern<U> {
+    fn pass_from(BindingPattern { ident, id }: BindingPattern<T>) -> Self {
+        Self { ident, id }
+    }
 }
 
 impl<T: HirPass> AstNode for BindingPattern<T> {

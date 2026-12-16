@@ -1,6 +1,5 @@
 use crate::{
     analyzer::{
-        LiteralValue,
         static_env::{
             scope::{Decl, ScopeEnvironment},
             stack::StackEnvironment,
@@ -8,7 +7,6 @@ use crate::{
         types::{StaticTypeSize, TypeSize, TypeSizeError},
     },
     error::{CheckDiagnostics, Diagnostic},
-    exec::EnvOffset,
     parse::ast,
     src_code::map::SourceMap,
     todo_types::Todo,
@@ -16,116 +14,14 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub mod morph;
+pub mod passes;
 pub mod scope;
 pub mod stack;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct ModAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for ModAnalyzed<T> {
-    type ModDcl = ModId;
-    type VarDcl = T::VarDcl;
-    type MbrDcl = T::MbrDcl;
-    type FunDcl = T::FunDcl;
-    type TyDcl = T::TyDcl;
-    type LblDcl = T::LblDcl;
-    type VarRef = T::VarRef;
-    type MbrRef = T::MbrRef;
-    type FunRef = T::FunRef;
-    type TyRef = T::TyRef;
-    type LblRef = T::LblRef;
-    type LitVal = T::LitVal;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct DeclAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for DeclAnalyzed<T> {
-    type ModDcl = T::ModDcl;
-    type VarDcl = DeclId;
-    type MbrDcl = DeclId;
-    type FunDcl = DeclId;
-    type TyDcl = DeclId;
-    type LblDcl = T::LblDcl;
-    type VarRef = T::VarRef;
-    type MbrRef = T::MbrRef;
-    type FunRef = T::FunRef;
-    type TyRef = T::TyRef;
-    type LblRef = T::LblRef;
-    type LitVal = T::LitVal;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct RefAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for RefAnalyzed<T> {
-    type ModDcl = T::ModDcl;
-    type VarDcl = T::VarDcl;
-    type MbrDcl = T::MbrDcl;
-    type FunDcl = T::FunDcl;
-    type TyDcl = T::TyDcl;
-    type LblDcl = T::LblDcl;
-    type VarRef = DeclId;
-    type MbrRef = DeclId;
-    type FunRef = DeclId;
-    type TyRef = DeclId;
-    type LblRef = T::LblRef;
-    type LitVal = T::LitVal;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct LblAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for LblAnalyzed<T> {
-    type ModDcl = T::ModDcl;
-    type VarDcl = T::VarDcl;
-    type MbrDcl = T::MbrDcl;
-    type FunDcl = T::FunDcl;
-    type TyDcl = T::TyDcl;
-    type LblDcl = DeclId;
-    type VarRef = T::VarRef;
-    type MbrRef = T::MbrRef;
-    type FunRef = T::FunRef;
-    type TyRef = T::TyRef;
-    type LblRef = DeclId;
-    type LitVal = T::LitVal;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct LitAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for LitAnalyzed<T> {
-    type ModDcl = T::ModDcl;
-    type VarDcl = T::VarDcl;
-    type MbrDcl = T::MbrDcl;
-    type FunDcl = T::FunDcl;
-    type TyDcl = T::TyDcl;
-    type LblDcl = T::LblDcl;
-    type VarRef = T::VarRef;
-    type MbrRef = T::MbrRef;
-    type FunRef = T::FunRef;
-    type TyRef = T::TyRef;
-    type LblRef = T::LblRef;
-    type LitVal = LiteralValue;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct OffsetAnalyzed<T>(pub T);
-
-impl<T: ast::HirPass> ast::HirPass for OffsetAnalyzed<T> {
-    type ModDcl = T::ModDcl;
-    type VarDcl = (T::VarDcl, EnvOffset);
-    type MbrDcl = (T::MbrDcl, EnvOffset);
-    type FunDcl = T::FunDcl;
-    type TyDcl = T::TyDcl;
-    type LblDcl = T::LblDcl;
-    type VarRef = (T::VarRef, EnvOffset);
-    type MbrRef = (T::MbrRef, EnvOffset);
-    type FunRef = T::FunRef;
-    type TyRef = T::TyRef;
-    type LblRef = T::LblRef;
-    type LitVal = T::LitVal;
-}
+use passes::{
+    decls::DeclAnalyzed, labels::LblAnalyzed, literals::LitAnalyzed, mods::ModAnalyzed,
+    offsets::OffsetAnalyzed, refs::RefAnalyzed,
+};
 
 #[derive(Debug, Default)]
 pub struct StaticEnvironment {

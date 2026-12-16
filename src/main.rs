@@ -137,7 +137,7 @@
 use crate::{
     analyzer::{
         finalize,
-        static_env::{ModAnalyzed, ModId, StaticEnvironment},
+        static_env::{ModId, StaticEnvironment, passes::mods::ModAnalyzed},
     },
     error::{CheckDiagnostics, Diagnostic, fail::Failure},
     exec::{
