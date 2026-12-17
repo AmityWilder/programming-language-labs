@@ -499,9 +499,9 @@ where
     TypeBound<T>: SameAs<TypeBound<U>>,
 {
     fn _proof(self) -> NegativeBound<U> {
-        let Self { not, rhs } = self;
+        let Self { sym: not, rhs } = self;
         NegativeBound {
-            not,
+            sym: not,
             rhs: rhs._proof(),
         }
     }

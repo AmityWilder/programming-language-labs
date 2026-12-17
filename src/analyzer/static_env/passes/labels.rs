@@ -323,7 +323,7 @@ impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::LoopBlock<T> {
         let kind = kind.analyze(visitor);
         let block = block.analyze(visitor);
         Ok(ast::LoopBlock {
-            label: None,
+            label: label?,
             kw,
             kind: kind?,
             block: block?,
@@ -509,7 +509,27 @@ impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::IffClause<T> {
     type Output = ast::IffClause<ModAnalyzed<T>>;
 
     fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
-        todo!()
+        let Self { iff, bounds } = self;
+        let bounds = bounds.analyze(visitor);
+        Ok(ast::IffClause {
+            iff,
+            bounds: bounds?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::TypeBoundClause<T> {
+    type Output = ast::TypeBoundClause<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { ty, colon, bound } = self;
+        let ty = ty.analyze(visitor);
+        let bound = bound.analyze(visitor);
+        Ok(ast::TypeBoundClause {
+            ty: ty?,
+            colon,
+            bound: bound?,
+        })
     }
 }
 
@@ -558,5 +578,206 @@ impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::Stmt<T> {
 
     fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
         todo!()
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::AssocType<T> {
+    type Output = ast::AssocType<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { base, sep, assoc } = self;
+        let base = base.analyze(visitor);
+        let assoc = assoc.analyze(visitor);
+        Ok(ast::AssocType {
+            base: base?,
+            sep,
+            assoc: assoc?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::AssocTypeSource<T> {
+    type Output = ast::AssocTypeSource<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            x @ Self::Simple(_) => Ok(x.pass()),
+            Self::Grouped(x) => x.analyze(visitor).map(ast::AssocTypeSource::Grouped),
+        }
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::FunType<T> {
+    type Output = ast::FunType<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            open,
+            params,
+            close,
+            ret,
+        } = self;
+        let params = params.analyze(visitor);
+        let ret = ret.analyze(visitor);
+        Ok(ast::FunType {
+            kw,
+            open,
+            params: params?,
+            close,
+            ret: ret?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::FunRet<T> {
+    type Output = ast::FunRet<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { arrow, ty } = self;
+        let ty = ty.analyze(visitor);
+        Ok(ast::FunRet { arrow, ty: ty? })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::OpaqueType<T> {
+    type Output = ast::OpaqueType<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { colon, bound } = self;
+        let bound = bound.analyze(visitor);
+        Ok(ast::OpaqueType {
+            colon,
+            bound: bound?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::TypeBound<T> {
+    type Output = ast::TypeBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        match self {
+            Self::Combo(x) => x.analyze(visitor).map(ast::TypeBound::Combo),
+            Self::Not(x) => x.analyze(visitor).map(ast::TypeBound::Not),
+            Self::Exact(x) => x.analyze(visitor).map(ast::TypeBound::Exact),
+            Self::Has(x) => x.analyze(visitor).map(ast::TypeBound::Has),
+            Self::Shape(x) => x.analyze(visitor).map(ast::TypeBound::Shape),
+            Self::Supports(x) => x.analyze(visitor).map(ast::TypeBound::Supports),
+            Self::Satisfies(x) => x.analyze(visitor).map(ast::TypeBound::Satisfies),
+            Self::Group(x) => x.analyze(visitor).map(ast::TypeBound::Group),
+        }
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::ComboBound<T> {
+    type Output = ast::ComboBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            lhs,
+            sep,
+            sep_span,
+            rhs,
+        } = self;
+        let lhs = lhs.analyze(visitor);
+        let rhs = rhs.analyze(visitor);
+        Ok(ast::ComboBound {
+            lhs: lhs?,
+            sep,
+            sep_span,
+            rhs: rhs?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::NegativeBound<T> {
+    type Output = ast::NegativeBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { sym, rhs } = self;
+        let rhs = rhs.analyze(visitor);
+        Ok(ast::NegativeBound { sym, rhs: rhs? })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::ExactTypeBound<T> {
+    type Output = ast::ExactTypeBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, ty } = self;
+        let ty = ty.analyze(visitor);
+        Ok(ast::ExactTypeBound { kw, ty: ty? })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::MemberBound<T> {
+    type Output = ast::MemberBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { kw, member, req } = self;
+        let req = req.analyze(visitor);
+        Ok(ast::MemberBound {
+            kw,
+            member,
+            req: req?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::ColonBound<T> {
+    type Output = ast::ColonBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { colon, bound } = self;
+        let bound = bound.analyze(visitor);
+        Ok(ast::ColonBound {
+            colon,
+            bound: bound?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::OverloadBound<T> {
+    type Output = ast::OverloadBound<ModAnalyzed<T>>;
+
+    fn analyze(self, _visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        todo!()
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::ExprBound<T> {
+    type Output = ast::ExprBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self {
+            kw,
+            name,
+            id,
+            colon,
+            expr,
+        } = self;
+        let expr = expr.analyze(visitor);
+        Ok(ast::ExprBound {
+            kw,
+            name,
+            id,
+            colon,
+            expr: expr?,
+        })
+    }
+}
+
+impl<T: ast::HirPass> Analyze<T, Visitor<'_, '_, '_>> for ast::GroupedBound<T> {
+    type Output = ast::GroupedBound<ModAnalyzed<T>>;
+
+    fn analyze(self, visitor: &mut Visitor<'_, '_, '_>) -> Result<Self::Output, CheckDiagnostics> {
+        let Self { open, inner, close } = self;
+        let inner = inner.analyze(visitor);
+        Ok(ast::GroupedBound {
+            open,
+            inner: inner?,
+            close,
+        })
     }
 }

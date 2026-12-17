@@ -2263,9 +2263,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `not_bound -> ( "!" )* primary_bound`
     fn not_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "not_bound");
-        if let Some(not) = self.pull_if_eq(Punctuation::Not) {
+        if let Some(sym) = self.pull_if_eq(Punctuation::Not) {
             self.not_bound()
-                .map(|rhs| ast::TypeBound::Not(Box::new(ast::NegativeBound { not, rhs })))
+                .map(|rhs| ast::TypeBound::Not(Box::new(ast::NegativeBound { sym, rhs })))
         } else {
             self.primary_bound()
         }

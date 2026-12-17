@@ -8,6 +8,8 @@ use crate::{
 
 // TODO: exact-lexeme RelSpans could be replaced with uspans
 
+pub mod walk;
+
 pub trait HirPass: std::fmt::Debug + Clone + PartialEq {
     type ModDcl: std::fmt::Debug + Clone + PartialEq;
     type VarDcl: std::fmt::Debug + Clone + PartialEq;
@@ -1410,13 +1412,13 @@ impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for ComboBound<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NegativeBound<T: HirPass> {
     /// `!`
-    pub not: RelSpan,
+    pub sym: RelSpan,
     pub rhs: TypeBound<T>,
 }
 
 impl<T: HirPass> AstNode for NegativeBound<T> {
     fn span_start(&self) -> uspan {
-        self.not.start
+        self.sym.start
     }
 
     fn span_end(&self) -> uspan {
@@ -1426,8 +1428,8 @@ impl<T: HirPass> AstNode for NegativeBound<T> {
 
 impl<T: HirPass, F: FnMut(RelSpan, Syntax)> VisitSpans<F> for NegativeBound<T> {
     fn visit_spans(&self, _hint: Option<Syntax>, brack_depth: u8, visit: &mut F) {
-        let &Self { not, ref rhs } = self;
-        visit(not, Syntax::Normal);
+        let &Self { sym, ref rhs } = self;
+        visit(sym, Syntax::Normal);
         rhs.visit_spans(None, brack_depth, visit);
     }
 }
