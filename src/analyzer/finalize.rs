@@ -1407,71 +1407,6 @@ impl Finalize for ast::LinkedVar {
     }
 }
 
-#[derive(Default)]
-enum IfStmtIntoIter<T: ast::HirPass> {
-    #[default]
-    None,
-    More(ast::IfStmt<T>),
-    /// Excluding `If` variant
-    Last(ast::BlockExpr<T>),
-}
-
-impl<S: ast::HirPass> IfStmtIntoIter<S> {
-    const fn new(stmt: ast::IfStmt<S>) -> Self {
-        Self::More(stmt)
-    }
-
-    /// Will always return [`None`] if there are more cases remaining
-    fn default_case(self) -> Option<ast::BlockExpr<S>> {
-        if let Self::Last(x) = self {
-            debug_assert!(
-                !matches!(x, ast::BlockExpr::If(_)),
-                "Last should not be an if statment"
-            );
-            Some(x)
-        } else {
-            None
-        }
-    }
-}
-
-impl<S: ast::HirPass> Iterator for IfStmtIntoIter<S> {
-    type Item = (ast::Expr<S>, ast::BlockStmt<S>);
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if matches!(self, Self::More(_)) {
-            let Self::More(x) = std::mem::take(self) else {
-                unreachable!("guarded by matches!()")
-            };
-            let ast::IfStmt {
-                kw: _,
-                pred,
-                then,
-                or,
-            } = x;
-            if let Some(ast::OrStmt { kw: _, body }) = or {
-                *self = match body {
-                    ast::BlockExpr::If(x) => Self::More(*x),
-                    x => Self::Last(x),
-                };
-            } else {
-                // already handled by `take`
-            }
-            Some((pred, then))
-        } else {
-            None
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match self {
-            Self::None | Self::Last(_) => (0, Some(0)),
-            Self::More(_) => (1, None),
-        }
-    }
-}
-
 impl<T: FinalPass> Finalize for ast::IfStmt<T> {
     /// [`Unreachable`] if the predicate is.
     type Output = Reach<mir::Branch>;
@@ -1486,38 +1421,41 @@ impl<T: FinalPass> Finalize for ast::IfStmt<T> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<Self::Output, CheckDiagnostics> {
         let mut cases = Vec::new();
-        let mut iter = IfStmtIntoIter::new(self);
-        for (pred, then) in iter.by_ref() {
-            let case = mir::Case {
-                pred: match pred.finalize(funcs, calls, source, file, env, diagnostics)? {
-                    Unreachable => return Ok(Unreachable),
-                    Reachable(x) => x,
-                },
-                // TODO: investigate further optimizations regarding unreachable
-                then: then
-                    .finalize(funcs, calls, source, file, env, diagnostics)?
-                    .0,
-            };
-            cases.push(case);
-        }
-        if let Some(default) = iter.default_case() {
-            cases.push(mir::Case {
-                pred: mir::Expr::Literal(Value::Bool(true)),
-                // TODO: investigate further optimizations regarding unreachable
-                then: default
-                    .finalize(funcs, calls, source, file, env, diagnostics)?
-                    .map(|x| {
-                        if let mir::BlockExpr::Block(block) = x {
-                            block
-                        } else {
-                            mir::Block {
-                                stmts: Box::default(),
-                                out: Some(Box::new(mir::Expr::Block(Box::new(x)))),
-                            }
-                        }
-                    })
-                    .reachable()
-                    .unwrap_or_default(),
+        for item in self {
+            cases.push(match item {
+                ast::Case::More { pred, then } => {
+                    mir::Case {
+                        pred: match pred.finalize(funcs, calls, source, file, env, diagnostics)? {
+                            Unreachable => return Ok(Unreachable),
+                            Reachable(x) => x,
+                        },
+                        // TODO: investigate further optimizations regarding unreachable
+                        then: then
+                            .finalize(funcs, calls, source, file, env, diagnostics)?
+                            .0,
+                    }
+                }
+
+                ast::Case::Last(default) => {
+                    mir::Case {
+                        pred: mir::Expr::Literal(Value::Bool(true)),
+                        // TODO: investigate further optimizations regarding unreachable
+                        then: default
+                            .finalize(funcs, calls, source, file, env, diagnostics)?
+                            .map(|x| {
+                                if let mir::BlockExpr::Block(block) = x {
+                                    block
+                                } else {
+                                    mir::Block {
+                                        stmts: Box::default(),
+                                        out: Some(Box::new(mir::Expr::Block(Box::new(x)))),
+                                    }
+                                }
+                            })
+                            .reachable()
+                            .unwrap_or_default(),
+                    }
+                }
             });
         }
         Ok(Reachable(mir::Branch::Cases(mir::Cases {

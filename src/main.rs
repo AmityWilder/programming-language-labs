@@ -43,6 +43,7 @@
     array_try_map,
     float_mul_add_relaxed,
     transmute_neo,
+    smart_pointer_try_map,
 )]
 #![forbid(
     clippy::missing_safety_doc,
