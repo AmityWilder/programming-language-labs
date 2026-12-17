@@ -36,6 +36,15 @@ unsafe impl<T: SameAs<U>, U> SameAs<Option<U>> for Option<T> {
     }
 }
 
+// SAFETY: since the inner value of the option is transmutable,
+// there must not be any niches that would make an Option unsound to transmute
+// TODO: NEEDS REVIEW
+unsafe impl<const N: usize, T: SameAs<U>, U> SameAs<[U; N]> for [T; N] {
+    fn _proof(self) -> [U; N] {
+        self.map(T::_proof)
+    }
+}
+
 // ====== AST ======
 
 // SAFETY: every field is concrete except for those which are themselves required to satisfy the contract.

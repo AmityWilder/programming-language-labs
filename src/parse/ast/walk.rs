@@ -10,59 +10,53 @@ mod test {
 
     struct TestVisitor;
 
-    impl Ignore<ast::Decl<()>> for TestVisitor {}
+    impl Visit<ast::Decl<()>> for TestVisitor {
+        type Output = ast::Decl<()>;
+    }
+
     impl Visit<ast::DeclMod> for TestVisitor {
         type Output = ast::DeclMod;
-        fn visit(&mut self, x: ast::DeclMod) -> Result<Self::Output> {
-            Ok(x)
-        }
     }
-    impl Ignore<ast::DeclOn<()>> for TestVisitor {}
-    impl Ignore<ast::DeclVar<()>> for TestVisitor {}
-    impl Ignore<ast::DeclFun<()>> for TestVisitor {}
-    impl Ignore<ast::DeclType<()>> for TestVisitor {}
-    impl Ignore<ast::DeclDfer<()>> for TestVisitor {}
-    impl Ignore<ast::Stmt<()>> for TestVisitor {}
 
     fn test() {
-        _ = TestVisitor.visit(Vec::<ast::Decl<()>>::new());
+        _ = Vec::<ast::Decl<()>>::new().walk(&mut TestVisitor);
     }
 }
 
 type Result<T> = std::result::Result<T, CheckDiagnostics>;
 
-pub trait Visit<T> {
-    type Output;
-
-    fn visit(&mut self, x: T) -> Result<Self::Output>;
-}
-
 /// Default implementation for [`Visit`] that simply calls [`Walk::walk`].
 ///
 /// Prefer to use [`ast::Passthrough::pass`] if you know that every descendent of the node will always be ignored.
-pub trait Ignore<T: Walk<Self>> {}
+pub trait DefaultVisit<V: ?Sized> {
+    type Output;
 
-impl<T: Walk<V>, V: ?Sized + Ignore<T>> Visit<T> for V {
+    fn default_visit(self, visitor: &mut V) -> Result<Self>
+    where
+        Self: Sized;
+}
+
+impl<T: Walk<V>, V: ?Sized> DefaultVisit<V> for T {
     type Output = T::Output;
 
-    #[inline]
-    fn visit(&mut self, x: T) -> Result<Self::Output> {
-        x.walk(self)
+    fn default_visit(self, visitor: &mut V) -> Result<Self>
+    where
+        Self: Sized,
+    {
+        self.walk(visitor)
     }
 }
 
-impl<T: ?Sized + Walk<V>, V: ?Sized + Ignore<T>> VisitRef<T> for V {
-    type Output = T::Output;
-
-    #[inline]
-    fn visit_ref(&mut self, x: &T) -> Result<Self::Output> {
-        x.walk(self)
+pub trait Visit<T: DefaultVisit<Self>> {
+    fn visit(&mut self, x: T) -> Result<T::Output> {
+        T::Output::default_visit(x, self)
     }
 }
 
 pub trait Walk<V: ?Sized> {
     type Output;
 
+    /// Visit the children of this node
     fn walk(self, visitor: &mut V) -> Result<Self::Output>;
 }
 
@@ -94,6 +88,15 @@ impl<T, V: ?Sized + Visit<T>> Walk<V> for Option<T> {
     }
 }
 
+impl<const N: usize, T, V: ?Sized + Visit<T>> Walk<V> for [T; N] {
+    type Output = [V::Output; N];
+
+    fn walk(self, visitor: &mut V) -> Result<Self::Output> {
+        self.map(|x| visitor.visit(x))
+            .try_map(std::convert::identity)
+    }
+}
+
 // ====== AST ======
 
 impl<T: HirPass, U: HirPass, V> Walk<V> for ast::Decl<T>
@@ -119,6 +122,15 @@ where
             Self::Dfer(x) => visitor.visit(x).map(ast::Decl::Dfer),
             Self::Stmt(x) => visitor.visit(x).map(ast::Decl::Stmt),
         }
+    }
+}
+
+impl<V: ?Sized> DefaultVisit<Self, V> for ast::DeclMod {
+    fn default_visit(x: T, visitor: &mut V) -> Result<Self>
+    where
+        Self: Sized,
+    {
+        x.walk(visitor)
     }
 }
 
