@@ -16,8 +16,17 @@ use crate::{
 #[cfg(false)]
 pub mod walk;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FixedRelSpan<const S: &'static str>(pub uspan);
+
+impl<const S: &'static str> std::fmt::Debug for FixedRelSpan<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("FixedRelSpan")
+            .field(&self.0)
+            .field(&S)
+            .finish()
+    }
+}
 
 impl<const S: &'static str> FixedRelSpan<S> {
     const LEN: uspan = {
