@@ -35,7 +35,6 @@
     char_to_u32,
     char_case,
     step_trait,
-    uint_gather_scatter_bits,
     get_set_bit,
     const_default,
     exact_bitshifts,
@@ -44,6 +43,7 @@
     float_mul_add_relaxed,
     transmute_neo,
     smart_pointer_try_map,
+    unsized_const_params,
 )]
 #![forbid(
     clippy::missing_safety_doc,
@@ -857,6 +857,8 @@ fn comp_file(
             } else {
                 todo!("error: REPL cannot have modules");
             }
+            #[cfg(true)] // TEMPORARY
+            println!("{unit:#?}");
             #[cfg(false)]
             if config.dbg_hir {
                 println!(

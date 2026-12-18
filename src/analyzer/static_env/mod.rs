@@ -7,7 +7,8 @@ use crate::{
         types::{StaticTypeSize, TypeSize, TypeSizeError},
     },
     error::{CheckDiagnostics, Diagnostic},
-    parse::ast,
+    needs_review,
+    parse::ast::{self, Passthrough},
     src_code::map::SourceMap,
     todo_types::Todo,
 };
@@ -45,7 +46,10 @@ impl StaticEnvironment {
         mod_id: ModId,
         submods: &mut BTreeMap<String, ModId>,
     ) -> Result<ast::ProgramUnit<ModAnalyzed<T>>, CheckDiagnostics> {
-        todo!()
+        needs_review!(Ok(ast::ProgramUnit {
+            file: unit.file,
+            decls: unit.decls.into_iter().map(Passthrough::pass).collect()
+        }))
     }
 
     pub fn analyze_decls<T: ast::HirPass>(

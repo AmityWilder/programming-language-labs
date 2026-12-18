@@ -720,6 +720,18 @@ impl From<TokenEq> for TokenKind {
     }
 }
 
+impl From<Keyword> for TokenEq {
+    fn from(value: Keyword) -> Self {
+        Self::Keyword(value)
+    }
+}
+
+impl From<Punctuation> for TokenEq {
+    fn from(value: Punctuation) -> Self {
+        Self::Punctuation(value)
+    }
+}
+
 impl TokenEq {
     pub const fn as_str(self) -> &'static str {
         match self {

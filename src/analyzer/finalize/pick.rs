@@ -11,11 +11,8 @@ use crate::{
     exec::{EnvOffset, FunId, mir},
     lex::token::keyword::Keyword,
     needs_review,
-    parse::ast,
-    src_code::{
-        map::SourceMap,
-        span::{FileId, RelSpan},
-    },
+    parse::ast::{self, FixedRelSpan},
+    src_code::{map::SourceMap, span::FileId},
     types::{byte, sint, uint},
 };
 use std::{
@@ -317,7 +314,10 @@ fn convert_arms<T: FinalPass>(
 > {
     let mut pats: PatternVec<T> = Vec::new();
     let mut thens: Vec<mir::BlockExpr> = Vec::new();
-    let mut default_arm: Option<((RelSpan, Option<DeclId>), mir::BlockExpr)> = None;
+    let mut default_arm: Option<(
+        (FixedRelSpan<{ Keyword::Or.as_str() }>, Option<DeclId>),
+        mir::BlockExpr,
+    )> = None;
     let mut has_nevr_pat = false;
     for arm in arms {
         let ast::PickArm { pattern, then } = arm;
@@ -369,7 +369,7 @@ fn convert_arms<T: FinalPass>(
                 if let Some((existing, _)) = &default_arm {
                     // in this case, the pick arm IS the declaration, so this will be the location of the pick pattern
                     let span = bind.map_or_else(
-                        || kw.within_file(file),
+                        || kw.to_span().within_file(file),
                         |ast::PickDefaultBinding {
                              name:
                                  ast::BindingPattern {
@@ -386,7 +386,7 @@ fn convert_arms<T: FinalPass>(
                     );
                     let prev = existing.1.map_or_else(
                         // NOTE: assumes pick pattern arms cannot inhabit multiple files
-                        || existing.0.within_file(file),
+                        || existing.0.to_span().within_file(file),
                         |id| {
                             env.get_decl(id)
                                 .expect("passes should not provide an invalid decl ID")

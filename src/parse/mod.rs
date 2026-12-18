@@ -2,10 +2,11 @@ use crate::{
     analyzer::types::bounds::Combinator,
     error::{CheckDiagnostics, Diagnostic, DiagnosticKind, ExpectedToken},
     lex::token::{
-        Operator, TokenKind,
+        Operator, TokenEq, TokenKind,
         keyword::Keyword,
         punc::{BadBracketCombo, Bracket, OpSide, Punctuation},
     },
+    parse::ast::FixedRelSpan,
     src_code::{
         code::SourceCode,
         span::{FileId, RelSpan, usize_to_uspan, uspan},
@@ -296,6 +297,15 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
             .map(|(span, _)| span)
     }
 
+    fn pull_if_exactly<Q, const S: &'static str>(&mut self, kind: Q) -> Option<FixedRelSpan<S>>
+    where
+        Q: Into<TokenEq>,
+    {
+        // if the kind can only be one thing, we don't need to output it.
+        self.pull_if(|(_, k)| k.to_token_eq().is_some_and(|x| x == kind.into()))
+            .map(|(span, _)| span.into())
+    }
+
     fn pull_into_if<T, P>(&mut self, p: P) -> Option<(RelSpan, T)>
     where
         TokenKind: TryInto<T>,
@@ -335,6 +345,16 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
             .ok_or_else(|| self.unexpected(ExpectedToken::Verbatim(kind)))
     }
 
+    fn try_pull_exactly<Q, const S: &'static str>(&mut self, kind: Q) -> Result<FixedRelSpan<S>>
+    where
+        Q: Into<TokenEq>,
+    {
+        let kind = kind.into();
+        // if the kind can only be one thing, we don't need to output it.
+        self.pull_if_exactly(kind)
+            .ok_or_else(|| self.unexpected(ExpectedToken::Verbatim(kind.into())))
+    }
+
     fn try_pull_into_if<T, P>(&mut self, expected: ExpectedToken, p: P) -> Result<(RelSpan, T)>
     where
         TokenKind: TryInto<T>,
@@ -356,14 +376,14 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
         )
     }
 
-    fn rip_rangle(&mut self) -> Option<RelSpan> {
+    fn rip_rangle(&mut self) -> Option<FixedRelSpan<">">> {
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,
-            reason = "char.len_utf8() is at most 4"
+            reason = "'>' fits into uspan"
         )]
-        const RANGLE_LEN: u32 = '>'.len_utf8() as u32;
-        if let trivial @ Some(_) = self.pull_if_eq(Punctuation::Gt) {
+        const RANGLE_LEN: uspan = Punctuation::Gt.as_str().len() as uspan;
+        if let trivial @ Some(_) = self.pull_if_exactly(Punctuation::Gt) {
             trivial
         } else if let Some((span, kind)) = self.tokens.peek_mut() {
             *kind = match kind {
@@ -379,65 +399,70 @@ impl<'err, I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'err, I> {
             )]
             let mid = start + RANGLE_LEN;
             span.start = mid;
-            Some((start..mid).into())
+            Some(RelSpan(std::range::Range { start, end: mid }).into())
         } else {
             None
         }
     }
 
+    fn bracket_mismatch(&mut self, brack: Bracket, open: RelSpan) -> CheckDiagnostics {
+        let e = if let Some(&(span, kind)) = self.peek() {
+            let kind = 'err_kind: {
+                let close = match kind {
+                    TokenKind::Punc(Punctuation::RBrack) => Bracket::Brack,
+                    TokenKind::Punc(Punctuation::RParen) => Bracket::Paren,
+                    TokenKind::Punc(Punctuation::RBrace) => Bracket::Brace,
+                    // '>' should not be reported as an unexpected close bracket, only an unexpected token.
+                    _ => {
+                        break 'err_kind DiagnosticKind::UnexpectedToken {
+                            expected: ExpectedToken::Verbatim(brack.close_punc().into()),
+                        };
+                    }
+                };
+                DiagnosticKind::IncorrectCloseBracket {
+                    open_range: open.within_file(self.file),
+                    failure: BadBracketCombo::new(brack, close)
+                        .expect("matching brackets should not produce an error"),
+                }
+            };
+            Diagnostic::new(span.within_file(self.file), kind)
+        } else {
+            Diagnostic::new(
+                RelSpan::from(self.file_len..self.file_len).within_file(self.file),
+                DiagnosticKind::MissingCloseBracket {
+                    open_range: open.within_file(self.file),
+                    expect: brack,
+                },
+            )
+        };
+        self.diagnostics.push(e);
+        CheckDiagnostics
+    }
+
     /// `pull_if_delim -> brack.open inner brack.close`
     // I know it's a big function, but `brack` should be a literal, so inlining should allow the compiler to cut down on some of the branches
     #[inline]
-    fn pull_if_delim<R, F>(
+    fn pull_if_delim<R, F, const O: &'static str, const C: &'static str>(
         &mut self,
         brack: Bracket,
         inner: F,
-    ) -> Option<Result<(RelSpan, R, RelSpan)>>
+    ) -> Option<Result<(FixedRelSpan<O>, R, FixedRelSpan<C>)>>
     where
         F: FnOnce(&mut Self) -> Result<R>,
     {
-        self.pull_if_eq(brack.open_punc()).map(|open| {
-            let inner = inner(self)?;
-            let close = if matches!(brack, Bracket::Angle) {
-                self.rip_rangle()
-            } else {
-                self.pull_if_eq(brack.close_punc())
-            }
-            .ok_or_else(|| {
-                let e = if let Some(&(span, kind)) = self.peek() {
-                    let kind = 'err_kind: {
-                        let close = match kind {
-                            TokenKind::Punc(Punctuation::RBrack) => Bracket::Brack,
-                            TokenKind::Punc(Punctuation::RParen) => Bracket::Paren,
-                            TokenKind::Punc(Punctuation::RBrace) => Bracket::Brace,
-                            // '>' should not be reported as an unexpected close bracket, only an unexpected token.
-                            _ => {
-                                break 'err_kind DiagnosticKind::UnexpectedToken {
-                                    expected: ExpectedToken::Verbatim(brack.close_punc().into()),
-                                };
-                            }
-                        };
-                        DiagnosticKind::IncorrectCloseBracket {
-                            open_range: open.within_file(self.file),
-                            failure: BadBracketCombo::new(brack, close)
-                                .expect("matching brackets should not produce an error"),
-                        }
-                    };
-                    Diagnostic::new(span.within_file(self.file), kind)
+        // HACK: assumes all brackets are the same UTF8 length as angle brackets
+        self.pull_if_exactly::<_, "<">(brack.open_punc())
+            .map(|open| {
+                let inner = inner(self)?;
+                let close = if matches!(brack, Bracket::Angle) {
+                    self.rip_rangle()
                 } else {
-                    Diagnostic::new(
-                        RelSpan::from(self.file_len..self.file_len).within_file(self.file),
-                        DiagnosticKind::MissingCloseBracket {
-                            open_range: open.within_file(self.file),
-                            expect: brack,
-                        },
-                    )
-                };
-                self.diagnostics.push(e);
-                CheckDiagnostics
-            })?;
-            Ok((open, inner, close))
-        })
+                    // HACK: assumes all brackets are the same UTF8 length as angle brackets
+                    self.pull_if_exactly::<_, ">">(brack.close_punc())
+                }
+                .ok_or_else(|| self.bracket_mismatch(brack, open.into()))?;
+                Ok((open.convert(), inner, close.convert()))
+            })
     }
 
     /// `pull_terminated -> ( f ( "," f )* ( "," )? )?`
@@ -586,7 +611,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `assignment -> "=" expression`
     pub fn assignment(&mut self) -> Option<Result<ast::Assignment<()>>> {
         push_parse_call!(self, "assignment");
-        self.pull_if_eq(Punctuation::Assign)
+        self.pull_if_exactly(Punctuation::Assign)
             .map(|op| {
                 Ok(ast::Assignment {
                     op,
@@ -599,12 +624,12 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `mod_declaration -> "mod" IDENT ";"`
     pub fn mod_declaration(&mut self) -> Option<Result<ast::DeclMod>> {
         push_parse_call!(self, "mod_declaration");
-        self.pull_if_eq(Keyword::Mod)
+        self.pull_if_exactly(Keyword::Mod)
             .map(|kw| {
                 Ok(ast::DeclMod {
                     kw,
                     name: self.try_pull_eq(TokenKind::Ident)?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "mod_declaration", x))
@@ -617,11 +642,11 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|(kw_span, kw)| {
                 Ok(ast::DeclVar {
                     kw,
-                    kw_span,
+                    kw_span: kw_span.into(),
                     binding: self.bind_pattern().ok_or_unexpected(self)?,
                     ty: self.type_annotation().transpose()?,
                     assignment: self.assignment().transpose()?,
-                    semi: self.try_pull_eq(TokenKind::Punc(Punctuation::Semi))?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "var_declaration", x))
@@ -635,7 +660,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                 Ok(ast::DeclFun {
                     head: head?,
                     body: self
-                        .pull_if_eq(Punctuation::Semi)
+                        .pull_if_exactly(Punctuation::Semi)
                         .map(|semi| Ok(ast::FunBody::Declare(semi)))
                         .or_else(|| self.block_statement().map_inner(ast::FunBody::Define))
                         .ok_or_else_flat(|| self.unexpected(ExpectedToken::SemiOrBody))?,
@@ -649,14 +674,14 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     ///     ( fun_ret )? ( iff_clause )?`
     pub fn fun_signature(&mut self) -> Option<Result<ast::FnSignature<()>>> {
         push_parse_call!(self, "fun_signature");
-        self.pull_if_eq(Keyword::Fun)
+        self.pull_if_exactly(Keyword::Fun)
             .map(|kw| {
                 let name = self.try_pull_eq(TokenKind::Ident)?;
                 let generics = self.generic_params().transpose()?;
                 let (open, (self_param, params), close) = self
                     .pull_if_delim(Bracket::Paren, |p| {
                         let kw = p
-                            .pull_if_eq(Keyword::Me)
+                            .pull_if_exactly(Keyword::Me)
                             .map(|span| ast::SelfParam { span, id: () });
                         if kw.is_some() && p.pull_if_eq(Punctuation::Comma).is_none() {
                             return Ok((kw, Vec::new()));
@@ -702,7 +727,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `on_declaration -> "on" ( generic_params )? type_expression ( iff_clause )? block_statement`
     pub fn on_declaration(&mut self) -> Option<Result<ast::DeclOn<()>>> {
         push_parse_call!(self, "on_declaration");
-        self.pull_if_eq(Keyword::On)
+        self.pull_if_exactly(Keyword::On)
             .map(|kw| {
                 Ok(ast::DeclOn {
                     kw,
@@ -718,7 +743,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `rec_declaration -> "rec" IDENT ( generic_params )? field_set`
     pub fn rec_declaration(&mut self) -> Option<Result<ast::DeclRec<()>>> {
         push_parse_call!(self, "rec_declaration");
-        self.pull_if_eq(Keyword::Rec)
+        self.pull_if_exactly(Keyword::Rec)
             .map(|kw| {
                 Ok(ast::DeclRec {
                     kw,
@@ -765,7 +790,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `cat_declaration -> "cat" name ( generic_params )? cat_disc_set`
     pub fn cat_declaration(&mut self) -> Option<Result<ast::DeclCat<()>>> {
         push_parse_call!(self, "cat_declaration");
-        self.pull_if_eq(Keyword::Cat)
+        self.pull_if_exactly(Keyword::Cat)
             .map(|kw| {
                 Ok(ast::DeclCat {
                     kw,
@@ -807,7 +832,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `type_annotation -> ":" type_expression`
     pub fn type_annotation(&mut self) -> Option<Result<ast::TypeAnnotation<()>>> {
         push_parse_call!(self, "type_annotation");
-        self.pull_if_eq(Punctuation::Colon)
+        self.pull_if_exactly(Punctuation::Colon)
             .map(|colon| {
                 Ok(ast::TypeAnnotation {
                     colon,
@@ -855,7 +880,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .and_then(|expr| {
                 Ok(ast::ExprStmt {
                     expr,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "expression_statement", x))
@@ -864,7 +889,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `dfer_declaration -> "dfer" ( dfer_param )? block_statement`
     pub fn dfer_declaration(&mut self) -> Option<Result<ast::DeclDfer<()>>> {
         push_parse_call!(self, "dfer_declaration");
-        self.pull_if_eq(Keyword::Dfer)
+        self.pull_if_exactly(Keyword::Dfer)
             .map(|kw| {
                 Ok(ast::DeclDfer {
                     kw,
@@ -888,7 +913,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `pick_statement -> "pick" expression "{" ( pick_arm )* "}"`
     pub fn pick_statement(&mut self) -> Option<Result<ast::PickStmt<()>>> {
         push_parse_call!(self, "pick_statement");
-        self.pull_if_eq(Keyword::Pick)
+        self.pull_if_exactly(Keyword::Pick)
             .map(|kw| {
                 let expr = self.expression()?;
                 let (open, arms, close) = self
@@ -916,7 +941,10 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     }
 
     /// `pick_arm -> pick_pattern "=>" block_statement`
-    pub fn pick_arm(&mut self, pick_span: RelSpan) -> Result<ast::PickArm<()>> {
+    pub fn pick_arm(
+        &mut self,
+        pick_span: FixedRelSpan<{ Keyword::Pick.as_str() }>,
+    ) -> Result<ast::PickArm<()>> {
         push_parse_call!(self, "pick_arm");
         self.pick_pattern()
             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))
@@ -952,7 +980,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                             .ok_or_else_flat(|| self.unexpected(ExpectedToken::Pattern))?,
                     );
                 }
-                let arrow = self.try_pull_eq(Punctuation::FatArrow)?;
+                let arrow = self.try_pull_exactly(Punctuation::FatArrow)?;
                 Ok(ast::OrPattern { options, arrow })
             })
             .inspect_always(|x| pop_parse_call!(self, "or_pattern", x))
@@ -973,7 +1001,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `default_pattern -> "or" ( default_pattern_bind )?`
     pub fn default_pattern(&mut self) -> Option<Result<ast::PickPatternDefault<()>>> {
         push_parse_call!(self, "default_pattern");
-        self.pull_if_eq(Keyword::Or)
+        self.pull_if_exactly(Keyword::Or)
             .map(|kw| {
                 Ok(ast::PickPatternDefault {
                     kw,
@@ -990,16 +1018,19 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|name| {
                 Ok(ast::PickDefaultBinding {
                     name,
-                    arrow: self.try_pull_eq(Punctuation::FatArrow)?,
+                    arrow: self.try_pull_exactly(Punctuation::FatArrow)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "default_pattern_bind", x))
     }
 
     /// `if_statement -> "if" expression block_statement ( or_statement )?`
-    pub fn if_statement(&mut self, pick_span: Option<RelSpan>) -> Option<Result<ast::IfStmt<()>>> {
+    pub fn if_statement(
+        &mut self,
+        pick_span: Option<FixedRelSpan<{ Keyword::Pick.as_str() }>>,
+    ) -> Option<Result<ast::IfStmt<()>>> {
         push_parse_call!(self, "if_statement");
-        self.pull_if_eq(Keyword::If)
+        self.pull_if_exactly(Keyword::If)
             .map(|kw| {
                 Ok(ast::IfStmt {
                     kw,
@@ -1014,11 +1045,11 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `or_statement -> "or" block_expression`
     pub fn or_statement(
         &mut self,
-        if_span: RelSpan,
-        pick_span: Option<RelSpan>,
+        if_span: FixedRelSpan<{ Keyword::If.as_str() }>,
+        pick_span: Option<FixedRelSpan<{ Keyword::Pick.as_str() }>>,
     ) -> Option<Result<ast::OrStmt<()>>> {
         push_parse_call!(self, "or_statement");
-        self.pull_if_eq(Keyword::Or)
+        self.pull_if_exactly(Keyword::Or)
             .map(|kw| {
                 Ok(ast::OrStmt {
                     kw,
@@ -1031,10 +1062,10 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                             msg: format!("an `{Or}` can only be followed by a binding in the default case of a `{Pick}` statement"),
                             inline: Some("nothing to bind"),
                             refs: pick_span
-                                .map(|span| CodeRef::new(Severity::Info, span.within_file(parser.file), "within this `pick` statement"))
+                                .map(|span| CodeRef::new(Severity::Info, span.to_span().within_file(parser.file), "within this `pick` statement"))
                                 .into_iter()
                                 .chain(
-                                    std::iter::once(CodeRef::new(Severity::Info, if_span.within_file(parser.file), "attached to this `if` statement"))
+                                    std::iter::once(CodeRef::new(Severity::Info, if_span.to_span().within_file(parser.file), "attached to this `if` statement"))
                                 )
                                 .collect(),
                             help: pick_span.is_some().then(|| format!("you seem to be trying to write the default case of a `{Pick}` \
@@ -1062,8 +1093,8 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                         but is actually attached to an `{If}` statement"),
                                     inline: Some("not a default case"),
                                     refs: [
-                                        CodeRef::new(Severity::Info, pick_span.within_file(self.file), "within this `pick` statement"),
-                                        CodeRef::new(Severity::Info, if_span.within_file(self.file), "attached to this `if` statement"),
+                                        CodeRef::new(Severity::Info, pick_span.to_span().within_file(self.file), "within this `pick` statement"),
+                                        CodeRef::new(Severity::Info, if_span.to_span().within_file(self.file), "attached to this `if` statement"),
                                     ].to_vec(),
                                     help: Some(format!(
                                         "consider enclosing the entire `{If}`/`{Or}` statement in braces for clarity if this is the intent,\n\
@@ -1083,7 +1114,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                     let (end, (msg, default)) = match &or.body {
                                         ast::BlockExpr::If(_) => unreachable!("should have consumed the `or`"),
                                         // TODO: why isn't this being reached?
-                                        ast::BlockExpr::Pick(x) => (x.kw.end, (
+                                        ast::BlockExpr::Pick(x) => (x.kw.span_end(), (
                                             "all remaining cases enter a `pick` statement",
                                             x.arms.iter().find_map(|arm| match &arm.pattern {
                                                 ast::PickPattern::Default(pat) => Some(pat.kw),
@@ -1096,12 +1127,12 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                             ast::LoopKind::Rep { .. } => "all remaining cases enter a `rep` loop",
                                             ast::LoopKind::For { .. } => "all remaining cases enter a `for` loop",
                                         }, None)),
-                                        ast::BlockExpr::Block(x) => (x.open.end, ("unconditionally exhausts all remaining cases", None)),
+                                        ast::BlockExpr::Block(x) => (x.open.span_end(), ("unconditionally exhausts all remaining cases", None)),
                                     };
                                     std::iter::once(CodeRef::new(
                                         Severity::Info,
                                         RelSpan(std::range::Range {
-                                            start: or.kw.start,
+                                            start: or.kw.span_start(),
                                             end,
                                         })
                                         .within_file(parser.file),
@@ -1109,7 +1140,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                                     ))
                                     .chain(default.map(|span| CodeRef::new(
                                         Severity::Info,
-                                        span.within_file(parser.file),
+                                        span.to_span().within_file(parser.file),
                                         "unconditionally exhausts all remaining `pick` cases",
                                     )))
                                     .collect()
@@ -1158,7 +1189,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `label -> "." IDENTIFIER`
     pub fn label(&mut self) -> Option<Result<ast::Label<()>>> {
         push_parse_call!(self, "label");
-        self.pull_if_eq(Punctuation::Dot)
+        self.pull_if_exactly(Punctuation::Dot)
             .map(|dot| {
                 Ok(ast::Label {
                     dot,
@@ -1176,7 +1207,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|label| {
                 Ok(ast::ScopeLabel {
                     label: label?,
-                    colon: self.try_pull_eq(Punctuation::Colon)?,
+                    colon: self.try_pull_exactly(Punctuation::Colon)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "scope_label", x))
@@ -1197,7 +1228,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                         kw,
                         ast::LoopKind::For {
                             bind: self.bind_pattern().ok_or_unexpected(self)?,
-                            in_kw: self.try_pull_eq(Keyword::In)?,
+                            in_kw: self.try_pull_exactly(Keyword::In)?,
                             iter: self.expression()?,
                         },
                     ))
@@ -1230,13 +1261,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `fail_statement -> "fail" ( expression )? ";"`
     pub fn fail_statement(&mut self) -> Option<Result<ast::FailStmt<()>>> {
         push_parse_call!(self, "fail_statement");
-        self.pull_if_eq(Keyword::Fail)
+        self.pull_if_exactly(Keyword::Fail)
             .map(|kw| {
                 let semi_upcoming = self.is_next_eq(Punctuation::Semi);
                 Ok(ast::FailStmt {
                     kw,
                     value: (!semi_upcoming).then(|| self.expression()).transpose()?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "fail_statement", x))
@@ -1245,13 +1276,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `give_statement -> "give" ( expression )? ";"`
     pub fn give_statement(&mut self) -> Option<Result<ast::GiveStmt<()>>> {
         push_parse_call!(self, "give_statement");
-        self.pull_if_eq(Keyword::Give)
+        self.pull_if_exactly(Keyword::Give)
             .map(|kw| {
                 let semi_upcoming = self.is_next_eq(Punctuation::Semi);
                 Ok(ast::GiveStmt {
                     kw,
                     value: (!semi_upcoming).then(|| self.expression()).transpose()?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "give_statement", x))
@@ -1260,13 +1291,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `emit_statement -> "emit" ( expression )? ";"`
     pub fn emit_statement(&mut self) -> Option<Result<ast::EmitStmt<()>>> {
         push_parse_call!(self, "emit_statement");
-        self.pull_if_eq(Keyword::Emit)
+        self.pull_if_exactly(Keyword::Emit)
             .map(|kw| {
                 let semi_upcoming = self.is_next_eq(Punctuation::Semi);
                 Ok(ast::EmitStmt {
                     kw,
                     value: (!semi_upcoming).then(|| self.expression()).transpose()?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "emit_statement", x))
@@ -1275,7 +1306,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `done_statement -> "done" ( label )? ( expression )? ";"`
     pub fn done_statement(&mut self) -> Option<Result<ast::DoneStmt<()>>> {
         push_parse_call!(self, "done_statement");
-        self.pull_if_eq(Keyword::Done)
+        self.pull_if_exactly(Keyword::Done)
             .map(|kw| {
                 let label = self.label().transpose()?;
                 let semi_upcoming = self.is_next_eq(Punctuation::Semi);
@@ -1283,7 +1314,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     kw,
                     label,
                     value: (!semi_upcoming).then(|| self.expression()).transpose()?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "done_statement", x))
@@ -1296,9 +1327,9 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|(kw_span, kw)| {
                 Ok(ast::SkipStmt {
                     kw,
-                    kw_span,
+                    kw_span: kw_span.into(),
                     label: self.label().transpose()?,
-                    semi: self.try_pull_eq(Punctuation::Semi)?,
+                    semi: self.try_pull_exactly(Punctuation::Semi)?,
                 })
             })
             .inspect_always(|x| pop_parse_call!(self, "skip_statement", x))
@@ -1321,7 +1352,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
                     }
                 } else {
                     if let Ok(expr) = parser.statement_expression() {
-                        if let Some(semi) = parser.pull_if_eq(Punctuation::Semi) {
+                        if let Some(semi) = parser.pull_if_exactly(Punctuation::Semi) {
                             body.push(ast::Decl::Stmt(ast::Stmt::Expr(ast::ExprStmt {
                                 expr,
                                 semi,
@@ -1449,7 +1480,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `expression -> if_statement | pick_statement | loop_block | block_statement`
     pub fn block_expression(
         &mut self,
-        pick_span: Option<RelSpan>,
+        pick_span: Option<FixedRelSpan<{ Keyword::Pick.as_str() }>>,
     ) -> Option<Result<ast::BlockExpr<()>>> {
         push_parse_call!(self, "block_expression");
         self.if_statement(pick_span)
@@ -1825,10 +1856,10 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     fn variable(&mut self) -> Option<Result<ast::Variable<()>>> {
         push_parse_call!(self, "variable");
         self.pull_if_eq(Keyword::Me)
-            .map(|kw| {
+            .map(|ident| {
                 Ok(ast::Variable {
                     path: None,
-                    ident: kw,
+                    ident,
                     id: (),
                 })
             })
@@ -1842,7 +1873,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         self.pull_if_eq(TokenKind::Ident)
             .map(|mut ident| {
                 let mut path = Vec::new();
-                while let Some(sep) = self.pull_if_eq(Punctuation::PathSep) {
+                while let Some(sep) = self.pull_if_exactly(Punctuation::PathSep) {
                     path.push(ast::ModPathPart { ident, sep });
                     ident = self.try_pull_eq(TokenKind::Ident)?;
                 }
@@ -1860,7 +1891,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         push_parse_call!(self, "literal");
         // we are already looking for a literal, not an expression.
         // if we find a `-`, it would be an error anyway.
-        let neg = self.pull_if_eq(Punctuation::SubNeg);
+        let neg = self.pull_if_exactly(Punctuation::SubNeg);
         self.pull_into()
             .map(|(span, mut kind)| {
                 if neg.is_some() {
@@ -1960,13 +1991,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         self.ref_type()
             .map(|then_ty| {
                 let then_ty = then_ty?;
-                Ok(if let Some(pipe) = self.pull_if_eq(Punctuation::Or) {
+                Ok(if let Some(pipe) = self.pull_if_exactly(Punctuation::Or) {
                     let (ty_span, ty) = self.try_pull_into(ExpectedToken::OrType)?;
                     ast::TypeExpr::Fallible(ast::FallType {
                         then_ty: Box::new(then_ty),
                         pipe,
                         ty,
-                        ty_span,
+                        ty_span: ty_span.into(),
                     })
                 } else {
                     then_ty
@@ -1978,7 +2009,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `ref_type -> "@" ref_type | assoc_type`
     fn ref_type(&mut self) -> Option<Result<ast::TypeExpr<()>>> {
         push_parse_call!(self, "ref_type");
-        self.pull_if_eq(Punctuation::Ref)
+        self.pull_if_exactly(Punctuation::Ref)
             .map(|sym| {
                 self.ref_type().ok_or_unexpected(self).map(|t| {
                     ast::TypeExpr::Ref(ast::RefType {
@@ -1998,25 +2029,27 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|base| {
                 let base = base?;
                 // can't chain because both branches need to use `base`
-                Ok(if let Some(sep) = self.pull_if_eq(Punctuation::PathSep) {
-                    ast::TypeExpr::Assoc(Box::new(ast::AssocType {
-                        base,
-                        sep,
-                        assoc: self.type_instance().ok_or_unexpected(self)?,
-                    }))
-                } else {
-                    match base {
-                        ast::AssocTypeSource::Simple(name) => {
-                            ast::TypeExpr::Instance(ast::TypeInstance {
-                                name,
-                                args: self.generic_args().transpose()?,
-                            })
+                Ok(
+                    if let Some(sep) = self.pull_if_exactly(Punctuation::PathSep) {
+                        ast::TypeExpr::Assoc(Box::new(ast::AssocType {
+                            base,
+                            sep,
+                            assoc: self.type_instance().ok_or_unexpected(self)?,
+                        }))
+                    } else {
+                        match base {
+                            ast::AssocTypeSource::Simple(name) => {
+                                ast::TypeExpr::Instance(ast::TypeInstance {
+                                    name,
+                                    args: self.generic_args().transpose()?,
+                                })
+                            }
+                            ast::AssocTypeSource::Grouped(group) => {
+                                ast::TypeExpr::Group(Box::new(group))
+                            }
                         }
-                        ast::AssocTypeSource::Grouped(group) => {
-                            ast::TypeExpr::Group(Box::new(group))
-                        }
-                    }
-                })
+                    },
+                )
             })
             .or_else(|| self.primary_type())
             .inspect_always(|x| pop_parse_call!(self, "assoc_type", x))
@@ -2049,7 +2082,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `opaque_type -> ":" type_bound`
     fn opaque_type(&mut self) -> Option<Result<ast::OpaqueType<()>>> {
         push_parse_call!(self, "opaque_type");
-        self.pull_if_eq(Punctuation::Colon)
+        self.pull_if_exactly(Punctuation::Colon)
             .map(|colon| {
                 Ok(ast::OpaqueType {
                     colon,
@@ -2062,7 +2095,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `fun_type -> "fun" "(" ( type_expression ( "," type_expression )* ( "," )? )? ")" "->" type_expression`
     fn fun_type(&mut self) -> Option<Result<ast::FunType<()>>> {
         push_parse_call!(self, "fun_type");
-        self.pull_if_eq(Keyword::Fun)
+        self.pull_if_exactly(Keyword::Fun)
             .map(|kw| {
                 let (open, args, close) = self
                     .pull_if_delim(Bracket::Paren, |parser| {
@@ -2091,7 +2124,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `fun_ret -> "->" type_expression`
     fn fun_ret(&mut self) -> Option<Result<ast::FunRet<()>>> {
         push_parse_call!(self, "fun_ret");
-        self.pull_if_eq(Punctuation::Arrow)
+        self.pull_if_exactly(Punctuation::Arrow)
             .map(|arrow| {
                 Ok(ast::FunRet {
                     arrow,
@@ -2117,7 +2150,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
         self.pull_if_delim(Bracket::Brack, |parser| {
             let item = parser.type_expression().ok_or_unexpected(parser)?;
             let count = parser
-                .pull_if_eq(Punctuation::Semi)
+                .pull_if_exactly(Punctuation::Semi)
                 .map(|semi| {
                     Ok(ast::ArrCount {
                         semi,
@@ -2140,7 +2173,10 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     fn primitive_type(&mut self) -> Option<ast::PrimitiveType> {
         push_parse_call!(self, "primitive_type");
         self.pull_into()
-            .map(|(span, ty)| ast::PrimitiveType { ty, span })
+            .map(|(span, ty)| ast::PrimitiveType {
+                ty,
+                span: span.into(),
+            })
             .inspect_always(|x| pop_parse_call!(self, "primitive_type", x))
     }
 
@@ -2171,7 +2207,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
             .map(|ty| {
                 Ok(ast::TypeBoundClause {
                     ty: ty?,
-                    colon: self.try_pull_eq(Punctuation::Colon)?,
+                    colon: self.try_pull_exactly(Punctuation::Colon)?,
                     bound: self.type_bound()?,
                 })
             })
@@ -2181,7 +2217,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `iff_clause -> "<=>" type_bound_clause ( "," type_bound_clause )* ( "," )?`
     fn iff_clause(&mut self) -> Option<Result<ast::IffClause<()>>> {
         push_parse_call!(self, "iff_clause");
-        self.pull_if_eq(Punctuation::Iff)
+        self.pull_if_exactly(Punctuation::Iff)
             .map(|iff| {
                 Ok(ast::IffClause {
                     iff,
@@ -2263,7 +2299,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `not_bound -> ( "!" )* primary_bound`
     fn not_bound(&mut self) -> Result<ast::TypeBound<()>> {
         push_parse_call!(self, "not_bound");
-        if let Some(sym) = self.pull_if_eq(Punctuation::Not) {
+        if let Some(sym) = self.pull_if_exactly(Punctuation::Not) {
             self.not_bound()
                 .map(|rhs| ast::TypeBound::Not(Box::new(ast::NegativeBound { sym, rhs })))
         } else {
@@ -2300,7 +2336,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `exact_bound -> "only" type_expression`
     fn exact_bound(&mut self) -> Option<Result<ast::ExactTypeBound<()>>> {
         push_parse_call!(self, "exact_bound");
-        self.pull_if_eq(Keyword::Only)
+        self.pull_if_exactly(Keyword::Only)
             .map(|kw| {
                 Ok(ast::ExactTypeBound {
                     kw,
@@ -2313,7 +2349,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `has_bound -> "has" IDENTIFIER ( colon_bound )?`
     fn has_bound(&mut self) -> Option<Result<ast::MemberBound<()>>> {
         push_parse_call!(self, "has_bound");
-        self.pull_if_eq(Keyword::Has)
+        self.pull_if_exactly(Keyword::Has)
             .map(|kw| {
                 Ok(ast::MemberBound {
                     kw,
@@ -2327,7 +2363,7 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `colon_bound -> ":" type_bound`
     fn colon_bound(&mut self) -> Option<Result<ast::ColonBound<()>>> {
         push_parse_call!(self, "colon_bound");
-        self.pull_if_eq(Punctuation::Colon)
+        self.pull_if_exactly(Punctuation::Colon)
             .map(|colon| {
                 Ok(ast::ColonBound {
                     colon,
@@ -2340,13 +2376,13 @@ impl<I: Iterator<Item = (RelSpan, TokenKind)>> Parser<'_, I> {
     /// `satisfies_bound -> "for" IDENTIFIER ":" expression`
     fn satisfies_bound(&mut self) -> Option<Result<ast::ExprBound<()>>> {
         push_parse_call!(self, "satisfies_bound");
-        self.pull_if_eq(Keyword::For)
+        self.pull_if_exactly(Keyword::For)
             .map(|kw| {
                 Ok(ast::ExprBound {
                     kw,
                     name: self.try_pull_eq(TokenKind::Ident)?,
                     id: (),
-                    colon: self.try_pull_eq(Punctuation::Colon)?,
+                    colon: self.try_pull_exactly(Punctuation::Colon)?,
                     expr: self.expression()?,
                 })
             })
